@@ -305,8 +305,7 @@ QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #25
 QPushButton#roomAudience::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
-QLabel#roomSummary, QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
-QLabel#roomSummary { padding: 3px 9px; border-radius: 10px; }
+QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
 QLabel#roomHostBadge { font-size: 9pt; }
 QPushButton#memberOptions { padding: 0; border-color: transparent; background: transparent; }
 QPushButton#memberOptions:hover, QPushButton#memberOptions:focus { border-color: #476053; background: #24332b; }
@@ -314,7 +313,8 @@ QPushButton#memberOptions::menu-indicator { image: none; width: 0; }
 QPushButton#leaveSharedRoom { color: #efbaae; background: #281e1c; border-color: #4b3330; }
 QPushButton#leaveSharedRoom:hover { background: #392521; }
 QLabel#roomEmptyTitle { color: #c5d5cc; font-size: 12pt; font-weight: 600; }
-QPushButton#toggleSharedRoomPeople { padding: 0 7px; }
+QPushButton#toggleSharedRoomPeople { padding: 0; border-radius: 10px; color: #acd8bf; background: #1a2c25; border: 1px solid #304b3c; }
+QPushButton#toggleSharedRoomPeople:hover, QPushButton#toggleSharedRoomPeople:focus { background: #223b30; border-color: #68937e; }
 QLabel#SharedAvatar { background: #263c34; border-radius: 15px; color: #e6f2ed; font-weight: 600; }
 QLabel#memberName { color: #edf5f2; font-weight: 600; }
 QLabel#memberActivity { color: #a3b5af; font-size: 9pt; }

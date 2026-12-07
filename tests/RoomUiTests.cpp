@@ -2986,6 +2986,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
     audience(*alice,{"Blair","Casey"});audience(*blair,{"Alice"});
     tileCount(*casey,a,2);tileCount(*casey,b,1);
+    auto* disclosure=button(*casey,"toggleSharedRoomPeople");
+    auto* memberStatus=casey->window().findChild<QLabel*>("memberActivity");
+    auto* roomHeader=casey->window().findChild<QWidget*>("sharedRoomHeader");
+    Check(memberStatus && roomHeader->isAncestorOf(disclosure) && disclosure->text()=="3 online");
+    casey->window().resize(1320,850);showPeople(*casey);QApplication::processEvents();
+    Check(disclosure->isChecked() && memberStatus->isVisible());disclosure->click();
+    Check(!memberStatus->isVisible() && disclosure->accessibleName().startsWith("Show people"));
+    casey->window().resize(740,600);QApplication::processEvents();Check(!memberStatus->isVisible());
+    QKeyEvent pressSpace(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier),releaseSpace(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);
+    QApplication::sendEvent(disclosure,&pressSpace);QApplication::sendEvent(disclosure,&releaseSpace);
+    Check(memberStatus->isVisible() && disclosure->isChecked());
+    casey->window().resize(1320,850);QApplication::processEvents();Check(memberStatus->isVisible());
     alice->window().resize(740,600); QApplication::processEvents();
     auto* hostDock=alice->window().findChild<QWidget*>("roomActionBar");
     for (auto* action:hostDock->findChildren<QPushButton*>()) if (action->isVisible()) {

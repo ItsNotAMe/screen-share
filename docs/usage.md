@@ -157,7 +157,9 @@ preview and control requests. Its arrow opens **Change shared screen…** and
 replace your outgoing source while everyone stays connected. Cancelling keeps
 your source and its input permissions. Switching requires fresh input grants.
 You can keep watching someone else throughout. Shared audio options are under
-**Your screen → Stream settings**. At compact widths, **People** opens the roster.
+**Your screen → Stream settings**. Use the chevron beside the online count at
+the top of the room to show or hide the member list. Your choice stays in
+effect as you resize the window or switch streams.
 
 Tiles use a recent frame when one is available locally. An unopened
 screen or a hardware-only frame shows a monitor icon. The switcher does not

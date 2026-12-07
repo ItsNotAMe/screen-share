@@ -3,6 +3,7 @@
 #include "room/qt/SharedRoomConnection.h"
 #include <QHash>
 #include <QSet>
+#include <optional>
 class QStackedWidget;
 class QScrollArea;
 class QVBoxLayout;
@@ -53,7 +54,8 @@ private:
     QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
     QPushButton *share_, *shareOptions_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
-    QLabel *peopleHeading_, *roomSummary_;
-    bool compactPeople_ = false, fullscreen_ = false, controlRequested_ = false;
+    QLabel* peopleHeading_;
+    std::optional<bool> peopleExpanded_;
+    bool fullscreen_ = false, controlRequested_ = false;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
 };
