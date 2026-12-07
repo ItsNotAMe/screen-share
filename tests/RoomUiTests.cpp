@@ -2942,6 +2942,23 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     };
     const auto a=publish(*alice);
     for(auto* participant:{blair.get(),casey.get()})Wait([&]{auto* v=media(*participant,false);return v && v->session().frameStatistics().received>=3;});
+    // Measure the visible artwork and glyphs, not just the button rectangles.
+    auto alignedPair=[](QPushButton* button,int minGap){
+        auto shot=button->grab();const qreal scale=shot.devicePixelRatio();const auto image=shot.toImage();
+        QRect icon,label;bool gap=false;
+        for(int x=qRound(4*scale);x<image.width()-qRound(4*scale);++x) {
+            QRect column;
+            for(int y=qRound(5*scale);y<image.height()-qRound(5*scale);++y) {
+                const auto color=image.pixelColor(x,y);
+                if(color.red()>90 && color.green()>120 && color.blue()>100)column|=QRect(x,y,1,1);
+            }
+            if(column.isEmpty()){if(!icon.isEmpty())gap=true;continue;}
+            (gap?label:icon)|=column;
+        }
+        Check(!icon.isEmpty() && !label.isEmpty() && label.left()-icon.right()-1>=minGap*scale &&
+            std::abs(QRectF(icon).center().y()-QRectF(label).center().y())<=2*scale);
+    };
+    alignedPair(button(*alice,"shareRoomScreen"),7);alignedPair(button(*casey,"shareRoomScreen"),7);
     auto audience=[&](RoomApplication& app,const QStringList& names){
         auto* count=button(app,"roomAudience"); Check(count && count->isVisible());
         auto* list=count->menu()->findChild<QListWidget*>("roomAudienceNames");Check(list);
@@ -2957,6 +2974,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     };
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
     auto* audienceButton=button(*alice,"roomAudience");auto* audienceMenu=audienceButton->menu();
+    alignedPair(audienceButton,4);
     audienceMenu->popup(audienceButton->mapToGlobal(QPoint()));Check(audienceMenu->findChild<QListWidget*>("roomAudienceNames")->isVisible());
     // A deliberate stop must survive the server's updated roster and media teardown.
     for(auto* tile:casey->window().findChildren<QPushButton*>("watchMember"))if(tile->isChecked())tile->click();

@@ -21,6 +21,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QKeyEvent>
+#include <QStyleOptionButton>
 #include <QElapsedTimer>
 #include "room/protocol/RoomProtocol.h"
 
@@ -72,10 +73,40 @@ public:
 QString viewerCountText(int count) {
     return QString("%1 %2").arg(count).arg(count==1?"viewer":"viewers");
 }
-class AudienceButton final : public QPushButton {
+// Align the visible glyphs with the artwork. A font's line box includes room
+// for descenders even when the label contains only digits or capital letters.
+void drawIconLabel(QPainter& p,const QRect& rect,const QIcon& icon,QSize size,const QString& text,
+                   int gap,Qt::LayoutDirection direction,QIcon::Mode mode=QIcon::Normal) {
+    const QRectF ink=QFontMetricsF(p.font(),p.device()).tightBoundingRect(text);
+    const int textWidth=qCeil(ink.width());
+    const int left=rect.x()+(rect.width()-size.width()-gap-textWidth)/2;
+    QRect art(left,rect.y()+(rect.height()-size.height())/2,size.width(),size.height());
+    QRect label(left+size.width()+gap,rect.y(),textWidth,rect.height());
+    art=QStyle::visualRect(direction,rect,art);label=QStyle::visualRect(direction,rect,label);
+    icon.paint(&p,art,Qt::AlignCenter,mode);
+    p.drawText(QPointF(label.x()-ink.left(),qRound(rect.y()+rect.height()/2.0-ink.center().y())),text);
+}
+class IconLabelButton : public QPushButton {
 public:
-    AudienceButton() {
-        setObjectName("roomAudience");setIcon(uiIcon("eye","#b8d9cb"));setIconSize({15,15});setFixedHeight(32);
+    IconLabelButton(const QString& text,int gap,int inset):QPushButton(text),gap_(gap),inset_(inset) {}
+    QSize sizeHint() const override {
+        return {iconSize().width()+gap_+fontMetrics().horizontalAdvance(text())+2*inset_,height()};
+    }
+    QSize minimumSizeHint() const override {return sizeHint();}
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionButton opt;initStyleOption(&opt);opt.text.clear();opt.icon={};
+        QPainter p(this);style()->drawControl(QStyle::CE_PushButton,&opt,&p,this);
+        p.setPen(palette().color(isEnabled()?QPalette::Active:QPalette::Disabled,QPalette::ButtonText));
+        drawIconLabel(p,rect(),icon(),iconSize(),text(),gap_,layoutDirection(),isEnabled()?QIcon::Normal:QIcon::Disabled);
+    }
+private:
+    int gap_,inset_;
+};
+class AudienceButton final : public IconLabelButton {
+public:
+    AudienceButton():IconLabelButton({},5,6) {
+        setObjectName("roomAudience");setIcon(uiIcon("eye","#b8d9cb"));setIconSize({16,16});setFixedHeight(32);
         auto* popup=new QMenu(this);setMenu(popup);
         auto* content=new QWidget;auto* body=new QVBoxLayout(content);body->setContentsMargins(9,6,9,6);body->setSpacing(6);
         auto* title=new QLabel("Watching your screen");body->addWidget(title);
@@ -109,7 +140,7 @@ public:
     QTimer expiry;
     QPixmap poster;
     QPixmap fallback=uiIcon("display","#a1c1b3").pixmap(18,18);
-    QPixmap eye=uiIcon("eye","#edf7f1").pixmap(14,14);
+    QIcon eye=uiIcon("eye","#edf7f1");
     int viewers=-1;
     void clearPreview() {
         expiry.stop(); sampled.invalidate(); poster={}; update();
@@ -173,9 +204,9 @@ protected:
         if(viewers>=0) {
             const auto count=QString::number(viewers);
             label.setPointSizeF(8.5);p.setFont(label);
-            const QRect badge(4,3,21+p.fontMetrics().horizontalAdvance(count),16);
+            const QRect badge(4,3,25+p.fontMetrics().horizontalAdvance(count),17);
             p.setPen(Qt::NoPen);p.setBrush(QColor(11,25,19,225));p.drawRoundedRect(badge,5,5);
-            p.drawPixmap(7,4,eye);p.setPen(Qt::white);p.drawText(badge.adjusted(18,0,-2,0),Qt::AlignCenter,count);
+            p.setPen(Qt::white);drawIconLabel(p,badge,eye,{14,14},count,4,layoutDirection());
         }
         if(isChecked()) {
             const QRect mark(width()-19,4,14,14); p.setPen(Qt::NoPen);p.setBrush(QColor("#83e8cf"));p.drawEllipse(mark);
@@ -203,7 +234,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     shareTile_=new QWidget; shareTile_->setObjectName("roomLocalShareTile");shareTile_->setAttribute(Qt::WA_StyledBackground);
     shareTile_->setFixedHeight(44);dock->addWidget(shareTile_);
     auto* own=new QHBoxLayout(shareTile_); own->setContentsMargins(2,2,2,2);own->setSpacing(0);
-    share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(40); own->addWidget(share_);
+    share_=new IconLabelButton("Share screen",8,10); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(40); own->addWidget(share_);
     audience_=new AudienceButton;own->addWidget(audience_);audience_->hide();
     shareDivider_=new QWidget;shareDivider_->setObjectName("shareTileDivider");shareDivider_->setFixedSize(1,20);
     own->addWidget(shareDivider_,0,Qt::AlignVCenter);shareDivider_->hide();
