@@ -2841,6 +2841,22 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         auto* toggle=button(app,"toggleSharedRoomPeople");
         if (toggle->isVisible() && !toggle->isChecked()) toggle->click();
     };
+    auto tabsFor=[](RoomApplication& app){return app.window().findChild<QTabWidget*>("SessionSettingsTabs");};
+    auto sections=[](QTabWidget* tabs){
+        QStringList names;for(int i=0;i<tabs->count();++i)names.append(tabs->tabText(i));return names;
+    };
+    auto openSettings=[&](RoomApplication& app,QStringList expected,const QString& selected){
+        const auto gears=app.window().findChildren<QPushButton*>("openSessionSettings");
+        Check(gears.size()==1 && gears.first()->isVisible() && gears.first()->isEnabled());gears.first()->click();
+        auto* tabs=tabsFor(app);auto* overlay=app.window().findChild<QWidget*>("SessionSettingsOverlay");
+        Wait([&]{return tabs->isVisible() && overlay->findChild<QWidget*>("SessionSettings")->x()==overlay->width()-qMin(520,overlay->width());});
+        Check(sections(tabs)==expected && tabs->tabText(tabs->currentIndex())==selected && tabs->tabBar()->isVisible()==(expected.size()>1));
+        return tabs;
+    };
+    auto closeSettings=[&](RoomApplication& app){
+        button(app,"sessionSettingsBack")->click();
+        Wait([&]{return !tabsFor(app)->isVisible();});
+    };
     auto checkHost=[&](RoomApplication& app,const QString& name,bool moderator,int others) {
         showPeople(app);
         Wait([&]{
@@ -2850,10 +2866,21 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
                 ++badges;
             }
             for (auto* menu:app.window().findChildren<QPushButton*>("memberOptions")) menus+=menu->isVisible();
-            return badges==1 && menus==(moderator?others:0) && button(app,"sharedRoomSettings")->isVisible()==moderator;
+            return badges==1 && menus==(moderator?others:0) && sections(tabsFor(app)).contains("Room")==moderator;
         });
     };
     checkHost(*alice,"Alice",true,2); checkHost(*casey,"Alice",false,2);
+    Check(!button(*casey,"openSessionSettings")->isVisible());
+    auto* idleSettings=openSettings(*alice,{"Room"},"Room");
+    auto* nameField=idleSettings->findChild<QLineEdit*>("sharedRoomName");auto* savePolicy=button(*alice,"saveSharedRoomSettings");
+    const auto originalName=nameField->text();nameField->setText("Friday screens");Check(savePolicy->isEnabled());
+    // Global preferences remain a separate top-bar destination. Returning keeps this local draft.
+    button(*alice,"TitleSettings")->click();
+    auto* prefs=alice->window().findChild<QWidget*>("ProfilePreferences");Check(prefs && prefs->isVisible() && !idleSettings->isVisible());
+    button(*alice,"preferencesBack")->click();Check(idleSettings->isVisible() && nameField->text()=="Friday screens");
+    savePolicy->click();Wait([&]{return !idleSettings->isVisible() && casey->window().findChild<QLabel*>("SessionTitle")->text()=="Friday screens";});
+    openSettings(*alice,{"Room"},"Room");nameField->setText(originalName);savePolicy->click();
+    Wait([&]{return !idleSettings->isVisible() && casey->window().findChild<QLabel*>("SessionTitle")->text()==originalName;});
     auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
         QPushButton* options=nullptr;
         for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
@@ -2988,6 +3015,27 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
     Check(!media(*casey,false)); // Multiple remote sources require a choice.
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
+    openSettings(*casey,{"Playback"},"Playback");closeSettings(*casey);
+    auto* combined=openSettings(*alice,{"Playback","Sharing","Room"},"Playback");
+    auto* playback=combined->currentWidget()->findChild<QCheckBox*>("playbackMuted");Check(playback && playback->isVisible());
+    const auto muted=playback->isChecked();playback->click();
+    Wait([&]{return media(*alice,false)->session().status().playback.selected.muted!=muted;});
+    playback->click();Wait([&]{return media(*alice,false)->session().status().playback.selected.muted==muted;});
+    combined->setCurrentIndex(2);nameField->setText("Unsubmitted room edit");combined->setCurrentIndex(1);
+    auto* frameRate=combined->currentWidget()->findChild<QComboBox*>("sessionFrameRate");
+    Check(frameRate && frameRate->isVisible() && media(*alice,false)->isVisible() && !media(*alice,true)->isVisible());
+    const int oldChoice=frameRate->currentIndex(),fps=frameRate->currentData().toInt()==30?60:30;
+    auto chooseFps=[&](int index){frameRate->setCurrentIndex(index);QMetaObject::invokeMethod(frameRate,"activated",Q_ARG(int,index));};
+    chooseFps(frameRate->findData(fps));Wait([&]{return media(*alice,true)->session().status().stream.preferences.fps==fps &&
+        media(*alice,true)->session().status().stream.preferences.fpsMode==SettingMode::Manual;});
+    chooseFps(oldChoice);
+    combined->setCurrentIndex(2);Check(nameField->text()=="Unsubmitted room edit");
+    closeSettings(*alice);openSettings(*alice,{"Playback","Sharing","Room"},"Playback");Check(nameField->text()==originalName);
+    if(!previews.isEmpty()){
+        combined->setCurrentIndex(2);
+        Check(alice->window().findChild<QWidget*>("SessionSettings")->grab().save(QDir(previews).filePath("shared-room-settings.png")));
+    }
+    closeSettings(*alice);
     audience(*alice,{"Blair","Casey"});audience(*blair,{"Alice"});
     tileCount(*casey,a,2);tileCount(*casey,b,1);
     auto* disclosure=button(*casey,"toggleSharedRoomPeople");
@@ -3045,8 +3093,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{auto state=stateFor(blairInput,c);return state && state->requested==screenshare::input::Gamepad && !state->granted;});
     button(*blair,"shareRoomScreen")->click();
     auto* sharing=media(*blair,true); Check(sharing->isVisible());
-    auto* settings=sharing->sharedActions()->findChild<QPushButton*>("openSessionSettings");
-    Check(settings && settings->isVisible() && settings->text().isEmpty() && settings->accessibleName()=="Stream settings");
+    openSettings(*blair,{"Playback","Sharing"},"Sharing");closeSettings(*blair);
     RespondToInputRequest(*sharing,screenshare::input::Gamepad,true,c);
     Wait([&]{return requestPad->property("controlState").toString()=="granted";});
     requestPad->click(); Wait([&]{auto state=stateFor(blairInput,c);return state && !state->granted;});
@@ -3146,14 +3193,20 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(outgoing->session().status().capture.selected.window==replacement.window && outgoing->session().status().capture.revision==original.capture.revision+1);
     liveFrames();
 #endif
+    auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
+    Wait([&]{return changing->isVisible() && sections(changing)==QStringList{"Sharing","Room"};});
+    closeSettings(*blair);
     audience(*blair,{"Casey"});tileCount(*casey,b,1);
     auto* surviving=media(*casey,false); Check(surviving);
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
+    openSettings(*casey,{"Playback"},"Playback");
     blair->window().findChild<QAction*>("stopSharedScreen")->trigger();
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});
+    Check(!tabsFor(*casey)->isVisible() && !button(*casey,"openSessionSettings")->isVisible());
+    openSettings(*blair,{"Room"},"Room");closeSettings(*blair);
     Check(casey->browser()->inRoom() && blair->browser()->inRoom());
     checkHost(*blair,"Blair",true,1); checkHost(*casey,"Blair",false,1);
     confirmRemoval(*blair,"Casey",true); Wait([&]{return !casey->browser()->inRoom();});

@@ -7,6 +7,7 @@
 #include "ui/PeerDiagnosticsWidget.h"
 #include "ui/SessionDetailsWidget.h"
 #include "ui/SessionPopup.h"
+#include "ui/SessionSettingsDrawer.h"
 #include "shared/PresentationDiagnostics.h"
 #include "shared/PipelineDiagnostics.h"
 #include "shared/RoomDiagnosticReport.h"
@@ -55,8 +56,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QScrollBar>
-#include <QTabBar>
-#include <QVariantAnimation>
 #include <QKeyEvent>
 #include "ui/AppShellWindow.h"
 #include <thread>
@@ -64,52 +63,6 @@
 using namespace screenshare::v2;
 using namespace screenshare::media;
 namespace {
-class SettingsBackdrop final : public QWidget {
-public:
-    SettingsBackdrop(QWidget* parent):QWidget(parent) {
-        qApp->installEventFilter(this);
-        animation_.setDuration(180);animation_.setEasingCurve(QEasingCurve::OutCubic);
-        connect(&animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value){progress_=value.toReal();positionPanel();});
-        connect(&animation_,&QVariantAnimation::finished,this,[this]{if(!opening_){hide();if(didClose)didClose();}});
-    }
-    ~SettingsBackdrop() override {qApp->removeEventFilter(this);}
-    QWidget* panel=nullptr;
-    std::function<void()> dismiss,didClose;
-    std::function<void(int)> panelMoved;
-    void slide(bool open){
-        animation_.stop();opening_=open;
-        if(open){show();raise();}
-        animation_.setStartValue(progress_);animation_.setEndValue(open?1.0:0.0);animation_.start();
-    }
-protected:
-    bool eventFilter(QObject* watched,QEvent* event) override {
-        auto* target=qobject_cast<QWidget*>(watched);
-        if(isVisible() && target && parentWidget()->isAncestorOf(target) && !isAncestorOf(target) && target!=this) {
-            switch(event->type()) {
-            case QEvent::MouseButtonPress:
-                if(static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton && dismiss)dismiss();
-                return true;
-            case QEvent::MouseButtonRelease:case QEvent::MouseButtonDblClick:
-            case QEvent::MouseMove:case QEvent::Wheel:case QEvent::KeyPress:case QEvent::KeyRelease:
-                return true;
-            default:break;
-            }
-        }
-        return QWidget::eventFilter(watched,event);
-    }
-    void resizeEvent(QResizeEvent* event) override{QWidget::resizeEvent(event);positionPanel();}
-    void mousePressEvent(QMouseEvent* event) override {
-        if(event->button()==Qt::LeftButton && panel && !panel->geometry().contains(event->position().toPoint())) {
-            if(dismiss)dismiss();event->accept();return;
-        }
-        QWidget::mousePressEvent(event);
-    }
-private:
-    void positionPanel(){if(panel){const int w=qMin(520,width());panel->setGeometry(width()-qRound(w*progress_),0,w,height());if(panelMoved)panelMoved(panel->x());}}
-    QVariantAnimation animation_;
-    qreal progress_=0;
-    bool opening_=false;
-};
 class AdvancedDisclosure final : public QPushButton {
 public:
     AdvancedDisclosure() {
@@ -129,10 +82,6 @@ class OutputDeviceCombo final : public QComboBox {
 public:
     std::function<void()> refresh;
     void showPopup() override {if(refresh)refresh();QComboBox::showPopup();}
-};
-class SettingsTabs final : public QTabWidget {
-protected:
-    void resizeEvent(QResizeEvent* event) override {QTabWidget::resizeEvent(event);tabBar()->setFixedWidth(width());}
 };
 class SessionVolumeSlider final : public QSlider {
 public:
@@ -587,29 +536,8 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto* dashboard = new QWidget; dashboard->setObjectName("SessionDashboard"); dashboard->setAttribute(Qt::WA_StyledBackground);
     auto* dashboardLayout = new QVBoxLayout(dashboard); UiSpacing::applyPage(dashboardLayout);
     pages->addWidget(dashboard);
-    auto* settingsPage = new SettingsBackdrop(dashboard); settingsDrawer_=settingsPage;settingsPage->setObjectName("SessionSettingsOverlay");settingsPage->setAttribute(Qt::WA_StyledBackground);
-
-    auto* drawer=new QWidget(settingsPage);drawer->setObjectName("SessionSettings");drawer->setAttribute(Qt::WA_StyledBackground);settingsPage->panel=drawer;
-    auto* settingsLayout = new QVBoxLayout(drawer); settingsLayout->setContentsMargins(20,20,20,20);settingsLayout->setSpacing(16);
-    auto* settingsHeading=new QHBoxLayout;
-    auto* settingsTitle = new QLabel(config.room.host ? "Room settings" : "Playback settings"); settingsTitle->setObjectName("SectionHeading");settingsHeading->addWidget(settingsTitle,1);
-    auto* backToSession = new QPushButton; backToSession->setObjectName("sessionSettingsBack");backToSession->setAccessibleName("Close settings");backToSession->setToolTip("Close settings");backToSession->setFixedSize(36,36);settingsHeading->addWidget(backToSession);settingsLayout->addLayout(settingsHeading);
-    auto* settingsTabs = new SettingsTabs; settingsTabs->setObjectName("SessionSettingsTabs"); settingsLayout->addWidget(settingsTabs,1);
-    settingsPage->hide();backToSession->setIcon(uiIcon("window-close"));
-    if(!config.room.host) {
-        settingsPage->panelMoved=[this,settingsPage,drawer](int){
-            if(settingsPage->isVisible())video_->setOverlayExclusion(QRect(video_->mapFromGlobal(drawer->mapToGlobal(QPoint())),drawer->size()));
-        };
-        settingsPage->didClose=[this]{video_->setOverlayExclusion({});};
-    }
-    auto hideSettings=[settingsPage]{settingsPage->slide(false);};
-    auto showSettings=[this,settingsPage,dashboard,backToSession,drawer]{
-        settingsPage->setGeometry(dashboard->rect());
-        settingsPage->slide(true);backToSession->setFocus();
-    };
-    settingsPage->dismiss=hideSettings;
-    connect(backToSession,&QPushButton::clicked,this,hideSettings);
-    if(config.room.host){auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escape,&QShortcut::activated,this,hideSettings);}
+    auto* settingsPage=config.room.sharedStream?nullptr:new SessionSettingsDrawer(dashboard,config.room.host?"Room settings":"Playback settings");
+    if(settingsPage && !config.room.host)settingsPage->panelChanged=[this](QWidget* panel){setSettingsOverlay(panel);};
     auto move = [layout](QWidget* widget,QBoxLayout* destination,int stretch=0) { layout->removeWidget(widget); destination->addWidget(widget,stretch); };
     auto* sessionHeader = new QHBoxLayout;
     room_->setObjectName("SessionTitle"); room_->setWordWrap(true); move(room_,sessionHeader,1); move(phase_,sessionHeader);
@@ -858,20 +786,24 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     connect(audioKind_,&QComboBox::currentIndexChanged,this,refreshAudioFields);refreshAudioFields();sharedAudioSettings_->hide();alignOptionRows(shareAudioForm);
     detachField(captureState_);layout->addWidget(captureState_);
     if(config.room.host && config.room.sharedStream) {form->addRow(sharedAudioSettings_);sharedAudioSettings_->show();}
-    if(config.room.host) { settingsTabs->addTab(sourceSettings,"Stream"); sourceSettings->show(); playbackWidget->hide(); }
-    else { settingsTabs->addTab(playbackWidget,"Playback"); playbackWidget->show(); sourceSettings->hide();
-        if(auto* controller=gamepad_->findChild<QComboBox*>("controllerDevice"))playbackForm->addRow("Controller",controller);
-    }
+    QWidget* mediaSettings=config.room.host?static_cast<QWidget*>(sourceSettings):playbackWidget;
+    (config.room.host?playbackWidget:static_cast<QWidget*>(sourceSettings))->hide();
+    if(!config.room.host)if(auto* controller=gamepad_->findChild<QComboBox*>("controllerDevice"))playbackForm->addRow("Controller",controller);
     layout->removeItem(roomForm);
-    auto* roomSettings=new QWidget; roomSettings->setLayout(roomForm);
-    if(config.room.host && !config.room.sharedStream) settingsTabs->addTab(roomSettings,"Room"); else {roomSettings->setParent(settingsPage);roomSettings->hide();}
+    auto* roomSettings=new QWidget(this);roomSettings->setLayout(roomForm);roomSettings->hide();
+    if(settingsPage) {
+        settingsPage->tabs->addTab(mediaSettings,uiIcon(config.room.host?"play":"volume"),config.room.host?"Stream":"Playback");
+        mediaSettings->show();
+        if(config.room.host){settingsPage->tabs->addTab(roomSettings,uiIcon("room"),"Room");roomSettings->show();}
+    } else {
+        sharedSettingsPage_=mediaSettings;mediaSettings->hide();
+    }
     // Profile editing belongs to the application's top-bar menu.
     roomForm->setRowVisible(nickname_,false); roomForm->setRowVisible(updateNickname_,false);
     if(config.room.host)roomForm->setRowVisible(updatePolicy_,false);roomForm->setRowVisible(reloadRoom,false);
     layout->removeWidget(roomUpdateState_); roomForm->addRow(roomUpdateState_);
     layout->removeWidget(settingsState_); form->addRow(settingsState_);
     layout->removeWidget(roomLink_);roomLink_->setParent(this);roomLink_->hide();
-    settingsTabs->setTabIcon(0,uiIcon(config.room.host?"play":"volume"));if(config.room.host)settingsTabs->setTabIcon(1,uiIcon("room"));settingsTabs->setIconSize(QSize(22,22));settingsTabs->tabBar()->setExpanding(true);
     if(config.room.host) {
         auto* streamSave=new QTimer(this);streamSave->setSingleShot(true);streamSave->setInterval(350);
         auto queueStream=[streamSave]{streamSave->start();};
@@ -932,9 +864,12 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         sharedActions_=new QWidget(this); sharedActions_->setLayout(footer);
         footer->setContentsMargins(0,0,0,0); footer->setSpacing(6); dashboardLayout->addWidget(sharedActions_);
     } else { footer->setSpacing(12); dashboardLayout->addLayout(footer); }
-    auto* openSettings=new QPushButton(config.room.host?"Room settings":"Playback settings"); openSettings->setObjectName("openSessionSettings");
-    openSettings->setIcon(uiIcon("settings"));if(config.room.host)footer->addWidget(openSettings);
-    connect(openSettings,&QPushButton::clicked,this,[showSettings,settingsTabs]{settingsTabs->setCurrentIndex(0);showSettings();});
+    QPushButton* openSettings=nullptr;
+    if(settingsPage) {
+        openSettings=new QPushButton(config.room.host?"Room settings":"Playback settings");openSettings->setObjectName("openSessionSettings");
+        openSettings->setIcon(uiIcon("settings"));if(config.room.host)footer->addWidget(openSettings);
+        connect(openSettings,&QPushButton::clicked,settingsPage,[settingsPage]{settingsPage->tabs->setCurrentIndex(0);settingsPage->open();});
+    }
     if(config.room.host) {copyLink_->setText("Copy invite");copyLink_->setIcon(uiIcon("copy"));move(copyLink_,footer);}
     else {
         auto* mute=new QPushButton; mute->setObjectName("sessionMute"); mute->setCheckable(true); mute->setChecked(playbackMuted_->isChecked());mute->setFixedSize(42,42);mute->setIconSize(QSize(20,20));
@@ -978,13 +913,13 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             window()->showFullScreen();video_->setFocus();
             Toast::show(window(),"Fullscreen. Ctrl+Alt+Shift+F exits fullscreen. Ctrl+Alt+Shift+Q releases control.",6500);
         });
-        auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escape,&QShortcut::activated,this,[this,settingsPage,hideSettings]{if(streamFullscreen_){exitFullscreen_();return;}if(settingsPage->isVisible())hideSettings();});
+        auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escape,&QShortcut::activated,this,[this]{if(streamFullscreen_)exitFullscreen_();});
         auto* toggle=new QPushButton("Controls"); toggle->setObjectName("toggleSessionControls");toggle->setIcon(uiIcon("controls"));toggle->setIconSize(QSize(20,20));toggle->setFixedHeight(42);toggle->setCheckable(true);toggle->setChecked(true);footer->addWidget(toggle);
         connect(toggle,&QPushButton::toggled,controlsScroll,&QWidget::setVisible);
-        openSettings->setText({});openSettings->setAccessibleName("Playback settings");openSettings->setToolTip("Playback settings");openSettings->setFixedSize(42,42);openSettings->setIconSize(QSize(20,20));footer->addWidget(openSettings);
+        if(openSettings){openSettings->setText({});openSettings->setAccessibleName("Playback settings");openSettings->setToolTip("Playback settings");openSettings->setFixedSize(42,42);openSettings->setIconSize(QSize(20,20));footer->addWidget(openSettings);}
     }
     if(config.room.host)footer->addStretch(); stop_->setText(config.room.host?"Stop sharing":"Leave room");stop_->setIcon(uiIcon("stop","#ffffff"));stop_->setIconSize(QSize(20,20));stop_->setMinimumHeight(42);move(stop_,footer);
-    if(config.room.host)for(auto* button:{openSettings,copyLink_,stop_}) {
+    if(config.room.host)for(auto* button:{openSettings,copyLink_,stop_}) if(button) {
         button->setFixedHeight(42);button->setIconSize(QSize(20,20));footer->setAlignment(button,Qt::AlignVCenter);
     }
     move(error_,dashboardLayout); error_->hide();
@@ -996,10 +931,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         const auto iconOnly=[](QPushButton* button,const QString& name,const QString& tip) {
             button->setText({}); button->setAccessibleName(name); button->setToolTip(tip); button->setFixedSize(42,42);
         };
-        if (config.room.host) {
-            iconOnly(openSettings,"Stream settings","Stream settings");
-            settingsTitle->setText("Stream settings");
-        } else {
+        if (!config.room.host) {
             iconOnly(fullscreenButton_,"Fullscreen",fullscreenButton_->toolTip());
             auto* toggle=findChild<QPushButton*>("toggleSessionControls");
             iconOnly(toggle,"Remote controls","Remote controls · Request mouse, keyboard or controller access");
@@ -1132,7 +1064,6 @@ void RoomSessionWindow::resizeEvent(QResizeEvent* event) {
         hostSourceActions_->setDirection(compact?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
         hostRttMetric_->setVisible(!compact);hostFpsMetric_->setVisible(!compact);
     }
-    if(settingsDrawer_)QTimer::singleShot(0,this,[this]{settingsDrawer_->setGeometry(settingsDrawer_->parentWidget()->rect());});
     QWidget::resizeEvent(event);
 }
 RoomSessionWindow::~RoomSessionWindow() {
@@ -1143,6 +1074,10 @@ RoomSessionWindow::~RoomSessionWindow() {
     // A shared room mounts these controls in its bottom bar. Their callbacks
     // belong to this stream and must disappear with it when switching.
     delete sharedActions_;
+    delete sharedSettingsPage_;
+}
+void RoomSessionWindow::setSettingsOverlay(QWidget* panel) {
+    video_->setOverlayExclusion(panel?QRect(video_->mapFromGlobal(panel->mapToGlobal(QPoint())),panel->size()):QRect{});
 }
 void RoomSessionWindow::setCompactSharedActions(bool compact) {
     if (!sharedActions_) return;

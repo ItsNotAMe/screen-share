@@ -1,4 +1,6 @@
 #include "SharedRoomPage.h"
+#include "SessionSettingsDrawer.h"
+#include "SharedRoomPolicyEditor.h"
 #include "SourcePickerDialog.h"
 #include "UiStyle.h"
 #include "Toast.h"
@@ -10,9 +12,6 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QUuid>
-#include <QCheckBox>
-#include <QSpinBox>
-#include <QFormLayout>
 #include <QTextBoundaryFinder>
 #include <QStyle>
 #include <QMenu>
@@ -23,7 +22,6 @@
 #include <QKeyEvent>
 #include <QStyleOptionButton>
 #include <QElapsedTimer>
-#include "room/protocol/RoomProtocol.h"
 
 using namespace screenshare;
 
@@ -270,25 +268,25 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         }
     });
     strip->resized=[this]{LayoutScreens();};
-    settings_=new QPushButton; settings_->setObjectName("sharedRoomSettings"); settings_->setIcon(uiIcon("room-settings"));
-    settings_->setAccessibleName("Room settings"); settings_->setToolTip("Room settings · Name, public listing and people limit"); settings_->setFixedSize(42,42); settings_->hide();
+    settings_=new QPushButton;settings_->setObjectName("openSessionSettings");settings_->setIcon(uiIcon("settings"));
+    settings_->setAccessibleName("Session settings");settings_->setToolTip("Session settings");settings_->setFixedSize(42,42);settings_->hide();
     mediaActions_=new QStackedWidget; mediaActions_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
     dock->addWidget(mediaActions_); mediaActions_->hide();
     dock->addWidget(settings_);
     invite_=new QPushButton; invite_->setObjectName("copySharedRoomInvite"); invite_->setIcon(uiIcon("link")); invite_->setFixedSize(42,42);
     invite_->setAccessibleName("Copy invite link"); invite_->setToolTip("Copy invite link"); dock->addWidget(invite_);
+    settingsDrawer_=new SessionSettingsDrawer(this,"Session settings");settingsDrawer_->tabs->setTabBarAutoHide(true);
+    settingsDrawer_->panelChanged=[this](QWidget* panel){if(viewer_)viewer_->setSettingsOverlay(panel);};
+    roomPolicy_=new SharedRoomPolicyEditor(this);
+    roomPolicy_->submit=[this](const QString& name,bool listed,int limit,qint64 revision){
+        if(ending_ || !connection_.Ready() || !CanManageRoom())return;
+        connection_.SetPolicy(name,listed,limit,revision);settingsDrawer_->dismiss();
+    };
     connect(settings_,&QPushButton::clicked,this,[this]{
-        auto* dialog = new SessionPopup("Room settings",this); dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setPanelSize({460,350}); auto* form = new QFormLayout;
-        auto* name = new QLineEdit(roster_.name); name->setMaxLength(256); form->addRow("Room name",name);
-        auto* limit = new QSpinBox; limit->setRange(2,64); limit->setValue(roster_.limit); form->addRow("People limit",limit);
-        auto* listed = new QCheckBox("Public room"); listed->setChecked(roster_.publicRoom); form->addRow(listed);
-        dialog->body->addLayout(form); auto* save = new QPushButton("Save"); dialog->body->addWidget(save);
-        connect(name,&QLineEdit::textChanged,save,[save](const QString& value){save->setEnabled(!room::wire::NormalizeRoomName(value).isEmpty());});
-        connect(save,&QPushButton::clicked,dialog,[this,dialog,name,limit,listed,revision=roster_.policyRevision]{
-            connection_.SetPolicy(name->text(),listed->isChecked(),limit->value(),revision); dialog->accept();
-        });
-        dialog->open();
+        if(CanManageRoom())roomPolicy_->sync(roster_,true);
+        auto* current=dynamic_cast<RoomSessionWindow*>(stage_->currentWidget());
+        settingsDrawer_->tabs->setCurrentWidget(current?current->sharedSettingsPage():roomPolicy_);
+        settingsDrawer_->open();
     });
     connection_.policyConflict = [this]{ Toast::show(window(),"Room settings changed. Reopen settings to review them."); };
     auto* leave = new QPushButton; leave->setFixedSize(42,42); leave->setIcon(uiIcon("leave","#efa99c")); leave->setObjectName("leaveSharedRoom"); leave->setAccessibleName("Leave room"); leave->setToolTip("Leave room"); dock->addWidget(leave);
@@ -353,7 +351,7 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
     invite_->setEnabled(ready); share_->setEnabled(!ending_ && (publisher_ ? publisher_->isEnabled() : ready));
-    settings_->setVisible(!connection_.self().isEmpty() && roster_.moderator == connection_.self()); settings_->setEnabled(ready);
+    SyncSettings();
     share_->setText(controlRequested_ ? "Review request" : publisher_ ? "Your screen" : "Share screen");
     share_->setAccessibleName(share_->text());share_->setToolTip(controlRequested_?"Open your screen to review control requests":publisher_?"Show your screen":"Share a display or window");
     share_->setIcon(uiIcon(controlRequested_ ? "controls" : "display","#83e8db"));
@@ -585,6 +583,8 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
 void SharedRoomPage::MediaClosed(bool publishing) {
     auto& panel = publishing ? publisher_ : viewer_;
     if (!panel) return;
+    auto* tabs=settingsDrawer_->tabs;
+    tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
     else {controlRequested_ = false;preferOwnPreview_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
@@ -602,6 +602,7 @@ void SharedRoomPage::revokeControl() {
 void SharedRoomPage::End(Error error, const QString& notice) {
     if (ending_) return;
     ending_ = true; endError_ = error; endNotice_ = notice; setEnabled(false);
+    settingsDrawer_->dismiss(false);
     if (viewer_) viewer_->close();
     if (publisher_) publisher_->close();
     MaybeFinish();
@@ -613,6 +614,28 @@ void SharedRoomPage::MaybeFinish() {
 }
 void SharedRoomPage::closeEvent(QCloseEvent* event) {
     event->ignore(); connection_.Leave();
+}
+bool SharedRoomPage::CanManageRoom() const {
+    return !connection_.self().isEmpty() && roster_.moderator==connection_.self();
+}
+void SharedRoomPage::SyncSettings() {
+    auto* tabs=settingsDrawer_->tabs;
+    if(viewer_ && tabs->indexOf(viewer_->sharedSettingsPage())<0)
+        tabs->insertTab(0,viewer_->sharedSettingsPage(),uiIcon("volume"),"Playback");
+    if(publisher_ && tabs->indexOf(publisher_->sharedSettingsPage())<0)
+        tabs->insertTab(viewer_?1:0,publisher_->sharedSettingsPage(),uiIcon("share"),"Sharing");
+    const int roomIndex=tabs->indexOf(roomPolicy_);
+    if(CanManageRoom()) {
+        roomPolicy_->sync(roster_,roomIndex<0);roomPolicy_->setEnabled(connection_.Ready() && !ending_);
+        if(roomIndex<0)tabs->addTab(roomPolicy_,uiIcon("room-settings"),"Room");
+    } else if(roomIndex>=0)tabs->removeTab(roomIndex);
+    const int count=tabs->count();
+    settings_->setVisible(count>0);
+    settings_->setEnabled(!ending_ && (viewer_ || publisher_ || connection_.Ready()));
+    if(!count){settingsDrawer_->dismiss(false);return;}
+    const QString title=count==1?tabs->tabText(0)+" settings":QStringLiteral("Session settings");
+    settingsDrawer_->setTitle(title);settings_->setAccessibleName(title);settings_->setToolTip(title);
+    if(viewer_ && settingsDrawer_->isVisible())viewer_->setSettingsOverlay(settingsDrawer_->visiblePanel());
 }
 void SharedRoomPage::LayoutPeople() {
     const bool narrow=width()<900;

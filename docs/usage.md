@@ -156,9 +156,12 @@ preview and control requests. Its arrow opens **Change shared screen…** and
 **Stop sharing**. Choose another window or display and select **Switch** to
 replace your outgoing source while everyone stays connected. Cancelling keeps
 your source and its input permissions. Switching requires fresh input grants.
-You can keep watching someone else throughout. Shared audio options are under
-**Your screen → Stream settings**. Use the chevron beside the online count at
-the top of the room to show or hide the member list. Your choice stays in
+You can keep watching someone else throughout. The bottom settings gear shows
+**Playback** for the screen you watch and **Sharing** for your outgoing video
+and audio. The room host also sees **Room** for the name, public listing, and
+people limit, even before anyone starts sharing. A single available section
+opens directly. The top-bar **Settings** still opens app-wide preferences.
+Use the chevron beside the online count to show or hide the member list. Your choice stays in
 effect as you resize the window or switch streams.
 
 Tiles use a recent frame when one is available locally. An unopened
@@ -176,8 +179,8 @@ requests control of your screen, open **Your screen**, find their name in
 **Viewers**, select the requested input, and choose **Allow** or **Deny**.
 Each person manages access to their own screen.
 
-[See two people sharing](design/05-shared-room.png) or
-[view the same room as its host](design/06-shared-room-host.png).
+[See two people sharing](design/05-shared-room.png), [view the same room as
+its host](design/06-shared-room-host.png), or [see the host’s settings drawer](design/07-shared-room-settings.png).
 
 The **Host** badge identifies who manages the room. Only that person sees
 the member menu with **Remove from room…**, which asks for confirmation.

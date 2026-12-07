@@ -8,6 +8,8 @@ class QStackedWidget;
 class QScrollArea;
 class QVBoxLayout;
 class QHBoxLayout;
+class SessionSettingsDrawer;
+class SharedRoomPolicyEditor;
 
 class SharedRoomPage final : public QWidget {
 public:
@@ -25,6 +27,8 @@ private:
     void Refresh();
     void LayoutPeople();
     void LayoutScreens();
+    bool CanManageRoom() const;
+    void SyncSettings();
     void SelectScreen(const QString& peer,const QString& stream);
     void WatchOnlyScreen();
     void ChooseSource(bool replacing = false);
@@ -55,6 +59,8 @@ private:
     QLabel *title_, *empty_, *notice_;
     QPushButton *share_, *shareOptions_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
     QLabel* peopleHeading_;
+    SessionSettingsDrawer* settingsDrawer_;
+    SharedRoomPolicyEditor* roomPolicy_;
     std::optional<bool> peopleExpanded_;
     bool fullscreen_ = false, controlRequested_ = false;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;

@@ -28,6 +28,8 @@ public:
     ~RoomSessionWindow() override;
     QtRoomSession& session() { return session_; }
     QWidget* sharedActions() const { return sharedActions_; }
+    QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
+    void setSettingsOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
     void revokeControl();
     void setProfileNickname(const QString&);
@@ -40,6 +42,7 @@ protected:
     void resizeEvent(QResizeEvent*) override;
 private:
     QWidget* sharedActions_ = nullptr;
+    QWidget* sharedSettingsPage_ = nullptr;
     screenshare::media::StreamPreferences ReadPreferences() const;
     QtRoomSession session_;
     RoomGamepadControl* gamepad_ = nullptr;
@@ -98,7 +101,6 @@ private:
     screenshare::media::CaptureSelection previewSource_;
     uint64_t previewRevision_ = 0;
     bool previewActive_ = false;
-    QWidget* settingsDrawer_ = nullptr;
     QWidget* sharedAudioSettings_ = nullptr;
     void RefreshHostPreview();
     void ConfirmViewerRemoval(const QString& peerId);
