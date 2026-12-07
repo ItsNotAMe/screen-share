@@ -2,6 +2,7 @@
 #include "RoomSessionWindow.h"
 #include "room/qt/SharedRoomConnection.h"
 #include <QHash>
+#include <QSet>
 class QStackedWidget;
 class QScrollArea;
 class QVBoxLayout;
@@ -24,6 +25,7 @@ private:
     void LayoutPeople();
     void LayoutScreens();
     void SelectScreen(const QString& peer,const QString& stream);
+    void WatchOnlyScreen();
     void ChooseSource(bool replacing = false);
     void StartMedia(bool publishing, const QString& publisher, const QString& stream);
     void Watch(const QString&, const QString&);
@@ -38,6 +40,8 @@ private:
     Connection connection_;
     Connection::Roster roster_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
+    QSet<QString> skippedStreams_;
+    bool preferOwnPreview_=false;
     Error endError_ = Error::None;
     QBoxLayout* columns_;
     QScrollArea* people_;

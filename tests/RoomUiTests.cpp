@@ -2889,8 +2889,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             const QRect child(label->mapTo(button,QPoint()),label->size());
             Check(button->rect().contains(child));
         }
-        if(button->isVisible())button->click();
-        else {
+        if(!button->isChecked() && button->isVisible())button->click();
+        else if(!button->isChecked()) {
             auto* menu=compact->menu();menu->popup(compact->mapToGlobal(QPoint()));
             QAction* choice=nullptr;for(auto* action:menu->actions())if(action->data()==id)choice=action;
             Check(choice && choice->isEnabled());menu->hide();choice->trigger();
@@ -2940,7 +2940,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         auto* video=panel->findChild<QWidget*>("roomVideo"); Check(video && video->isVisible());
         Check(roomPreview::save(app.window(),*video,*frame,QDir(previews).filePath(filename)));
     };
-    const auto a=publish(*alice), b=publish(*blair);
+    const auto a=publish(*alice);
+    for(auto* participant:{blair.get(),casey.get()})Wait([&]{auto* v=media(*participant,false);return v && v->session().frameStatistics().received>=3;});
+    // A deliberate stop must survive the server's updated roster and media teardown.
+    for(auto* tile:casey->window().findChildren<QPushButton*>("watchMember"))if(tile->isChecked())tile->click();
+    Wait([&]{return !media(*casey,false);});
+    const auto b=publish(*blair);
+    Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
+    Check(!media(*casey,false)); // Multiple remote sources require a choice.
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
     alice->window().resize(740,600); QApplication::processEvents();
     auto* hostDock=alice->window().findChild<QWidget*>("roomActionBar");

@@ -219,6 +219,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         if (!publisher_) {ChooseSource();return;}
         if (stage_->currentWidget()==publisher_.get() && viewer_) stage_->setCurrentWidget(viewer_.get());
         else stage_->setCurrentWidget(publisher_.get());
+        preferOwnPreview_=stage_->currentWidget()==publisher_.get();
         compactPeople_=false; Refresh();
     });
     columns_ = new QBoxLayout(QBoxLayout::LeftToRight); columns_->setSpacing(12); page->addLayout(columns_,1);
@@ -246,6 +247,10 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         }
         Refresh();
         if (!entered_) { entered_ = true; if (admitted) admitted(); }
+        QSet<QString> present;
+        for(const auto& m:roster_.members)if(!m.stream.isEmpty())present.insert(m.stream);
+        skippedStreams_.intersect(present);
+        WatchOnlyScreen();
     };
     connection_.reconnecting = [this] {
         notice_->setProperty("reconnecting",true); notice_->setText("Reconnecting to the room…"); notice_->show(); Refresh();
@@ -367,8 +372,21 @@ void SharedRoomPage::ChooseSource(bool replacing) {
 void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     const auto* member=Member(peer);
     if (!member || member->stream!=stream || stream.isEmpty()) return;
-    if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) Watch({},{});
-    else if (member->live) Watch(peer,stream);
+    preferOwnPreview_=false;
+    if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) {
+        // A deliberate stop also suppresses automatic switching to another already-listed share.
+        for(const auto& m:roster_.members)if(!m.stream.isEmpty())skippedStreams_.insert(m.stream);
+        Watch({},{});
+    } else if (member->live) Watch(peer,stream);
+}
+void SharedRoomPage::WatchOnlyScreen() {
+    if(viewer_ || !pendingPeer_.isEmpty() || preferOwnPreview_ || ending_ || !connection_.Ready())return;
+    const Connection::Member* only=nullptr;
+    for(const auto& m:roster_.members)if(m.id!=connection_.self() && m.live && m.connected) {
+        if(only)return;
+        only=&m;
+    }
+    if(only && !skippedStreams_.contains(only->stream)) Watch(only->id,only->stream);
 }
 void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     if ((!peer.isEmpty() && !connection_.Ready()) || ending_) return;
@@ -378,7 +396,10 @@ void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     pendingPeer_ = peer; pendingStream_ = stream;
     if (viewer_) { viewer_->revokeControl(); viewer_->setEnabled(false); viewer_->sharedActions()->setEnabled(false); viewer_->close(); return; }
     const auto* member = Member(peer);
-    if (member && member->live && member->stream == stream) StartMedia(false,peer,stream);
+    if (member && member->live && member->stream == stream) {
+        skippedStreams_.insert(stream); // A failed subscription may be retried manually.
+        StartMedia(false,peer,stream);
+    }
     pendingPeer_.clear(); pendingStream_.clear();
 }
 void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QString& stream) {
@@ -462,13 +483,13 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     if (!panel) return;
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
-    else controlRequested_ = false;
+    else {controlRequested_ = false;preferOwnPreview_=false;}
     if (ending_) { MaybeFinish(); return; }
     if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
     if (viewer_) stage_->setCurrentWidget(viewer_.get());
     else if (publisher_) stage_->setCurrentWidget(publisher_.get());
     else stage_->setCurrentWidget(emptyPage_);
-    Refresh();
+    Refresh();WatchOnlyScreen();
 }
 void SharedRoomPage::revokeControl() {
     if (publisher_) publisher_->revokeControl();

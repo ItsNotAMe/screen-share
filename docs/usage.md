@@ -145,8 +145,10 @@ not credentials or an arbitrary server address.
 
 On a service with shared rooms enabled, **Create room** opens the room with
 capture off. Select **Share screen** at the left of the bottom toolbar to
-share a display or window. Select someone’s tile to watch, or the checked tile
-to stop watching. When the tiles no longer fit, a single screen picker takes
+share a display or window. An idle viewer automatically watches the only
+available remote share. With several screens, select someone’s tile to watch.
+Select the checked tile to stop. The room respects that choice while those
+same streams remain available. When the tiles no longer fit, a single screen picker takes
 their place. **Copy invite link** is on the right.
 
 While sharing, the first tile becomes **Your screen**. Select it to see your
