@@ -2965,6 +2965,22 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     watch(*casey,b);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
+    // A viewer asks via the sliders button. The person sharing this screen
+    // can approve from their own preview even though someone else owns the room.
+    auto* controls=button(*casey,"toggleSessionControls"); controls->click();
+    auto* requestPad=media(*casey,false)->findChild<QToolButton*>("selectControllerInput");
+    Wait([&]{return requestPad && requestPad->isVisible() && requestPad->isEnabled();}); requestPad->click();
+    auto blairInput=media(*blair,true)->session().input();
+    Wait([&]{auto state=stateFor(blairInput,c);return state && state->requested==screenshare::input::Gamepad && !state->granted;});
+    for(auto* card:blair->window().findChildren<QPushButton*>("watchMember"))
+        if(card->property("peer")==b && card->isVisible()) card->click();
+    auto* sharing=media(*blair,true); Check(sharing->isVisible());
+    auto* settings=sharing->sharedActions()->findChild<QPushButton*>("openSessionSettings");
+    Check(settings && settings->isVisible() && settings->text().isEmpty() && settings->accessibleName()=="Stream settings");
+    RespondToInputRequest(*sharing,screenshare::input::Gamepad,true,c);
+    Wait([&]{return requestPad->property("controlState").toString()=="granted";});
+    requestPad->click(); Wait([&]{auto state=stateFor(blairInput,c);return state && !state->granted;});
+    controls->click();
     auto* dock=casey->window().findChild<QWidget*>("roomActionBar");
     auto* full=button(*casey,"sessionFullscreen"); Check(dock->isAncestorOf(full));
     full->click(); Wait([&]{return !dock->isVisible();});
@@ -2975,6 +2991,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         casey->window().resize(width,720); QApplication::processEvents();
         for (auto* btn:dock->findChildren<QPushButton*>()) if (btn->isVisible()) {
             const QRect bounds(btn->mapTo(dock,QPoint()),btn->size()); Check(dock->rect().contains(bounds));
+        }
+        for (auto name:{"sessionMute","sessionFullscreen","toggleSessionControls","openSessionSettings","leaveSharedRoom"}) {
+            auto* action=button(*casey,name);
+            Check(action && action->isVisible() && action->text().isEmpty() && !action->icon().isNull() &&
+                  action->size()==QSize(42,42) && !action->accessibleName().isEmpty() && !action->toolTip().isEmpty());
         }
         Check(full->isVisible() && button(*casey,"shareRoomScreen")->isVisible());
     }

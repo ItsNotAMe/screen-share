@@ -991,8 +991,18 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         for (int i = 0; i < sessionHeader->count(); ++i)
             if (auto* item = sessionHeader->itemAt(i)->widget()) item->hide();
         copyLink_->hide(); stop_->hide();
-        if (config.room.host) { openSettings->setText("Stream settings"); settingsTitle->setText("Stream settings"); }
-        else if (auto* toggle = findChild<QPushButton*>("toggleSessionControls")) toggle->setChecked(false);
+        const auto iconOnly=[](QPushButton* button,const QString& name,const QString& tip) {
+            button->setText({}); button->setAccessibleName(name); button->setToolTip(tip); button->setFixedSize(42,42);
+        };
+        if (config.room.host) {
+            iconOnly(openSettings,"Stream settings","Stream settings");
+            settingsTitle->setText("Stream settings");
+        } else {
+            iconOnly(fullscreenButton_,"Fullscreen",fullscreenButton_->toolTip());
+            auto* toggle=findChild<QPushButton*>("toggleSessionControls");
+            iconOnly(toggle,"Remote controls","Remote controls · Request mouse, keyboard or controller access");
+            toggle->setChecked(false);
+        }
     }
     for(auto* combo:findChildren<QComboBox*>()) styleComboPopup(combo);
     pages->setCurrentWidget(dashboard);
@@ -1136,13 +1146,6 @@ void RoomSessionWindow::setCompactSharedActions(bool compact) {
     if (!sharedActions_) return;
     for (auto name : {"sessionVolume", "sessionVolumePercent"})
         if (auto* item=sharedActions_->findChild<QWidget*>(name)) item->setVisible(!compact);
-    for (auto pair : {std::pair{"sessionFullscreen","Fullscreen"},std::pair{"toggleSessionControls","Controls"}})
-        if (auto* button=sharedActions_->findChild<QPushButton*>(pair.first)) {
-            button->setText(compact ? QString{} : QString::fromLatin1(pair.second));
-            button->setAccessibleName(pair.second);
-            if (QString(pair.first)=="toggleSessionControls") button->setToolTip("Remote controls and stream details");
-            button->setMinimumWidth(42); button->setMaximumWidth(compact ? 42 : QWIDGETSIZE_MAX);
-        }
 }
 void RoomSessionWindow::RefreshHostPreview() {
     ++previewRevision_;

@@ -154,6 +154,12 @@ Screen cards use a recent frame when one is available locally. An unopened
 screen or a hardware-only frame shows a monitor icon. The switcher does not
 download extra streams for thumbnails.
 
+While watching, open **Remote controls** (the sliders icon) and select
+**Mouse**, **Keyboard**, or **Controller** to request access. If someone
+requests control of your screen, open **Your screen**, find their name in
+**Viewers**, select the requested input, and choose **Allow** or **Deny**.
+Each person manages access to their own screen.
+
 [See two people sharing](design/05-shared-room.png) or
 [view the same room as its host](design/06-shared-room-host.png).
 

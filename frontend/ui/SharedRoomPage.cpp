@@ -189,7 +189,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         dialog->open();
     });
     connection_.policyConflict = [this]{ Toast::show(window(),"Room settings changed. Reopen settings to review them."); };
-    auto* leave = new QPushButton("Leave"); leave->setIcon(uiIcon("leave","#efa99c")); leave->setObjectName("leaveSharedRoom"); leave->setAccessibleName("Leave room"); leave->setToolTip("Leave room"); dock->addWidget(leave);
+    auto* leave = new QPushButton; leave->setFixedSize(42,42); leave->setIcon(uiIcon("leave","#efa99c")); leave->setObjectName("leaveSharedRoom"); leave->setAccessibleName("Leave room"); leave->setToolTip("Leave room"); dock->addWidget(leave);
     for (auto* btn:{share_,invite_,peopleButton_,settings_,leave}) { btn->setMinimumHeight(42); btn->setIconSize(QSize(18,18)); }
     connect(leave,&QPushButton::clicked,this,[this]{ close(); });
     connect(invite_,&QPushButton::clicked,this,[this]{
