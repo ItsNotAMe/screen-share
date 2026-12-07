@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QSlider>
 #include "RecordingGamepadSink.h"
+#include "SharedRoomPreview.h"
 #include "RecordingDesktopInput.h"
 #include "WindowPlacementChecks.h"
 #include <QMouseEvent>
@@ -331,8 +332,8 @@ public:
     void Retire() noexcept override {source_->Retire();}
     void Rebuild() override {source_->Rebuild();}
 };
-QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSize captureSize=QSize(320,180), std::shared_ptr<std::atomic_bool> closed={}, std::shared_ptr<std::atomic_bool> minimized={}, std::shared_ptr<std::atomic_bool> failed={}) {
-    return [audio,captureSize,closed,minimized,failed](WindowsRoomRuntimeOptions windows) -> RoomRuntimeFactory {
+QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSize captureSize=QSize(320,180), std::shared_ptr<std::atomic_bool> closed={}, std::shared_ptr<std::atomic_bool> minimized={}, std::shared_ptr<std::atomic_bool> failed={}, webrtc::scoped_refptr<webrtc::I420Buffer> example={}) {
+    return [audio,captureSize,closed,minimized,failed,example](WindowsRoomRuntimeOptions windows) -> RoomRuntimeFactory {
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
         windows.capture.sourceType = screenshare::CaptureSourceType::Window;
         windows.capture.windowHandle = reinterpret_cast<uint64_t>(captureWindow);
@@ -341,7 +342,7 @@ QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSiz
         windows.playbackForSelection = [audio](auto selection) { return proof::SyntheticPlayback(selection, audio); };
         return WindowsRoomRuntimeFactory(std::move(windows));
 #else
-        return [windows, audio,captureSize,closed,minimized,failed](auto identity, auto send) {
+        return [windows, audio,captureSize,closed,minimized,failed,example](auto identity, auto send) {
             NativeRoomRuntimeOptions options; options.preferences = windows.preferences; options.frames = windows.frames;
             options.presentation = windows.presentation;
             options.inputSink = windows.inputSink;
@@ -372,6 +373,9 @@ QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSiz
                 return [target,selection] {return std::make_unique<MappedSyntheticCapture>(640,360,selection.fps,target);};
             };
             options.deliver = [](auto& source, const auto& sample) { source.Push(*std::static_pointer_cast<SyntheticCaptureResource>(sample.resource), sample.capturedAt,sample.resource->inputGeneration); };
+            if (example) options.deliver=[example](auto& source,const auto& sample) {
+                source.PushBuffer(example,sample.capturedAt,sample.resource->inputGeneration);
+            };
             return CreateNativeRoomRuntime(identity, std::move(send), std::move(options));
         };
 #endif
@@ -2797,7 +2801,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto app = [&](const QString& name) {
         const auto path = profiles.filePath(name + ".ini");
         RoomProfile profile(path); Check(profile.saveNickname(name));
-        auto createRuntime = [factory=Factory(std::make_shared<proof::AudioEvidence>())](WindowsRoomRuntimeOptions options) {
+        const auto art=qEnvironmentVariable(name=="Alice"?"SCREENSHARE_ROOM_DEMO_GAME":"SCREENSHARE_ROOM_DEMO_EDITOR");
+        auto sample=art.isEmpty()?nullptr:roomPreview::source(art);
+        Check(art.isEmpty() || sample);
+        auto createRuntime = [factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
             options.inputSink=std::make_shared<RecordingGamepadSink>();
             options.useDefaultStun=false;
             return factory(std::move(options));
@@ -2825,9 +2832,38 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         return nullptr;
     };
     Check(!media(*alice,true) && !media(*casey,false));
+    auto showPeople=[&](RoomApplication& app) {
+        auto* toggle=button(app,"toggleSharedRoomPeople");
+        if (toggle->isVisible() && !toggle->isChecked()) toggle->click();
+    };
+    auto checkHost=[&](RoomApplication& app,const QString& name,bool moderator,int others) {
+        showPeople(app);
+        Wait([&]{
+            int badges=0, menus=0;
+            for (auto* badge:app.window().findChildren<QLabel*>("roomHostBadge")) if (badge->isVisible()) {
+                if (!badge->parentWidget()->findChild<QLabel*>("memberName")->toolTip().startsWith(name)) return false;
+                ++badges;
+            }
+            for (auto* menu:app.window().findChildren<QPushButton*>("memberOptions")) menus+=menu->isVisible();
+            return badges==1 && menus==(moderator?others:0) && button(app,"sharedRoomSettings")->isVisible()==moderator;
+        });
+    };
+    checkHost(*alice,"Alice",true,2); checkHost(*casey,"Alice",false,2);
+    auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
+        QPushButton* options=nullptr;
+        for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
+            if (opt->isVisible() && opt->accessibleName().endsWith(name)) options=opt;
+        Check(options && options->menu());
+        auto* menu=options->menu(); menu->popup(options->mapToGlobal(QPoint(0,options->height())));
+        Check(menu->isVisible()); auto* remove=menu->findChild<QAction*>("removeMember"); Check(remove && remove->isEnabled());
+        menu->hide(); remove->trigger();
+        auto* dialog=app.window().findChild<QDialog*>("roomRemoveConfirmation"); Check(dialog && dialog->isVisible());
+        if (confirm) dialog->findChild<QPushButton*>("confirmViewerRemoval")->click(); else dialog->reject();
+    };
+    confirmRemoval(*alice,"Casey",false); Check(casey->browser()->inRoom());
     const auto previews=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
     if (!previews.isEmpty()) {
-        Wait([&]{return alice->window().findChildren<QPushButton*>("watchMember").size()==3;});
+        Wait([&]{return alice->window().findChildren<QPushButton*>("memberOptions").size()==3;});
         alice->window().resize(1024,720); QApplication::processEvents(); QDir().mkpath(previews);
         Check(alice->window().grab().save(QDir(previews).filePath("shared-room-lobby.png")));
     }
@@ -2840,8 +2876,6 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto watch = [&](RoomApplication& app,const QString& id) {
         QPushButton* button=nullptr;
         Wait([&]{
-            auto* people=app.window().findChild<QPushButton*>("toggleSharedRoomPeople");
-            if (people && people->isVisible() && !people->isChecked()) people->click();
             for (auto* option:app.window().findChildren<QPushButton*>("watchMember"))
                 if (option->property("peer")==id && option->isVisible() && option->isEnabled()) button=option;
             return button!=nullptr;
@@ -2882,8 +2916,32 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             throw;
         }
     };
+    auto snapshot=[&](RoomApplication& app,const QString& filename) {
+        auto* panel=media(app,false); Check(panel);
+        auto original=panel->session().frameReady;
+        std::optional<screenshare::Nv12VideoFrame> frame;
+        panel->session().frameReady=[&](auto decoded){
+            if (!frame) frame=decoded;
+            if (original) original(std::move(decoded));
+        };
+        try { Wait([&]{return frame.has_value();}); }
+        catch (...) { panel->session().frameReady=original; throw; }
+        panel->session().frameReady=original;
+        auto* video=panel->findChild<QWidget*>("roomVideo"); Check(video && video->isVisible());
+        Check(roomPreview::save(app.window(),*video,*frame,QDir(previews).filePath(filename)));
+    };
     const auto a=publish(*alice), b=publish(*blair);
-    watch(*blair,a); watch(*casey,a);
+    watch(*blair,a); watch(*casey,a); watch(*alice,b);
+    alice->window().resize(740,600); QApplication::processEvents();
+    auto* hostDock=alice->window().findChild<QWidget*>("roomActionBar");
+    for (auto* action:hostDock->findChildren<QPushButton*>()) if (action->isVisible()) {
+        Check(hostDock->rect().contains(QRect(action->mapTo(hostDock,QPoint()),action->size())));
+    }
+    checkHost(*alice,"Alice",true,2);
+    if (!previews.isEmpty()) {
+        alice->window().resize(1320,850); QApplication::processEvents();
+        snapshot(*alice,"shared-room-host.png");
+    }
     for (auto* participant:{alice.get(),blair.get(),casey.get()}) {
         auto visible=[&](const char* name){
             const auto matches=participant->window().findChildren<QPushButton*>(name);
@@ -2891,6 +2949,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         };
         Check(visible("shareRoomScreen")==1 && visible("copySharedRoomInvite")==1 && visible("leaveSharedRoom")==1);
         Check(visible("stopRoom")==0 && visible("copyRoomLink")==0);
+        auto* bar=participant->window().findChild<QWidget*>("roomActionBar");
+        for (auto name:{"shareRoomScreen","copySharedRoomInvite","leaveSharedRoom"})
+            Check(bar->isAncestorOf(button(*participant,name)));
     }
     const auto c=media(*casey,false)->session().status().peerId;
     auto input=media(*alice,true)->session().input();
@@ -2904,9 +2965,25 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     watch(*casey,b);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
+    auto* dock=casey->window().findChild<QWidget*>("roomActionBar");
+    auto* full=button(*casey,"sessionFullscreen"); Check(dock->isAncestorOf(full));
+    full->click(); Wait([&]{return !dock->isVisible();});
+    auto* video=media(*casey,false)->findChild<QWidget*>("roomVideo");
+    QKeyEvent exit(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier); QApplication::sendEvent(video,&exit);
+    Wait([&]{return dock->isVisible() && full->isVisible();});
+    for (int width:{740,899,900,1039,1040,1320}) {
+        casey->window().resize(width,720); QApplication::processEvents();
+        for (auto* btn:dock->findChildren<QPushButton*>()) if (btn->isVisible()) {
+            const QRect bounds(btn->mapTo(dock,QPoint()),btn->size()); Check(dock->rect().contains(bounds));
+        }
+        Check(full->isVisible() && button(*casey,"shareRoomScreen")->isVisible());
+    }
     if (!previews.isEmpty()) for (const auto size : {QSize(740,600),QSize(1024,720),QSize(1320,850)}) {
         casey->window().resize(size); QApplication::processEvents(); QDir().mkpath(previews);
-        Check(casey->window().grab().save(QDir(previews).filePath(QString("shared-room-%1.png").arg(size.width()))));
+        snapshot(*casey,QString("shared-room-%1.png").arg(size.width()));
+    }
+    if (!previews.isEmpty()) {
+        watch(*casey,a); snapshot(*casey,"shared-room-two-live.png"); watch(*casey,b);
     }
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
@@ -2916,9 +2993,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     button(*blair,"shareRoomScreen")->click();
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});
     Check(casey->browser()->inRoom() && blair->browser()->inRoom());
-    for(auto* participant:{casey.get(),blair.get()}) {
-        button(*participant,"leaveSharedRoom")->click(); Wait([&]{return !participant->browser()->inRoom();});
-    }
+    checkHost(*blair,"Blair",true,1); checkHost(*casey,"Blair",false,1);
+    confirmRemoval(*blair,"Casey",true); Wait([&]{return !casey->browser()->inRoom();});
+    button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
 }
 int main(int argc, char** argv) {
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString&) {});

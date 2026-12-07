@@ -145,13 +145,21 @@ not credentials or an arbitrary server address.
 
 On a service with shared rooms enabled, **Create room** opens the room with
 capture off. **Share screen** opens the display/window picker. Each person can
-publish one source and watch one other person at the same time. Select a live
-person in **People** to watch them. Select the current stream again to stop
-watching. At compact widths, **People** opens the list above the video.
-Use your own row to return to your preview and review requests for control.
-The header's **Stop sharing** ends only your outgoing stream.
+publish one source and watch one other person at the same time. Select a card
+in **Screens** to watch. Select the current card again to stop watching.
+**Your screen** opens your preview and any control requests. At compact widths,
+**People** opens the roster. Sharing, inviting, playback controls, and leaving
+are on the bottom bar. **Stop sharing** ends only your outgoing stream.
+Screen cards use a recent frame when one is available locally. An unopened
+screen or a hardware-only frame shows a monitor icon. The switcher does not
+download extra streams for thumbnails.
 
-The creator initially moderates the room. When they leave, a remaining
+[See two people sharing](design/05-shared-room.png) or
+[view the same room as its host](design/06-shared-room-host.png).
+
+The **Host** badge identifies who manages the room. Only that person sees
+the member menu with **Remove from room…**, which asks for confirmation.
+The creator initially holds this role. When they leave, a remaining
 connected member takes over room settings and removal. A temporary disconnect
 has a 90-second membership grace period. When the last member leaves, the room
 closes. Switching streams releases the old stream's input permissions. The new

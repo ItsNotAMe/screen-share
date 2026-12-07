@@ -27,6 +27,8 @@ public:
                                FramePresentationFactory = {});
     ~RoomSessionWindow() override;
     QtRoomSession& session() { return session_; }
+    QWidget* sharedActions() const { return sharedActions_; }
+    void setCompactSharedActions(bool);
     void revokeControl();
     void setProfileNickname(const QString&);
     std::function<void(const QString&)> profileNicknameResult;
@@ -37,6 +39,7 @@ protected:
     void closeEvent(QCloseEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    QWidget* sharedActions_ = nullptr;
     screenshare::media::StreamPreferences ReadPreferences() const;
     QtRoomSession session_;
     RoomGamepadControl* gamepad_ = nullptr;

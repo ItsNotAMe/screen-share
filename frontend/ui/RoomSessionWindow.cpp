@@ -925,7 +925,11 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     }
     connect(detailsPopup,&QDialog::finished,this,[this,showVideo=!config.room.host&&config.preview]{video_->setVisible(showVideo);});
     connect(detailsButton,&QPushButton::clicked,this,[this,detailsPopup]{video_->hide();detailsPopup->open();});
-    auto* footer=new QHBoxLayout; footer->setSpacing(12); dashboardLayout->addLayout(footer);
+    auto* footer=new QHBoxLayout;
+    if (config.room.sharedStream) {
+        sharedActions_=new QWidget(this); sharedActions_->setLayout(footer);
+        footer->setContentsMargins(0,0,0,0); footer->setSpacing(6); dashboardLayout->addWidget(sharedActions_);
+    } else { footer->setSpacing(12); dashboardLayout->addLayout(footer); }
     auto* openSettings=new QPushButton(config.room.host?"Room settings":"Playback settings"); openSettings->setObjectName("openSessionSettings");
     openSettings->setIcon(uiIcon("settings"));if(config.room.host)footer->addWidget(openSettings);
     connect(openSettings,&QPushButton::clicked,this,[showSettings,settingsTabs]{settingsTabs->setCurrentIndex(0);showSettings();});
@@ -935,7 +939,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto syncMute=[mute](bool muted){mute->setIcon(uiIcon(muted?"mute":"volume"));mute->setToolTip(muted?"Unmute":"Mute");mute->setAccessibleName(muted?"Unmute audio":"Mute audio");};syncMute(mute->isChecked());
         footer->addWidget(mute);
         auto* volume=new SessionVolumeSlider; volume->setObjectName("sessionVolume"); volume->setRange(0,100);volume->setValue(playbackVolume_->value());volume->setMinimumWidth(90);volume->setMaximumWidth(160);footer->addWidget(volume);
-        auto* volumeText=new QLabel(QString("%1%").arg(volume->value()));volumeText->setMinimumWidth(36);footer->addWidget(volumeText);footer->addStretch();
+        auto* volumeText=new QLabel(QString("%1%").arg(volume->value()));volumeText->setObjectName("sessionVolumePercent");volumeText->setMinimumWidth(36);footer->addWidget(volumeText);footer->addStretch();
         auto* volumeDelay=new QTimer(this); volumeDelay->setSingleShot(true); volumeDelay->setInterval(100);
         connect(volume,&QSlider::valueChanged,this,[this,volumeDelay,volumeText](int value){playbackVolume_->setValue(value);volumeText->setText(QString("%1%").arg(value));volumeDelay->start();});
         connect(volumeDelay,&QTimer::timeout,this,[this,volumeDelay,volume,mute]{
@@ -1124,6 +1128,21 @@ RoomSessionWindow::~RoomSessionWindow() {
     if(previewWorker_) {previewWorker_->requestInterruption();previewWorker_->wait();delete previewWorker_;}
     // QWidget children otherwise outlive the session_ member they reference.
     delete gamepad_; gamepad_ = nullptr;
+    // A shared room mounts these controls in its bottom bar. Their callbacks
+    // belong to this stream and must disappear with it when switching.
+    delete sharedActions_;
+}
+void RoomSessionWindow::setCompactSharedActions(bool compact) {
+    if (!sharedActions_) return;
+    for (auto name : {"sessionVolume", "sessionVolumePercent"})
+        if (auto* item=sharedActions_->findChild<QWidget*>(name)) item->setVisible(!compact);
+    for (auto pair : {std::pair{"sessionFullscreen","Fullscreen"},std::pair{"toggleSessionControls","Controls"}})
+        if (auto* button=sharedActions_->findChild<QPushButton*>(pair.first)) {
+            button->setText(compact ? QString{} : QString::fromLatin1(pair.second));
+            button->setAccessibleName(pair.second);
+            if (QString(pair.first)=="toggleSessionControls") button->setToolTip("Remote controls and stream details");
+            button->setMinimumWidth(42); button->setMaximumWidth(compact ? 42 : QWIDGETSIZE_MAX);
+        }
 }
 void RoomSessionWindow::RefreshHostPreview() {
     ++previewRevision_;

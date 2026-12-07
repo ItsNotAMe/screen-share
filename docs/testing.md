@@ -414,6 +414,13 @@ be presented on a visible desktop. On an unattended machine, the separate
 `shared-rooms-capture` scenario checks capture, transport and decoding. Its
 report explicitly omits visible-frame verification.
 
+To render a room preview with two distinguishable sources, set
+`SCREENSHARE_UI_PREVIEWS` to the output directory and set
+`SCREENSHARE_ROOM_DEMO_GAME` and `SCREENSHARE_ROOM_DEMO_EDITOR` to two
+non-private sample image files. Run `shared-room-qt-ui`. The test sends those
+images through the software media fixture and fills the offscreen capture's
+native video rectangle with the frame decoded by the viewer.
+
 The shared source chooser is exercised from both room creation and the host room.
 Room UI regressions cover cancel/confirm, keyboard dismissal and focus return,
 long source titles, scrolling and popup layouts at several window sizes. The

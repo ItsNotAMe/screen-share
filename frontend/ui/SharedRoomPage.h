@@ -5,6 +5,7 @@
 class QStackedWidget;
 class QScrollArea;
 class QVBoxLayout;
+class QHBoxLayout;
 
 class SharedRoomPage final : public QWidget {
 public:
@@ -39,11 +40,14 @@ private:
     QBoxLayout* columns_;
     QScrollArea* people_;
     QVBoxLayout* rows_;
-    QHash<QString,QWidget*> memberRows_;
-    QStackedWidget* stage_;
+    QHash<QString,QWidget*> memberRows_, streamCards_;
+    QStackedWidget *stage_, *mediaActions_;
+    QWidget *bottom_, *streamPanel_, *emptyPage_;
+    QScrollArea* screenScroll_;
+    QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
     QPushButton *share_, *invite_, *settings_, *peopleButton_;
-    QLabel* watchingLabel_;
+    QLabel *watchingLabel_, *peopleHeading_, *roomSummary_, *screensHeading_;
     bool compactPeople_ = false, fullscreen_ = false, controlRequested_ = false;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
 };

@@ -42,6 +42,8 @@
     <file alias="ui/icons/settings.svg">../../assets/ui/icons/settings.svg</file>
     <file alias="ui/icons/shield.svg">../../assets/ui/icons/shield.svg</file>
     <file alias="ui/icons/share.svg">../../assets/ui/icons/share.svg</file>
+    <file alias="ui/icons/more.svg">../../assets/ui/icons/more.svg</file>
+    <file alias="ui/icons/leave.svg">../../assets/ui/icons/leave.svg</file>
     <file alias="ui/icons/stop.svg">../../assets/ui/icons/stop.svg</file>
     <file alias="ui/icons/toggle-off.svg">../../assets/ui/icons/toggle-off.svg</file>
     <file alias="ui/icons/toggle-on.svg">../../assets/ui/icons/toggle-on.svg</file>

@@ -293,13 +293,28 @@ QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; mar
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
 QPushButton#shareRoomScreen { color: #83e8db; background: #12312c; border-color: #397c70; }
 QPushButton#shareRoomScreen:hover { background: #1c423b; border-color: #55bcad; }
-QPushButton#watchMember { padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; }
+QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
+QLabel#roomSummary, QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
+QLabel#roomSummary { padding: 3px 9px; border-radius: 10px; }
+QLabel#roomHostBadge { font-size: 9pt; }
+QPushButton#memberOptions { padding: 0; border-color: transparent; background: transparent; }
+QPushButton#memberOptions:hover, QPushButton#memberOptions:focus { border-color: #476053; background: #24332b; }
+QPushButton#memberOptions::menu-indicator { image: none; width: 0; }
+QPushButton#leaveSharedRoom { color: #efbaae; background: #281e1c; border-color: #4b3330; }
+QPushButton#leaveSharedRoom:hover { background: #392521; }
+QLabel#stageCaption { color: #e4eeea; font-size: 12pt; font-weight: 600; }
+QLabel#roomEmptyTitle { color: #c5d5cc; font-size: 12pt; font-weight: 600; }
+QLabel#screenStripHeading { color: #b1c4ba; font-size: 10pt; font-weight: 600; }
+QScrollArea#screenStrip, QWidget#screenStripContents { background: transparent; border: none; }
+QPushButton#watchMember { padding: 0; border: 1px solid #304139; border-radius: 7px; background: #141e1a; }
 QPushButton#watchMember:hover:enabled { background: #1c2b25; border-color: #375346; }
 QPushButton#watchMember[selected="true"] { background: #172d27; border-color: #397a6a; }
 QPushButton#watchMember:focus, QPushButton#shareRoomScreen:focus { border-color: #6bdbcb; }
 QLabel#SharedAvatar { background: #263c34; border-radius: 15px; color: #e6f2ed; font-weight: 600; }
 QLabel#memberName { color: #edf5f2; font-weight: 600; }
 QLabel#memberActivity { color: #a3b5af; font-size: 9pt; }
+QLabel#memberActivity[live="true"], QLabel#screenCardState { color: #80d2ba; font-size: 9pt; }
+QLabel#screenSymbol { background: #233c32; border-radius: 6px; }
 QLabel#SessionSourceSummary { font-size: 10pt; color: #c5d1cb; }
 QLabel#roomPhase, QLabel#SessionConnection { color: #7bdbb8; }
 QPushButton#stopRoom, QPushButton#confirmViewerRemoval { background: #a52b2b; color: #ffffff; border: 1px solid #c44747; padding: 10px 16px; }
