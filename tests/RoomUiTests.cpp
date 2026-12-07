@@ -2940,7 +2940,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         auto* video=panel->findChild<QWidget*>("roomVideo"); Check(video && video->isVisible());
         Check(roomPreview::save(app.window(),*video,*frame,QDir(previews).filePath(filename)));
     };
+    button(*casey,"shareRoomScreen")->click();
+    auto* draftSource=casey->window().findChild<QDialog*>("SourcePickerDialog");Check(draftSource && draftSource->isVisible());
     const auto a=publish(*alice);
+    Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==1;});
+    Check(draftSource->isVisible() && !media(*casey,false));draftSource->reject();
     for(auto* participant:{blair.get(),casey.get()})Wait([&]{auto* v=media(*participant,false);return v && v->session().frameStatistics().received>=3;});
     // Measure the visible artwork and glyphs, not just the button rectangles.
     auto alignedPair=[](QPushButton* button,int minGap){

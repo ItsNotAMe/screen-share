@@ -440,6 +440,7 @@ void SharedRoomPage::ChooseSource(bool replacing) {
         video->hide();connect(picker,&QDialog::finished,video,[video]{video->show();});
     }
     if(owner) connect(owner,&QObject::destroyed,picker,&QDialog::reject);
+    connect(picker,&QDialog::finished,this,[this]{QTimer::singleShot(0,this,[this]{WatchOnlyScreen();});});
     picker->chosen = [this,owner,replacing](media::CaptureSelection source){
         if (ending_) return;
         if (replacing) {
@@ -467,6 +468,9 @@ void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
 }
 void SharedRoomPage::WatchOnlyScreen() {
     if(viewer_ || !pendingPeer_.isEmpty() || preferOwnPreview_ || ending_ || !connection_.Ready())return;
+    // A new native playback surface must not cover an already-open source picker.
+    for(auto* picker:findChildren<QDialog*>("SourcePickerDialog",Qt::FindDirectChildrenOnly))
+        if(picker->isVisible())return;
     const Connection::Member* only=nullptr;
     for(const auto& m:roster_.members)if(m.id!=connection_.self() && m.live && m.connected) {
         if(only)return;
