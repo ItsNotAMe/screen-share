@@ -291,12 +291,14 @@ QSlider#sessionVolume::groove:horizontal { height: 4px; background: #40534a; bor
 QSlider#sessionVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
 QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
-QPushButton#shareRoomScreen { color: #a3e6d5; background: #163027; border: 1px dashed #508672; padding: 0 9px; }
-QPushButton#shareRoomScreen:hover { background: #1c423b; border-color: #55bcad; }
-QPushButton#shareRoomScreen:checked { background: #1c423b; border-color: #70ddc8; }
-QPushButton#shareRoomScreen[liveShare="true"] { border-style: solid; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-QPushButton#roomShareOptions { padding: 0; background: #12312c; border-color: #397c70; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-QPushButton#roomShareOptions:hover, QPushButton#roomShareOptions:focus { background: #245347; }
+QWidget#roomLocalShareTile { background: #172b24; border: 1px dashed #508672; border-radius: 7px; }
+QWidget#roomLocalShareTile[liveShare="true"] { background: #18332b; border: 1px solid #427865; }
+QWidget#roomLocalShareTile[selected="true"] { border: 2px solid #70ddc8; }
+QWidget#shareTileDivider { background: #497263; border: none; }
+QPushButton#shareRoomScreen, QPushButton#roomShareOptions { color: #b5ead8; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px; }
+QPushButton#roomShareOptions { padding: 0; }
+QPushButton#shareRoomScreen:hover, QPushButton#roomShareOptions:hover { background: #244439; }
+QPushButton#shareRoomScreen:focus, QPushButton#roomShareOptions:focus { border-color: #75c9b6; }
 QPushButton#roomShareOptions::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
@@ -309,7 +311,7 @@ QPushButton#memberOptions::menu-indicator { image: none; width: 0; }
 QPushButton#leaveSharedRoom { color: #efbaae; background: #281e1c; border-color: #4b3330; }
 QPushButton#leaveSharedRoom:hover { background: #392521; }
 QLabel#roomEmptyTitle { color: #c5d5cc; font-size: 12pt; font-weight: 600; }
-QPushButton#shareRoomScreen:focus { border-color: #6bdbcb; }
+QPushButton#toggleSharedRoomPeople { padding: 0 7px; }
 QLabel#SharedAvatar { background: #263c34; border-radius: 15px; color: #e6f2ed; font-weight: 600; }
 QLabel#memberName { color: #edf5f2; font-weight: 600; }
 QLabel#memberActivity { color: #a3b5af; font-size: 9pt; }

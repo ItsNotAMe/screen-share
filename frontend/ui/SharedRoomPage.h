@@ -49,6 +49,7 @@ private:
     QHash<QString,QWidget*> memberRows_, streamCards_;
     QStackedWidget *stage_, *mediaActions_;
     QWidget *bottom_, *streamPanel_, *emptyPage_;
+    QWidget *shareTile_, *shareDivider_;
     QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
     QPushButton *share_, *shareOptions_, *screenPicker_, *invite_, *settings_, *peopleButton_;

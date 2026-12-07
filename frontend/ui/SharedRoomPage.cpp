@@ -157,10 +157,15 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     roomSummary_=new QLabel; roomSummary_->setObjectName("roomSummary"); header->addWidget(roomSummary_); header->addStretch(1); roomSummary_->hide();
     bottom_=new QWidget; bottom_->setObjectName("roomActionBar");
     auto* dock=new QHBoxLayout(bottom_); dock->setContentsMargins(7,5,7,5); dock->setSpacing(6);
-    auto* own=new QHBoxLayout; own->setSpacing(0); dock->addLayout(own);
-    share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(44); own->addWidget(share_);
-    shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(32,44);
-    shareOptions_->setIcon(uiIcon("chevron-down")); shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Sharing options");
+    shareTile_=new QWidget; shareTile_->setObjectName("roomLocalShareTile");shareTile_->setAttribute(Qt::WA_StyledBackground);
+    shareTile_->setFixedHeight(44);dock->addWidget(shareTile_);
+    auto* own=new QHBoxLayout(shareTile_); own->setContentsMargins(2,2,2,2);own->setSpacing(0);
+    share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(40); own->addWidget(share_);
+    shareDivider_=new QWidget;shareDivider_->setObjectName("shareTileDivider");shareDivider_->setFixedSize(1,20);
+    own->addWidget(shareDivider_,0,Qt::AlignVCenter);shareDivider_->hide();
+    shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(34,40);
+    shareOptions_->setIcon(uiIcon("chevron-down","#b0d4c8")); shareOptions_->setIconSize({14,14});
+    shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Change shared screen or stop sharing");
     auto* shareMenu=new QMenu(shareOptions_); shareOptions_->setMenu(shareMenu); own->addWidget(shareOptions_); shareOptions_->hide();
     auto* change=shareMenu->addAction(uiIcon("display"),"Change shared screen…"); change->setObjectName("changeSharedScreen");
     connect(change,&QAction::triggered,this,[this]{ChooseSource(true);});
@@ -185,11 +190,11 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         }
     });
     strip->resized=[this]{LayoutScreens();};
-    peopleButton_=new QPushButton; peopleButton_->setObjectName("toggleSharedRoomPeople"); peopleButton_->setIcon(uiIcon("viewers")); peopleButton_->setFixedSize(42,42);
-    peopleButton_->setCheckable(true); peopleButton_->setAccessibleName("People"); peopleButton_->setToolTip("Show or hide people"); dock->addWidget(peopleButton_);
+    peopleButton_=new QPushButton("People"); peopleButton_->setObjectName("toggleSharedRoomPeople"); peopleButton_->setIcon(uiIcon("viewers")); peopleButton_->setFixedHeight(42);
+    peopleButton_->setCheckable(true); peopleButton_->setAccessibleName("People in this room"); peopleButton_->setToolTip("Show or hide the room member list"); dock->addWidget(peopleButton_);
     connect(peopleButton_,&QPushButton::clicked,this,[this](bool checked){ compactPeople_=checked; LayoutPeople(); });
-    settings_=new QPushButton; settings_->setObjectName("sharedRoomSettings"); settings_->setIcon(uiIcon("room"));
-    settings_->setAccessibleName("Room settings"); settings_->setToolTip("Room settings"); settings_->setFixedSize(42,42); settings_->hide();
+    settings_=new QPushButton; settings_->setObjectName("sharedRoomSettings"); settings_->setIcon(uiIcon("room-settings"));
+    settings_->setAccessibleName("Room settings"); settings_->setToolTip("Room settings · Name, public listing and people limit"); settings_->setFixedSize(42,42); settings_->hide();
     mediaActions_=new QStackedWidget; mediaActions_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
     dock->addWidget(mediaActions_); mediaActions_->hide();
     dock->addWidget(settings_);
@@ -210,7 +215,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     });
     connection_.policyConflict = [this]{ Toast::show(window(),"Room settings changed. Reopen settings to review them."); };
     auto* leave = new QPushButton; leave->setFixedSize(42,42); leave->setIcon(uiIcon("leave","#efa99c")); leave->setObjectName("leaveSharedRoom"); leave->setAccessibleName("Leave room"); leave->setToolTip("Leave room"); dock->addWidget(leave);
-    for (auto* btn:{share_,invite_,peopleButton_,settings_,leave}) { btn->setMinimumHeight(42); btn->setIconSize(QSize(18,18)); }
+    for (auto* btn:{share_,invite_,peopleButton_,settings_,leave})btn->setIconSize(QSize(18,18));
     connect(leave,&QPushButton::clicked,this,[this]{ close(); });
     connect(invite_,&QPushButton::clicked,this,[this]{
         QApplication::clipboard()->setText(MakeRoomLink(connection_.room())); Toast::show(window(),"Room invite copied.");
@@ -275,8 +280,9 @@ void SharedRoomPage::Refresh() {
     share_->setText(controlRequested_ ? "Review request" : publisher_ ? "Your screen" : "Share screen");
     share_->setAccessibleName(share_->text());share_->setToolTip(controlRequested_?"Open your screen to review control requests":publisher_?"Show your screen":"Share a display or window");
     share_->setIcon(uiIcon(controlRequested_ ? "controls" : "display","#83e8db"));
-    setFlag(share_,"liveShare",bool(publisher_));share_->setCheckable(bool(publisher_));
+    setFlag(shareTile_,"liveShare",bool(publisher_));share_->setCheckable(bool(publisher_));
     share_->setChecked(publisher_ && stage_->currentWidget()==publisher_.get());
+    setFlag(shareTile_,"selected",share_->isChecked());shareDivider_->setVisible(bool(publisher_));
     shareOptions_->setVisible(bool(publisher_));shareOptions_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
     for (const auto& id : streamCards_.keys()) {
