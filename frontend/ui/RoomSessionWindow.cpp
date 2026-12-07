@@ -655,6 +655,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto* sourceActions=new QHBoxLayout;primary->addLayout(sourceActions);
         hostSourceActions_=sourceActions;
         auto* changeSource=new QPushButton("Change source"); changeSource->setObjectName("sessionChangeSource"); changeSource->setIcon(uiIcon("display")); sourceActions->addWidget(changeSource);
+        changeSource->setVisible(!config.room.sharedStream);
         connect(changeSource,&QPushButton::clicked,this,[this,loopback]{
             if(auto* existing=findChild<QDialog*>("SourcePickerDialog")){existing->raise();return;}
             auto* picker=new SourcePickerDialog(session_.status().capture.selected,!loopback,this);picker->setAttribute(Qt::WA_DeleteOnClose);
@@ -685,7 +686,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto* bitrate=metric("Actual bitrate");auto* rtt=metric("Network RTT");auto* sentFps=metric("Encoded FPS");healthRow->addWidget(detailsButton);
         hostRttMetric_=rtt->parentWidget();hostFpsMetric_=sentFps->parentWidget();
         auto previous=session_.statusChanged;
-        session_.statusChanged=[this,previous,sourceTitle,sourceSummary,health,bitrate,rtt,sentFps,controlsTitle,muteAudio,pauseVideo,loopback](const auto& status) {
+        session_.statusChanged=[this,previous,sourceTitle,sourceSummary,health,bitrate,rtt,sentFps,controlsTitle,muteAudio,pauseVideo,loopback,shared=bool(config.room.sharedStream)](const auto& status) {
             previous(status);
             const bool pausePending=session_.settingsPending()||std::any_of(status.stream.peers.begin(),status.stream.peers.end(),[&](const auto& peer){return !peer.rejected&&peer.appliedRevision<status.stream.requestedRevision;});
             pauseVideo->setEnabled(status.phase==RoomPhase::Active&&!pausePending);
@@ -720,7 +721,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if (status.stream.capture.state == HostMediaState::SourceUnavailable) {
                 const auto message = status.stream.capture.failure == CaptureFailure::None ? "Shared window closed" : "Capture unavailable";
                 sourceTitle->setText(message);
-                sourceSummary->setText("Choose Change source to resume sharing. Everyone stays in the room.");
+                sourceSummary->setText(shared?"Open Sharing options and choose Change shared screen to resume.":"Choose Change source to resume sharing. Everyone stays in the room.");
                 hostPreview_->setText(message);
             }
             controlsTitle->setText(QString("Viewers · %1").arg(status.activePeers));
@@ -856,6 +857,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto refreshAudioFields=[this,shareAudioForm]{shareAudioForm->setRowVisible(audioProcess_,audioKind_->currentIndex()==2);shareAudioForm->setRowVisible(audioDevice_->parentWidget(),audioKind_->currentIndex()<2);};
     connect(audioKind_,&QComboBox::currentIndexChanged,this,refreshAudioFields);refreshAudioFields();sharedAudioSettings_->hide();alignOptionRows(shareAudioForm);
     detachField(captureState_);layout->addWidget(captureState_);
+    if(config.room.host && config.room.sharedStream) {form->addRow(sharedAudioSettings_);sharedAudioSettings_->show();}
     if(config.room.host) { settingsTabs->addTab(sourceSettings,"Stream"); sourceSettings->show(); playbackWidget->hide(); }
     else { settingsTabs->addTab(playbackWidget,"Playback"); playbackWidget->show(); sourceSettings->hide();
         if(auto* controller=gamepad_->findChild<QComboBox*>("controllerDevice"))playbackForm->addRow("Controller",controller);

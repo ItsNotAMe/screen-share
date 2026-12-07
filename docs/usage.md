@@ -144,13 +144,20 @@ not credentials or an arbitrary server address.
 ### Shared rooms
 
 On a service with shared rooms enabled, **Create room** opens the room with
-capture off. **Share screen** opens the display/window picker. Each person can
-publish one source and watch one other person at the same time. Select a card
-in **Screens** to watch. Select the current card again to stop watching.
-**Your screen** opens your preview and any control requests. At compact widths,
-**People** opens the roster. Sharing, inviting, playback controls, and leaving
-are on the bottom bar. **Stop sharing** ends only your outgoing stream.
-Screen cards use a recent frame when one is available locally. An unopened
+capture off. Select **Share screen** at the left of the bottom toolbar to
+share a display or window. Select someone’s tile to watch, or the checked tile
+to stop watching. When the tiles no longer fit, a single screen picker takes
+their place. **Copy invite link** is on the right.
+
+While sharing, the first tile becomes **Your screen**. Select it to see your
+preview and control requests. Its arrow opens **Change shared screen…** and
+**Stop sharing**. Choose another window or display and select **Switch** to
+replace your outgoing source while everyone stays connected. Cancelling keeps
+your source and its input permissions. Switching requires fresh input grants.
+You can keep watching someone else throughout. Shared audio options are under
+**Your screen → Stream settings**. At compact widths, **People** opens the roster.
+
+Tiles use a recent frame when one is available locally. An unopened
 screen or a hardware-only frame shows a monitor icon. The switcher does not
 download extra streams for thumbnails.
 

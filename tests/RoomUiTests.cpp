@@ -61,6 +61,7 @@
 #include <QFileSystemModel>
 #include <QAction>
 #include <QMenu>
+#include <QProcess>
 #include <QScrollArea>
 #include <QFrame>
 #include <QShowEvent>
@@ -2809,7 +2810,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             options.useDefaultStun=false;
             return factory(std::move(options));
         };
-        auto window = std::make_unique<RoomApplication>(origin,createRuntime,true,path,false);
+        bool enumerate=false;
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+        enumerate=name=="Blair"; // Exercise the Windows source picker against a separate, owned test window.
+#endif
+        auto window = std::make_unique<RoomApplication>(origin,createRuntime,true,path,enumerate);
         window->show(); return window;
     };
     auto alice = app("Alice"), blair = app("Blair"), casey = app("Casey");
@@ -2874,17 +2879,22 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         return QString::fromStdString(media(app,true)->session().status().peerId);
     };
     auto watch = [&](RoomApplication& app,const QString& id) {
-        QPushButton* button=nullptr;
+        QPushButton* button=nullptr; auto* compact=app.window().findChild<QPushButton*>("roomScreenPicker");
         Wait([&]{
             for (auto* option:app.window().findChildren<QPushButton*>("watchMember"))
-                if (option->property("peer")==id && option->isVisible() && option->isEnabled()) button=option;
+                if (option->property("peer")==id && (option->isVisible() || compact->isVisible()) && option->isEnabled()) button=option;
             return button!=nullptr;
         });
         for (auto* label:button->findChildren<QLabel*>()) if (label->isVisible()) {
             const QRect child(label->mapTo(button,QPoint()),label->size());
             Check(button->rect().contains(child));
         }
-        button->click();
+        if(button->isVisible())button->click();
+        else {
+            auto* menu=compact->menu();menu->popup(compact->mapToGlobal(QPoint()));
+            QAction* choice=nullptr;for(auto* action:menu->actions())if(action->data()==id)choice=action;
+            Check(choice && choice->isEnabled());menu->hide();choice->trigger();
+        }
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
         // An occluded DXGI swap chain is allowed to skip presentation. Put
         // the viewer being observed in front of the other two test windows.
@@ -2972,8 +2982,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{return requestPad && requestPad->isVisible() && requestPad->isEnabled();}); requestPad->click();
     auto blairInput=media(*blair,true)->session().input();
     Wait([&]{auto state=stateFor(blairInput,c);return state && state->requested==screenshare::input::Gamepad && !state->granted;});
-    for(auto* card:blair->window().findChildren<QPushButton*>("watchMember"))
-        if(card->property("peer")==b && card->isVisible()) card->click();
+    button(*blair,"shareRoomScreen")->click();
     auto* sharing=media(*blair,true); Check(sharing->isVisible());
     auto* settings=sharing->sharedActions()->findChild<QPushButton*>("openSessionSettings");
     Check(settings && settings->isVisible() && settings->text().isEmpty() && settings->accessibleName()=="Stream settings");
@@ -2997,8 +3006,19 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             Check(action && action->isVisible() && action->text().isEmpty() && !action->icon().isNull() &&
                   action->size()==QSize(42,42) && !action->accessibleName().isEmpty() && !action->toolTip().isEmpty());
         }
-        Check(full->isVisible() && button(*casey,"shareRoomScreen")->isVisible());
+        const bool compact=button(*casey,"roomScreenPicker")->isVisible();
+        for(auto* tile:dock->findChildren<QPushButton*>("watchMember")) {
+            Check(tile->isVisible()!=compact && tile->isChecked()==(tile->property("peer")==b));
+            if(tile->isVisible())Check(tile->mapTo(dock,QPoint()).x()<button(*casey,"copySharedRoomInvite")->mapTo(dock,QPoint()).x());
+        }
+        Check(dock->height()<=60 && full->isVisible() && button(*casey,"shareRoomScreen")->isVisible());
+        Check(!casey->window().findChild<QWidget*>("stageCaption") && button(*casey,"copySharedRoomInvite")->text().isEmpty());
     }
+    // Crowded bars use a single picker. It still switches streams and resizing restores the selected tile.
+    auto* switcher=button(*casey,"roomScreenPicker");auto* tileArea=switcher->parentWidget();
+    tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});watch(*casey,a);
+    Check(switcher->accessibleName().contains("Alice"));watch(*casey,b);
+    tileArea->setMaximumWidth(QWIDGETSIZE_MAX);Wait([&]{return !switcher->isVisible();});
     if (!previews.isEmpty()) for (const auto size : {QSize(740,600),QSize(1024,720),QSize(1320,850)}) {
         casey->window().resize(size); QApplication::processEvents(); QDir().mkpath(previews);
         snapshot(*casey,QString("shared-room-%1.png").arg(size.width()));
@@ -3006,19 +3026,88 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     if (!previews.isEmpty()) {
         watch(*casey,a); snapshot(*casey,"shared-room-two-live.png"); watch(*casey,b);
     }
+    // Blair changes their outgoing source while watching Alice. Casey stays on Blair's original subscription.
+    auto* outgoing=media(*blair,true);auto* incoming=media(*blair,false);auto* observer=media(*casey,false);
+    if(outgoing->isVisible())button(*blair,"shareRoomScreen")->click();
+    Check(incoming->isVisible() && !outgoing->isVisible());
+    const auto original=outgoing->session().status();
+    auto openReplacement=[&] {
+        auto* split=button(*blair,"roomShareOptions");Check(split && split->isVisible());
+        auto* menu=split->menu();menu->popup(split->mapToGlobal(QPoint()));auto* change=menu->findChild<QAction*>("changeSharedScreen");
+        Check(change && change->isEnabled());menu->hide();change->trigger();
+        for(auto* dialog:blair->window().findChildren<QDialog*>("SourcePickerDialog"))
+            if(dialog->isVisible()) return static_cast<SourcePickerDialog*>(dialog);
+        throw std::runtime_error("Missing room source picker");
+    };
+    auto liveFrames=[&] {
+        const auto before=incoming->session().frameStatistics().received,other=observer->session().frameStatistics().received;
+        Wait([&]{return incoming->session().frameStatistics().received>before+2 && observer->session().frameStatistics().received>other+2;});
+    };
+    Wait([&]{auto state=stateFor(blairInput,c);return state && state->ready;});
+    Check(blairInput->Grant(c,screenshare::input::Gamepad));
+    Wait([&]{auto state=stateFor(blairInput,c);return state && state->granted==screenshare::input::Gamepad;});
+    auto* cancelPicker=openReplacement();liveFrames();cancelPicker->reject();
+    auto retained=stateFor(blairInput,c);Check(retained && retained->granted==screenshare::input::Gamepad);
+    Check(outgoing->session().status().capture.revision==original.capture.revision && incoming->isVisible());
+    CaptureSelection replacement=original.capture.selected;
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    QProcess replacementWindow;replacementWindow.start(QCoreApplication::applicationFilePath(),{"--room-source-fixture"});
+    Check(replacementWindow.waitForStarted() && replacementWindow.waitForReadyRead(5000));
+    replacement.kind=CaptureKind::Window;replacement.window=replacementWindow.readLine().trimmed().toULongLong();Check(replacement.window!=0);
+#endif
+    auto* changePicker=openReplacement();
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    auto* kinds=changePicker->findChild<QButtonGroup*>("SourceKinds");kinds->button(1)->click();
+    auto* list=changePicker->findChild<QListWidget*>("SourceCards");
+    const auto items=list->findItems(QString("ScreenShare chooser test %1").arg(replacementWindow.processId()),Qt::MatchExactly);
+    Check(items.size()==1);list->setCurrentItem(items.front());
+    auto* confirm=changePicker->findChild<QPushButton*>("confirmSourceSelection");Check(confirm->isEnabled());confirm->click();
+#else
+    Check(!changePicker->findChild<QPushButton*>("confirmSourceSelection")->isEnabled());
+    replacement.kind=CaptureKind::Window;replacement.window=22;
+    changePicker->chosen(replacement);changePicker->accept(); // Deterministic media fixture has no OS window list.
+#endif
+    Wait([&]{const auto capture=outgoing->session().status().capture;return !outgoing->session().capturePending() &&
+        capture.revision==original.capture.revision+1 && capture.selected.window==replacement.window;});
+    Check(media(*blair,true)==outgoing && media(*casey,false)==observer && media(*blair,false)==incoming && incoming->isVisible() &&
+        outgoing->session().status().roomId==original.roomId && outgoing->session().status().activePeers==original.activePeers);
+    Wait([&]{auto state=stateFor(blairInput,c);return state && state->ready && !state->granted;});
+    liveFrames();
+    if(verifyPresentation) {
+        casey->window().raise();casey->window().activateWindow();
+        auto* video=dynamic_cast<VideoFrameWidget*>(observer->findChild<QWidget*>("roomVideo"));Check(video);
+        const auto shown=video->presentedFrameCount();Wait([&]{return video->presentedFrameCount()>=shown+3;});
+    }
+#ifndef SCREENSHARE_WINDOWS_UI_PROOF
+    auto* failurePicker=openReplacement();auto invalid=replacement;invalid.window=1;
+    failurePicker->chosen(invalid);failurePicker->accept();
+    Wait([&]{return !outgoing->session().capturePending();});
+    Check(outgoing->session().status().capture.selected.window==replacement.window && outgoing->session().status().capture.revision==original.capture.revision+1);
+    liveFrames();
+#endif
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
     auto* surviving=media(*casey,false); Check(surviving);
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
-    button(*blair,"shareRoomScreen")->click();
+    blair->window().findChild<QAction*>("stopSharedScreen")->trigger();
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});
     Check(casey->browser()->inRoom() && blair->browser()->inRoom());
     checkHost(*blair,"Blair",true,1); checkHost(*casey,"Blair",false,1);
     confirmRemoval(*blair,"Casey",true); Wait([&]{return !casey->browser()->inRoom();});
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    replacementWindow.closeWriteChannel();Check(replacementWindow.waitForFinished(5000));
+#endif
 }
 int main(int argc, char** argv) {
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    if(argc==2 && std::string(argv[1])=="--room-source-fixture") {
+        proof::TestWindow window;const auto title=L"ScreenShare chooser test "+std::to_wstring(GetCurrentProcessId());
+        SetWindowTextW(window.handle(),title.c_str());window.Resize();
+        std::cout<<reinterpret_cast<uint64_t>(window.handle())<<std::endl;std::cin.get();return 0;
+    }
+#endif
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString&) {});
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs); // Deterministic file-picker interaction in UI proofs.
     QApplication application(argc, argv); application.setQuitOnLastWindowClosed(false);

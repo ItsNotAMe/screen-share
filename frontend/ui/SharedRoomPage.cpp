@@ -16,8 +16,8 @@
 #include <QTextBoundaryFinder>
 #include <QStyle>
 #include <QMenu>
-#include <QScrollBar>
-#include <QWheelEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QKeyEvent>
 #include <QElapsedTimer>
 #include "room/protocol/RoomProtocol.h"
@@ -36,52 +36,16 @@ private:
     QString name_;
     void elide() { setText(fontMetrics().elidedText(name_,Qt::ElideRight,width())); }
 };
-class MemberButton : public QPushButton {
-public:
-    QSize sizeHint() const override {
-        return layout() ? layout()->sizeHint().expandedTo(QSize(0,44)) : QPushButton::sizeHint();
-    }
-    QSize minimumSizeHint() const override { return sizeHint(); }
-};
 void setFlag(QWidget* widget,const char* property,bool enabled) {
     if (widget->property(property).isValid() && widget->property(property).toBool()==enabled) return;
     widget->setProperty(property,enabled);
     widget->style()->unpolish(widget); widget->style()->polish(widget); widget->update();
 }
-class ScreenScroll final : public QScrollArea {
+class DockScreens final : public QWidget {
 public:
-    ScreenScroll() {
-        connect(horizontalScrollBar(),&QScrollBar::rangeChanged,this,[this]{fitHeight();});
-    }
-    void fitHeight() {
-        if (!widget() || !widget()->layout() || !widget()->layout()->count()) return;
-        auto* card=widget()->layout()->itemAt(0)->widget(); if (!card) return;
-        setFixedHeight(card->sizeHint().height() + (horizontalScrollBar()->maximum()>0 ? horizontalScrollBar()->sizeHint().height() : 0));
-    }
-    void addCard(QPushButton* card) { card->installEventFilter(this); }
+    std::function<void()> resized;
 protected:
-    bool eventFilter(QObject* watched,QEvent* event) override {
-        if (event->type()==QEvent::KeyPress && widget() && qobject_cast<QPushButton*>(watched)) {
-            const auto key=static_cast<QKeyEvent*>(event)->key();
-            if (key==Qt::Key_Left || key==Qt::Key_Right) {
-                const int step=(key==Qt::Key_Right)==(layoutDirection()==Qt::LeftToRight)?1:-1;
-                auto* layout=widget()->layout();
-                for (int i=layout->indexOf(static_cast<QWidget*>(watched))+step;i>=0 && i<layout->count();i+=step)
-                    if (auto* next=layout->itemAt(i)->widget();next && next->isEnabled()) {
-                        next->setFocus(Qt::TabFocusReason);ensureWidgetVisible(next,4,0);break;
-                    }
-                return true;
-            }
-        }
-        return QScrollArea::eventFilter(watched,event);
-    }
-    void wheelEvent(QWheelEvent* event) override {
-        if (!horizontalScrollBar()->maximum() || !event->angleDelta().y() || event->angleDelta().x()) {
-            QScrollArea::wheelEvent(event); return;
-        }
-        auto* bar=horizontalScrollBar(); const auto dy=event->pixelDelta().y();
-        bar->setValue(bar->value() - (dy ? dy : event->angleDelta().y()/2)); event->accept();
-    }
+    void resizeEvent(QResizeEvent* e) override { QWidget::resizeEvent(e); if(resized) resized(); }
 };
 class MemberRow final : public QWidget {
 public:
@@ -103,17 +67,16 @@ public:
         remove->setObjectName("removeMember"); options->setMenu(menu); card->addWidget(options);
     }
 };
-class ScreenCard final : public MemberButton {
+class ScreenCard final : public QPushButton {
 public:
-    MemberName* title=new MemberName;
-    QLabel* state=new QLabel;
-    QLabel *symbol=new QLabel, *action=new QLabel;
+    static constexpr int Width=80, Height=44;
     QString stream;
     QElapsedTimer sampled;
     QTimer expiry;
+    QPixmap poster;
+    QPixmap fallback=uiIcon("display","#a1c1b3").pixmap(18,18);
     void clearPreview() {
-        expiry.stop(); sampled.invalidate();
-        symbol->setPixmap(uiIcon("display","#98cec2").pixmap(21,21));
+        expiry.stop(); sampled.invalidate(); poster={}; update();
     }
     void preview(const Nv12VideoFrame& frame) {
         // Only sample existing CPU pixels. A switcher must never start a
@@ -134,21 +97,50 @@ public:
                 line[x]=qRgb(clip(yy+459*v),clip(yy-55*u-136*v),clip(yy+541*u));
             }
         }
-        auto pix=QPixmap::fromImage(image.scaled(symbol->size()*devicePixelRatioF(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
-        pix.setDevicePixelRatio(devicePixelRatioF()); symbol->setPixmap(pix); sampled.start(); expiry.start(20000);
+        poster=QPixmap::fromImage(image); sampled.start(); expiry.start(20000); update();
     }
     explicit ScreenCard(const QString& peer) {
         setObjectName("watchMember"); setProperty("peer",peer); setCursor(Qt::PointingHandCursor);
-        setFixedWidth(228); auto* line=new QHBoxLayout(this); line->setContentsMargins(8,6,10,6); line->setSpacing(10);
-        symbol->setObjectName("screenSymbol"); symbol->setFixedSize(72,42); symbol->setAlignment(Qt::AlignCenter);
-        expiry.setSingleShot(true); connect(&expiry,&QTimer::timeout,this,[this]{clearPreview();}); clearPreview(); line->addWidget(symbol);
-        auto* labels=new QVBoxLayout; labels->setSpacing(0); line->addLayout(labels,1);
-        title->setObjectName("memberName"); title->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-        labels->addWidget(title); state->setObjectName("screenCardState"); labels->addWidget(state);
-        action->setFixedSize(14,14); line->addWidget(action);
-        for (auto* label:{static_cast<QLabel*>(title),state,symbol,action}) {
-            label->setAttribute(Qt::WA_TransparentForMouseEvents); label->setTextFormat(Qt::PlainText);
+        setFixedSize(Width,Height); setCheckable(true);
+        expiry.setSingleShot(true); connect(&expiry,&QTimer::timeout,this,[this]{clearPreview();});
+    }
+protected:
+    // Selection follows the active stream, which can change asynchronously.
+    void nextCheckState() override {}
+    void keyPressEvent(QKeyEvent* event) override {
+        if(event->key()==Qt::Key_Left || event->key()==Qt::Key_Right) {
+            auto* row=parentWidget()->layout();
+            const int step=(event->key()==Qt::Key_Right)==(layoutDirection()==Qt::LeftToRight)?1:-1;
+            for(int i=row->indexOf(this)+step;i>=0 && i<row->count();i+=step) {
+                auto* next=row->itemAt(i)->widget();
+                if(next && next->isVisible() && next->isEnabled()) {next->setFocus(Qt::TabFocusReason);break;}
+            }
+            event->accept();return;
         }
+        QPushButton::keyPressEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this); p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+        QRectF box=QRectF(rect()).adjusted(1,1,-1,-1); QPainterPath shape; shape.addRoundedRect(box,6,6);
+        p.setClipPath(shape); p.fillPath(shape,QColor("#253a32"));
+        if (!poster.isNull()) {
+            QSizeF size=poster.size(); size.scale(box.size(),Qt::KeepAspectRatioByExpanding);
+            QRectF target(QPointF(),size); target.moveCenter(box.center()); p.drawPixmap(target,poster,QRectF(poster.rect()));
+        } else p.drawPixmap(6,4,fallback);
+        QLinearGradient shade(0,7,0,height()); shade.setColorAt(0,Qt::transparent); shade.setColorAt(1,QColor(4,12,8,235));
+        p.fillPath(shape,shade);
+        auto label=font(); label.setPointSizeF(9); label.setWeight(QFont::DemiBold); p.setFont(label);
+        p.setPen(isEnabled()?Qt::white:QColor("#c0c8c3"));
+        const QRect caption=rect().adjusted(6,0,-5,-3);
+        p.drawText(caption,Qt::AlignLeft|Qt::AlignBottom,p.fontMetrics().elidedText(text(),Qt::ElideRight,caption.width()));
+        p.setClipping(false);
+        if(isChecked()) {
+            const QRect mark(width()-19,4,14,14); p.setPen(Qt::NoPen);p.setBrush(QColor("#83e8cf"));p.drawEllipse(mark);
+            p.setPen(QPen(QColor("#15382e"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            QPainterPath tick;tick.moveTo(mark.x()+3,mark.y()+7);tick.lineTo(mark.x()+6,mark.y()+10);tick.lineTo(mark.x()+11,mark.y()+4);p.drawPath(tick);
+        }
+        p.setPen(QPen(hasFocus()?Qt::white:isChecked()?QColor("#70ddc8"):underMouse()?QColor("#91afa0"):QColor("#40564a"),
+                      hasFocus()||isChecked()?2:1)); p.setBrush(Qt::NoBrush); p.drawPath(shape);
     }
 };
 }
@@ -164,17 +156,45 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     header->setSpacing(12); header->addWidget(title_);
     roomSummary_=new QLabel; roomSummary_->setObjectName("roomSummary"); header->addWidget(roomSummary_); header->addStretch(1); roomSummary_->hide();
     bottom_=new QWidget; bottom_->setObjectName("roomActionBar");
-    auto* dock=new QHBoxLayout(bottom_); dock->setContentsMargins(9,6,9,6); dock->setSpacing(6);
-    share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); dock->addWidget(share_);
-    invite_=new QPushButton("Invite"); invite_->setObjectName("copySharedRoomInvite"); invite_->setIcon(uiIcon("link"));
-    invite_->setAccessibleName("Copy invite link"); invite_->setToolTip("Copy invite link"); dock->addWidget(invite_);
-    peopleButton_=new QPushButton("People"); peopleButton_->setObjectName("toggleSharedRoomPeople"); peopleButton_->setIcon(uiIcon("viewers"));
-    peopleButton_->setCheckable(true); peopleButton_->setToolTip("Show or hide people"); dock->addWidget(peopleButton_);
+    auto* dock=new QHBoxLayout(bottom_); dock->setContentsMargins(7,5,7,5); dock->setSpacing(6);
+    auto* own=new QHBoxLayout; own->setSpacing(0); dock->addLayout(own);
+    share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(44); own->addWidget(share_);
+    shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(32,44);
+    shareOptions_->setIcon(uiIcon("chevron-down")); shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Sharing options");
+    auto* shareMenu=new QMenu(shareOptions_); shareOptions_->setMenu(shareMenu); own->addWidget(shareOptions_); shareOptions_->hide();
+    auto* change=shareMenu->addAction(uiIcon("display"),"Change shared screen…"); change->setObjectName("changeSharedScreen");
+    connect(change,&QAction::triggered,this,[this]{ChooseSource(true);});
+    auto* stop=shareMenu->addAction(uiIcon("stop"),"Stop sharing"); stop->setObjectName("stopSharedScreen");
+    connect(shareMenu,&QMenu::aboutToShow,this,[this,change]{
+        change->setEnabled(publisher_ && publisher_->isEnabled() && !publisher_->session().capturePending() &&
+            publisher_->session().status().phase==v2::RoomPhase::Active && !ending_);
+    });
+    connect(stop,&QAction::triggered,this,[this]{if(publisher_){publisher_->setEnabled(false);shareOptions_->setEnabled(false);publisher_->close();}});
+    auto* strip=new DockScreens; streamPanel_=strip; strip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    strip->setMinimumWidth(46); strip->setFixedHeight(44); dock->addWidget(strip,1);
+    screens_=new QHBoxLayout(strip); screens_->setSizeConstraint(QLayout::SetNoConstraint); screens_->setContentsMargins(0,0,0,0);
+    screens_->setSpacing(5); screenPicker_=new QPushButton; screenPicker_->setObjectName("roomScreenPicker");
+    screenPicker_->setIcon(uiIcon("display")); screenPicker_->setFixedHeight(44); screens_->addWidget(screenPicker_); screens_->addStretch();
+    auto* choices=new QMenu(screenPicker_); screenPicker_->setMenu(choices); screenPicker_->hide();
+    connect(choices,&QMenu::aboutToShow,this,[this,choices]{
+        choices->clear();
+        for(const auto& m:roster_.members) if(auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id))) {
+            auto* action=choices->addAction(card->poster.isNull()?uiIcon("display"):QIcon(card->poster),QString(card->text()).replace("&","&&"));
+            action->setCheckable(true);action->setChecked(card->isChecked());action->setEnabled(card->isEnabled());action->setData(m.id);
+            connect(action,&QAction::triggered,this,[this,id=m.id,stream=m.stream]{SelectScreen(id,stream);});
+        }
+    });
+    strip->resized=[this]{LayoutScreens();};
+    peopleButton_=new QPushButton; peopleButton_->setObjectName("toggleSharedRoomPeople"); peopleButton_->setIcon(uiIcon("viewers")); peopleButton_->setFixedSize(42,42);
+    peopleButton_->setCheckable(true); peopleButton_->setAccessibleName("People"); peopleButton_->setToolTip("Show or hide people"); dock->addWidget(peopleButton_);
     connect(peopleButton_,&QPushButton::clicked,this,[this](bool checked){ compactPeople_=checked; LayoutPeople(); });
     settings_=new QPushButton; settings_->setObjectName("sharedRoomSettings"); settings_->setIcon(uiIcon("room"));
-    settings_->setAccessibleName("Room settings"); settings_->setToolTip("Room settings"); dock->addWidget(settings_); settings_->hide();
+    settings_->setAccessibleName("Room settings"); settings_->setToolTip("Room settings"); settings_->setFixedSize(42,42); settings_->hide();
     mediaActions_=new QStackedWidget; mediaActions_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
-    dock->addStretch(); dock->addWidget(mediaActions_); mediaActions_->hide();
+    dock->addWidget(mediaActions_); mediaActions_->hide();
+    dock->addWidget(settings_);
+    invite_=new QPushButton; invite_->setObjectName("copySharedRoomInvite"); invite_->setIcon(uiIcon("link")); invite_->setFixedSize(42,42);
+    invite_->setAccessibleName("Copy invite link"); invite_->setToolTip("Copy invite link"); dock->addWidget(invite_);
     connect(settings_,&QPushButton::clicked,this,[this]{
         auto* dialog = new SessionPopup("Room settings",this); dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setPanelSize({460,350}); auto* form = new QFormLayout;
@@ -196,7 +216,10 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         QApplication::clipboard()->setText(MakeRoomLink(connection_.room())); Toast::show(window(),"Room invite copied.");
     });
     connect(share_,&QPushButton::clicked,this,[this]{
-        if (publisher_) { share_->setEnabled(false); publisher_->close(); } else ChooseSource();
+        if (!publisher_) {ChooseSource();return;}
+        if (stage_->currentWidget()==publisher_.get() && viewer_) stage_->setCurrentWidget(viewer_.get());
+        else stage_->setCurrentWidget(publisher_.get());
+        compactPeople_=false; Refresh();
     });
     columns_ = new QBoxLayout(QBoxLayout::LeftToRight); columns_->setSpacing(12); page->addLayout(columns_,1);
     people_ = new QScrollArea; people_->setFrameShape(QFrame::NoFrame); people_->setWidgetResizable(true);
@@ -205,24 +228,14 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     rows_->setContentsMargins(12,12,12,12); rows_->setSpacing(6);
     peopleHeading_=new QLabel("People"); peopleHeading_->setObjectName("SectionHeading"); rows_->addWidget(peopleHeading_); rows_->addStretch();
     people_->setWidget(panel); columns_->addWidget(people_);
-    auto* stageColumn=new QWidget; columns_->addWidget(stageColumn,1); auto* main=new QVBoxLayout(stageColumn);
-    main->setContentsMargins(0,0,0,0); main->setSpacing(7);
-    watchingLabel_=new MemberName; watchingLabel_->setObjectName("stageCaption"); watchingLabel_->setTextFormat(Qt::PlainText);
-    watchingLabel_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); main->addWidget(watchingLabel_); watchingLabel_->hide();
-    stage_=new QStackedWidget; main->addWidget(stage_,1);
+    stage_=new QStackedWidget; columns_->addWidget(stage_,1);
     auto* idle=new QWidget; idle->setObjectName("SessionCard"); auto* center=new QVBoxLayout(idle);
     center->setSpacing(12); center->addStretch();
     auto* idleIcon=new QLabel; idleIcon->setPixmap(uiIcon("display","#79988a").pixmap(32,32)); center->addWidget(idleIcon,0,Qt::AlignCenter);
     empty_=new QLabel("Joining room…"); empty_->setObjectName("roomEmptyTitle"); empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true); center->addWidget(empty_); center->addStretch(); emptyPage_=idle; stage_->addWidget(idle);
     notice_ = new QLabel; notice_->setTextFormat(Qt::PlainText); notice_->setWordWrap(true); page->addWidget(notice_); notice_->hide();
-    streamPanel_=new QWidget; auto* rail=new QVBoxLayout(streamPanel_); rail->setContentsMargins(0,0,0,0); rail->setSpacing(4);
-    screensHeading_=new QLabel; screensHeading_->setObjectName("screenStripHeading"); rail->addWidget(screensHeading_);
-    screenScroll_=new ScreenScroll; screenScroll_->setObjectName("screenStrip"); screenScroll_->setFrameShape(QFrame::NoFrame);
-    screenScroll_->setWidgetResizable(true); screenScroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto* strip=new QWidget; strip->setObjectName("screenStripContents"); screens_=new QHBoxLayout(strip);
-    screens_->setContentsMargins(0,0,0,0); screens_->setSpacing(7); screens_->addStretch(); screenScroll_->setWidget(strip);
-    rail->addWidget(screenScroll_); main->addWidget(streamPanel_); streamPanel_->hide(); page->addWidget(bottom_);
+    page->addWidget(bottom_);
     share_->setEnabled(false); invite_->setEnabled(false);
     connection_.changed = [this](const auto& roster){
         roster_ = roster; static_cast<MemberName*>(title_)->setName(roster.name); title_->setToolTip(roster.name.toHtmlEscaped());
@@ -252,10 +265,14 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 }
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
-    invite_->setEnabled(ready); share_->setEnabled((ready || publisher_) && !ending_);
+    invite_->setEnabled(ready); share_->setEnabled(!ending_ && (publisher_ ? publisher_->isEnabled() : ready));
     settings_->setVisible(!connection_.self().isEmpty() && roster_.moderator == connection_.self()); settings_->setEnabled(ready);
-    share_->setText(publisher_ ? "Stop sharing" : "Share screen");
-    share_->setIcon(uiIcon(publisher_ ? "stop" : "display","#83e8db"));
+    share_->setText(controlRequested_ ? "Review request" : publisher_ ? "Your screen" : "Share screen");
+    share_->setAccessibleName(share_->text());share_->setToolTip(controlRequested_?"Open your screen to review control requests":publisher_?"Show your screen":"Share a display or window");
+    share_->setIcon(uiIcon(controlRequested_ ? "controls" : "display","#83e8db"));
+    setFlag(share_,"liveShare",bool(publisher_));share_->setCheckable(bool(publisher_));
+    share_->setChecked(publisher_ && stage_->currentWidget()==publisher_.get());
+    shareOptions_->setVisible(bool(publisher_));shareOptions_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
     for (const auto& id : streamCards_.keys()) {
         const auto* member=Member(id);
@@ -289,7 +306,6 @@ void SharedRoomPage::Refresh() {
             display += " · " + m.id.left(5);
         if (self) display += " (you)";
         const bool current = !self && viewer_ && watching_ == m.id && stage_->currentWidget() == viewer_.get();
-        const bool ownStage = self && publisher_ && stage_->currentWidget()==publisher_.get();
         const bool host=m.id==roster_.moderator;
         const bool away=!m.connected || (!m.live && !m.stream.isEmpty());
         row->name->setName(display); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
@@ -301,52 +317,58 @@ void SharedRoomPage::Refresh() {
         row->options->setAccessibleName("Member options for "+display); row->options->setToolTip(row->options->accessibleName().toHtmlEscaped());
         if (m.stream.isEmpty()) continue;
         if (m.live) ++live;
+        if (self) continue;
         auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id));
         if (!card) {
             card=new ScreenCard(m.id); streamCards_.insert(m.id,card); screens_->insertWidget(screens_->count()-1,card);
-            static_cast<ScreenScroll*>(screenScroll_)->addCard(card);
-            connect(card,&QPushButton::clicked,this,[this,id=m.id]{
-                const auto* member=Member(id); if (!member) return;
-                if (id==connection_.self()) {
-                    if (publisher_) { stage_->setCurrentWidget(publisher_.get()); compactPeople_=false; Refresh(); }
-                } else if (id==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) Watch({},{});
-                else Watch(id,member->stream);
-            });
+            connect(card,&QPushButton::clicked,this,[this,id=m.id,card]{SelectScreen(id,card->stream);});
         }
-        const auto source=self ? QStringLiteral("Your screen") : display+QStringLiteral("’s screen");
         if (card->stream!=m.stream || (away && card->sampled.isValid())) { card->stream=m.stream; card->clearPreview(); }
-        const auto action=self ? QStringLiteral("Show your screen") : (current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
-        card->title->setName(source);
-        card->state->setText(away ? "Reconnecting…" : self && controlRequested_ ? "Control requested" :
-            current ? "Watching" : ownStage ? "Your preview" : "Live");
-        card->setAccessibleName(action); card->setAccessibleDescription(card->state->text()); card->setToolTip(action.toHtmlEscaped());
-        card->setEnabled(current || (ready && (self ? bool(publisher_) : m.live)));
-        card->action->setVisible(card->isEnabled());
-        card->action->setPixmap(uiIcon(current?"stop":ownStage?"check":"play",current || ownStage?"#83decb":"#9eb2a8").pixmap(14,14));
-        setFlag(card,"selected",current || ownStage);
+        const auto action=(current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
+        card->setText(display);card->setChecked(current);
+        card->setAccessibleName(action); card->setAccessibleDescription(away?"Reconnecting":current?"Watching":"Live");
+        card->setToolTip((away?display+" is reconnecting":action).toHtmlEscaped()); card->setEnabled(current || (ready && m.live));
     }
     empty_->setText(live ? "Choose a screen below to watch" : "No one is sharing yet");
-    auto* active=stage_->currentWidget();
-    const auto* watched=Member(watching_);
-    const auto caption=active==viewer_.get() && watched ? watched->name+QStringLiteral("’s screen") :
-        active==publisher_.get() && publisher_ ? QStringLiteral("Your screen") : QString{};
-    static_cast<MemberName*>(watchingLabel_)->setName(caption); watchingLabel_->setToolTip(caption.toHtmlEscaped());
     const int online=int(std::count_if(roster_.members.begin(),roster_.members.end(),[](const auto& m){return m.connected;}));
     roomSummary_->setText(QString("%1 online").arg(online)); roomSummary_->setVisible(entered_ || ready);
-    screensHeading_->setText(QString("Screens (%1)").arg(streamCards_.size()));
     peopleHeading_->setText(QString("People (%1)").arg(roster_.members.size())); LayoutPeople();
 }
-void SharedRoomPage::ChooseSource() {
-    if (!connection_.Ready() || publisher_ || findChild<QDialog*>("SourcePickerDialog")) return;
-    auto* picker = new SourcePickerDialog({},enumerate_,this,"Share screen","Share"); picker->setAttribute(Qt::WA_DeleteOnClose);
-    picker->chosen = [this](media::CaptureSelection source){
-        if (!connection_.Ready() || ending_ || publisher_) return;
+void SharedRoomPage::ChooseSource(bool replacing) {
+    if (ending_ || (replacing ? !publisher_ || !publisher_->isEnabled() || publisher_->session().capturePending() ||
+        publisher_->session().status().phase!=v2::RoomPhase::Active : publisher_ || !connection_.Ready())) return;
+    if (auto* existing=findChild<QDialog*>("SourcePickerDialog");existing && existing->isVisible()) {existing->raise();return;}
+    const QPointer<RoomSessionWindow> owner=publisher_.get();
+    const auto current=owner?owner->session().status().capture.selected:media::CaptureSelection{};
+    const bool different=owner && owner->session().status().stream.capture.state!=media::HostMediaState::SourceUnavailable;
+    auto* picker=new SourcePickerDialog(current,enumerate_,this,replacing?"Change shared screen":"Share screen",replacing?"Switch":"Share",different);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    // A native video surface would otherwise paint over the in-page picker.
+    // The viewer session remains subscribed and decoding throughout.
+    if (auto* video=viewer_?viewer_->findChild<QWidget*>("roomVideo"):nullptr;video && video->isVisible()) {
+        video->hide();connect(picker,&QDialog::finished,video,[video]{video->show();});
+    }
+    if(owner) connect(owner,&QObject::destroyed,picker,&QDialog::reject);
+    picker->chosen = [this,owner,replacing](media::CaptureSelection source){
+        if (ending_) return;
+        if (replacing) {
+            if (owner && owner==publisher_.get() && owner->isEnabled() && owner->session().status().phase==v2::RoomPhase::Active)
+                owner->session().switchCapture(source);
+            return;
+        }
+        if (!connection_.Ready() || publisher_) return;
         auto& capture = defaults_.media.capture;
         capture.sourceType = source.kind == media::CaptureKind::Window ? CaptureSourceType::Window : CaptureSourceType::Display;
         capture.windowHandle = source.window; capture.displayIndex = source.display;
         StartMedia(true,connection_.self(),QUuid::createUuid().toString(QUuid::Id128));
     };
     picker->open();
+}
+void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
+    const auto* member=Member(peer);
+    if (!member || member->stream!=stream || stream.isEmpty()) return;
+    if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) Watch({},{});
+    else if (member->live) Watch(peer,stream);
 }
 void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     if ((!peer.isEmpty() && !connection_.Ready()) || ending_) return;
@@ -395,6 +417,12 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     auto previous = panel->session().finished;
     auto* instance = panel.get();
     if (publishing) {
+        auto captureUpdated=instance->session().captureUpdated;
+        instance->session().captureUpdated=[this,captureUpdated](const auto& result){
+            if(captureUpdated)captureUpdated(result);
+            if(!ending_ && result.error!=media::CaptureUpdateError::Cancelled)
+                Toast::show(window(),result.error==media::CaptureUpdateError::None?"Shared screen changed.":"Could not switch screens. Check your source and try again.");
+        };
         auto update = instance->session().statusChanged;
         instance->session().statusChanged = [this,instance,update](const auto& status){
             if (update) update(status);
@@ -463,23 +491,43 @@ void SharedRoomPage::closeEvent(QCloseEvent* event) {
 }
 void SharedRoomPage::LayoutPeople() {
     const bool narrow=width()<900;
-    settings_->setText(width()>=1080 ? "Room settings" : QString{});
-    invite_->setText(narrow ? "Invite" : "Copy invite");
     auto* active=stage_->currentWidget();
     auto* session=dynamic_cast<RoomSessionWindow*>(active);
-    bool collapse=narrow && !streamCards_.isEmpty();
+    bool collapse=narrow && (publisher_ || !streamCards_.isEmpty());
     peopleButton_->setVisible(collapse); peopleButton_->setChecked(compactPeople_);
     people_->setVisible(!fullscreen_ && (!collapse || compactPeople_));
     columns_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     people_->setMaximumHeight(narrow ? 148 : QWIDGETSIZE_MAX);
     people_->setMinimumWidth(narrow ? 0 : 216); people_->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 216);
-    bottom_->setVisible(!fullscreen_); streamPanel_->setVisible(!fullscreen_ && !streamCards_.isEmpty());
-    watchingLabel_->setVisible(session && !fullscreen_);
-    static_cast<ScreenScroll*>(screenScroll_)->fitHeight();
+    bottom_->setVisible(!fullscreen_);
     if (session && session->sharedActions()) {
         session->setCompactSharedActions(width()<1040); mediaActions_->setCurrentWidget(session->sharedActions());
     }
     mediaActions_->setVisible(session!=nullptr);
+    LayoutScreens();
+}
+void SharedRoomPage::LayoutScreens() {
+    const int count=streamCards_.size(),available=streamPanel_->width();
+    const bool menu=count && count*ScreenCard::Width+(count-1)*screens_->spacing()>available;
+    const bool pickerFocused=screenPicker_->hasFocus();
+    ScreenCard* selected=nullptr; bool tileFocused=false;
+    for(auto* widget:streamCards_) {
+        auto* card=static_cast<ScreenCard*>(widget);
+        tileFocused|=card->hasFocus();
+        card->setVisible(!menu);
+        if(card->isChecked())selected=card;
+    }
+    screenPicker_->setVisible(menu);
+    if(menu) {
+        const auto label=selected?selected->text():QStringLiteral("Screens");
+        const int w=std::clamp(available,46,130); screenPicker_->setFixedWidth(w);
+        screenPicker_->setText(w>=86?fontMetrics().elidedText(label,Qt::ElideRight,w-48).replace("&","&&"):QString{});
+        auto hint=selected?"Choose a screen · Watching "+label:QStringLiteral("Choose a screen");
+        screenPicker_->setAccessibleName(hint);screenPicker_->setToolTip(hint.toHtmlEscaped());
+        if(tileFocused)screenPicker_->setFocus(Qt::TabFocusReason);
+    } else if(pickerFocused && count) {
+        (selected?static_cast<QWidget*>(selected):screens_->itemAt(1)->widget())->setFocus(Qt::TabFocusReason);
+    }
 }
 void SharedRoomPage::resizeEvent(QResizeEvent* event) {
     LayoutPeople();
