@@ -7,7 +7,7 @@
 namespace screenshare::room::qt {
 class SharedRoomConnection final : public QObject {
 public:
-    struct Member { QString id, name, stream; bool connected = false, live = false; };
+    struct Member { QString id, name, stream; bool connected = false, live = false; int viewers = -1; };
     struct Roster { QString name, moderator; QList<Member> members; bool publicRoom = true; int limit = 0; qint64 policyRevision = 0; };
     explicit SharedRoomConnection(bool loopback, QObject* parent = nullptr);
     void Start(RoomAdmission::Request);

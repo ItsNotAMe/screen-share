@@ -16,6 +16,8 @@
 #include <QTextBoundaryFinder>
 #include <QStyle>
 #include <QMenu>
+#include <QListWidget>
+#include <QWidgetAction>
 #include <QPainter>
 #include <QPainterPath>
 #include <QKeyEvent>
@@ -67,6 +69,38 @@ public:
         remove->setObjectName("removeMember"); options->setMenu(menu); card->addWidget(options);
     }
 };
+QString viewerCountText(int count) {
+    return QString("%1 %2").arg(count).arg(count==1?"viewer":"viewers");
+}
+class AudienceButton final : public QPushButton {
+public:
+    AudienceButton() {
+        setObjectName("roomAudience");setIcon(uiIcon("eye","#b8d9cb"));setIconSize({15,15});setFixedHeight(32);
+        auto* popup=new QMenu(this);setMenu(popup);
+        auto* content=new QWidget;auto* body=new QVBoxLayout(content);body->setContentsMargins(9,6,9,6);body->setSpacing(6);
+        auto* title=new QLabel("Watching your screen");body->addWidget(title);
+        list_=new QListWidget;list_->setObjectName("roomAudienceNames");list_->setAccessibleName(title->text());
+        list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);list_->setSelectionMode(QAbstractItemView::NoSelection);
+        list_->setFrameShape(QFrame::NoFrame);body->addWidget(list_);
+        auto* item=new QWidgetAction(popup);item->setDefaultWidget(content);popup->addAction(item);
+        setViewers({},false);
+    }
+    void setViewers(QStringList names,bool known) {
+        const auto count=names.size();
+        setText(known?QString::number(count):QStringLiteral("–"));
+        const auto label=known?viewerCountText(int(count))+" watching your screen":QStringLiteral("Viewer count unavailable");
+        setAccessibleName(label);setToolTip(label+" · Show viewers");
+        list_->clear();
+        if(names.isEmpty())names.append(known?"No viewers yet":"Waiting for the connection…");
+        for(const auto& name:names) {
+            auto* row=new QListWidgetItem(name,list_);row->setToolTip(name.toHtmlEscaped());row->setSizeHint({0,26});
+        }
+        list_->setFixedSize(208,int(std::min<qsizetype>(names.size(),8))*26+2);
+        if(menu()->isVisible())menu()->adjustSize();
+    }
+private:
+    QListWidget* list_;
+};
 class ScreenCard final : public QPushButton {
 public:
     static constexpr int Width=80, Height=44;
@@ -75,6 +109,8 @@ public:
     QTimer expiry;
     QPixmap poster;
     QPixmap fallback=uiIcon("display","#a1c1b3").pixmap(18,18);
+    QPixmap eye=uiIcon("eye","#edf7f1").pixmap(14,14);
+    int viewers=-1;
     void clearPreview() {
         expiry.stop(); sampled.invalidate(); poster={}; update();
     }
@@ -126,7 +162,7 @@ protected:
         if (!poster.isNull()) {
             QSizeF size=poster.size(); size.scale(box.size(),Qt::KeepAspectRatioByExpanding);
             QRectF target(QPointF(),size); target.moveCenter(box.center()); p.drawPixmap(target,poster,QRectF(poster.rect()));
-        } else p.drawPixmap(6,4,fallback);
+        } else p.drawPixmap(viewers>=0?width()/2-6:6,3,fallback);
         QLinearGradient shade(0,7,0,height()); shade.setColorAt(0,Qt::transparent); shade.setColorAt(1,QColor(4,12,8,235));
         p.fillPath(shape,shade);
         auto label=font(); label.setPointSizeF(9); label.setWeight(QFont::DemiBold); p.setFont(label);
@@ -134,6 +170,13 @@ protected:
         const QRect caption=rect().adjusted(6,0,-5,-3);
         p.drawText(caption,Qt::AlignLeft|Qt::AlignBottom,p.fontMetrics().elidedText(text(),Qt::ElideRight,caption.width()));
         p.setClipping(false);
+        if(viewers>=0) {
+            const auto count=QString::number(viewers);
+            label.setPointSizeF(8.5);p.setFont(label);
+            const QRect badge(4,3,21+p.fontMetrics().horizontalAdvance(count),16);
+            p.setPen(Qt::NoPen);p.setBrush(QColor(11,25,19,225));p.drawRoundedRect(badge,5,5);
+            p.drawPixmap(7,4,eye);p.setPen(Qt::white);p.drawText(badge.adjusted(18,0,-2,0),Qt::AlignCenter,count);
+        }
         if(isChecked()) {
             const QRect mark(width()-19,4,14,14); p.setPen(Qt::NoPen);p.setBrush(QColor("#83e8cf"));p.drawEllipse(mark);
             p.setPen(QPen(QColor("#15382e"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
@@ -161,6 +204,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     shareTile_->setFixedHeight(44);dock->addWidget(shareTile_);
     auto* own=new QHBoxLayout(shareTile_); own->setContentsMargins(2,2,2,2);own->setSpacing(0);
     share_=new QPushButton("Share screen"); share_->setObjectName("shareRoomScreen"); share_->setFixedHeight(40); own->addWidget(share_);
+    audience_=new AudienceButton;own->addWidget(audience_);audience_->hide();
     shareDivider_=new QWidget;shareDivider_->setObjectName("shareTileDivider");shareDivider_->setFixedSize(1,20);
     own->addWidget(shareDivider_,0,Qt::AlignVCenter);shareDivider_->hide();
     shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(34,40);
@@ -184,7 +228,9 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     connect(choices,&QMenu::aboutToShow,this,[this,choices]{
         choices->clear();
         for(const auto& m:roster_.members) if(auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id))) {
-            auto* action=choices->addAction(card->poster.isNull()?uiIcon("display"):QIcon(card->poster),QString(card->text()).replace("&","&&"));
+            auto label=QString(card->text()).replace("&","&&");
+            if(card->viewers>=0)label+="  ·  "+viewerCountText(card->viewers);
+            auto* action=choices->addAction(card->poster.isNull()?uiIcon("display"):QIcon(card->poster),label);
             action->setCheckable(true);action->setChecked(card->isChecked());action->setEnabled(card->isEnabled());action->setData(m.id);
             connect(action,&QAction::triggered,this,[this,id=m.id,stream=m.stream]{SelectScreen(id,stream);});
         }
@@ -283,6 +329,7 @@ void SharedRoomPage::Refresh() {
     setFlag(shareTile_,"liveShare",bool(publisher_));share_->setCheckable(bool(publisher_));
     share_->setChecked(publisher_ && stage_->currentWidget()==publisher_.get());
     setFlag(shareTile_,"selected",share_->isChecked());shareDivider_->setVisible(bool(publisher_));
+    audience_->setVisible(bool(publisher_));
     shareOptions_->setVisible(bool(publisher_));shareOptions_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
     for (const auto& id : streamCards_.keys()) {
@@ -337,8 +384,10 @@ void SharedRoomPage::Refresh() {
         if (card->stream!=m.stream || (away && card->sampled.isValid())) { card->stream=m.stream; card->clearPreview(); }
         const auto action=(current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
         card->setText(display);card->setChecked(current);
-        card->setAccessibleName(action); card->setAccessibleDescription(away?"Reconnecting":current?"Watching":"Live");
-        card->setToolTip((away?display+" is reconnecting":action).toHtmlEscaped()); card->setEnabled(current || (ready && m.live));
+        if(card->viewers!=m.viewers) {card->viewers=m.viewers;card->update();}
+        const QString audience=m.viewers<0?QString{}:" · "+viewerCountText(m.viewers);
+        card->setAccessibleName(action); card->setAccessibleDescription(QString(away?"Reconnecting":current?"Watching":"Live")+audience);
+        card->setToolTip(((away?display+" is reconnecting":action)+audience).toHtmlEscaped()); card->setEnabled(current || (ready && m.live));
     }
     empty_->setText(live ? "Choose a screen below to watch" : "No one is sharing yet");
     const int online=int(std::count_if(roster_.members.begin(),roster_.members.end(),[](const auto& m){return m.connected;}));
@@ -451,8 +500,23 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
                 Toast::show(window(),result.error==media::CaptureUpdateError::None?"Shared screen changed.":"Could not switch screens. Check your source and try again.");
         };
         auto update = instance->session().statusChanged;
-        instance->session().statusChanged = [this,instance,update](const auto& status){
+        instance->session().statusChanged = [this,instance,update,revision=uint64_t{},known=false](const auto& status) mutable {
             if (update) update(status);
+            const bool available=status.phase==v2::RoomPhase::Active;
+            if(available!=known || (available && revision!=status.revision)) {
+                QStringList names;QHash<QString,int> counts;
+                if(available) {
+                    for(const auto& m:status.members)if(!m.host)++counts[QString::fromStdString(m.nickname)];
+                    for(const auto& m:status.members)if(!m.host) {
+                        auto name=QString::fromStdString(m.nickname);
+                        if(counts.value(name)>1)name+=" · "+QString::fromStdString(m.peerId).left(5);
+                        names.append(name);
+                    }
+                    names.sort(Qt::CaseInsensitive);
+                }
+                static_cast<AudienceButton*>(audience_)->setViewers(std::move(names),available);
+                known=available;revision=status.revision;
+            }
             auto port = instance->session().input();
             bool pending = false;
             if (port) for (const auto& peer : port->Read()) pending |= peer.requested != 0;
@@ -489,7 +553,7 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     if (!panel) return;
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
-    else {controlRequested_ = false;preferOwnPreview_=false;}
+    else {controlRequested_ = false;preferOwnPreview_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
     if (ending_) { MaybeFinish(); return; }
     if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
     if (viewer_) stage_->setCurrentWidget(viewer_.get());
@@ -550,6 +614,7 @@ void SharedRoomPage::LayoutScreens() {
         const int w=std::clamp(available,46,130); screenPicker_->setFixedWidth(w);
         screenPicker_->setText(w>=86?fontMetrics().elidedText(label,Qt::ElideRight,w-48).replace("&","&&"):QString{});
         auto hint=selected?"Choose a screen · Watching "+label:QStringLiteral("Choose a screen");
+        if(selected && selected->viewers>=0)hint+=" · "+viewerCountText(selected->viewers);
         screenPicker_->setAccessibleName(hint);screenPicker_->setToolTip(hint.toHtmlEscaped());
         if(tileFocused)screenPicker_->setFocus(Qt::TabFocusReason);
     } else if(pickerFocused && count) {

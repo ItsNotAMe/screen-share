@@ -2942,13 +2942,32 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     };
     const auto a=publish(*alice);
     for(auto* participant:{blair.get(),casey.get()})Wait([&]{auto* v=media(*participant,false);return v && v->session().frameStatistics().received>=3;});
+    auto audience=[&](RoomApplication& app,const QStringList& names){
+        auto* count=button(app,"roomAudience"); Check(count && count->isVisible());
+        auto* list=count->menu()->findChild<QListWidget*>("roomAudienceNames");Check(list);
+        Wait([&]{
+            if(count->text()!=QString::number(names.size())) return false;
+            QStringList actual;for(int i=0;i<list->count();++i)actual.append(list->item(i)->text());
+            return actual==(names.isEmpty()?QStringList{"No viewers yet"}:names);
+        });
+    };
+    auto tileCount=[&](RoomApplication& app,const QString& peer,int count){
+        Wait([&]{for(auto* tile:app.window().findChildren<QPushButton*>("watchMember"))if(tile->property("peer")==peer)
+            return tile->accessibleDescription().endsWith(QString("%1 %2").arg(count).arg(count==1?"viewer":"viewers"));return false;});
+    };
+    audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    auto* audienceButton=button(*alice,"roomAudience");auto* audienceMenu=audienceButton->menu();
+    audienceMenu->popup(audienceButton->mapToGlobal(QPoint()));Check(audienceMenu->findChild<QListWidget*>("roomAudienceNames")->isVisible());
     // A deliberate stop must survive the server's updated roster and media teardown.
     for(auto* tile:casey->window().findChildren<QPushButton*>("watchMember"))if(tile->isChecked())tile->click();
     Wait([&]{return !media(*casey,false);});
+    audience(*alice,{"Blair"});tileCount(*casey,a,1);audienceMenu->hide();
     const auto b=publish(*blair);
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
     Check(!media(*casey,false)); // Multiple remote sources require a choice.
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
+    audience(*alice,{"Blair","Casey"});audience(*blair,{"Alice"});
+    tileCount(*casey,a,2);tileCount(*casey,b,1);
     alice->window().resize(740,600); QApplication::processEvents();
     auto* hostDock=alice->window().findChild<QWidget*>("roomActionBar");
     for (auto* action:hostDock->findChildren<QPushButton*>()) if (action->isVisible()) {
@@ -2980,6 +2999,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(input->Grant(c,screenshare::input::Gamepad));
     Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});
     watch(*casey,b);
+    audience(*alice,{"Blair"});audience(*blair,{"Alice","Casey"});tileCount(*casey,a,1);tileCount(*casey,b,2);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
     // A viewer asks via the sliders button. The person sharing this screen
@@ -3094,6 +3114,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
 #endif
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
+    audience(*blair,{"Casey"});tileCount(*casey,b,1);
     auto* surviving=media(*casey,false); Check(surviving);
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});

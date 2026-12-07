@@ -99,6 +99,11 @@ void SharedRoomConnection::Receive(const QString& text) {
     for (const auto& value : members) {
         const auto m = value.toObject();
         Member member{m["id"].toString(), m["name"].toString(), m["stream"].toString(), m["connected"].toBool(), m["live"].toBool()};
+        // Older shared-room services omit counts. Unknown is distinct from an empty audience.
+        if(m.contains("viewers")) {
+            member.viewers=m["viewers"].toInt(-1);
+            if(member.viewers<0 || member.viewers>=members.size() || (member.stream.isEmpty() && member.viewers)) { invalid(); return; }
+        }
         if (!idPattern.match(member.id).hasMatch() || ids.contains(member.id) || member.name.isEmpty() ||
             wire::NormalizeNickname(member.name) != member.name || !m["connected"].isBool() || !m["live"].isBool() || !m["stream"].isString() ||
             (member.stream.isEmpty() ? member.live : !streamPattern.match(member.stream).hasMatch())) { invalid(); return; }

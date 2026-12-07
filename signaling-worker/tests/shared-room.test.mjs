@@ -77,9 +77,13 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   let ap=await open(a,aMedia);
   const bp=await open(b,bMedia);
   await wait(()=>cr.last().members.filter(m=>m.live).length===2);
+  const viewers=(id)=>cr.last().members.find(m=>m.id===id)?.viewers;
+  assert.equal(viewers(a.peerId),0);assert.equal(viewers(b.peerId),0);
   assert.equal(ap.last().payload.members.length,1);
   const bw=await open(b,aMedia), cw=await open(c,aMedia);
   await wait(()=>ap.last().payload.members.length===3);
+  await wait(()=>viewers(a.peerId)===2 && viewers(b.peerId)===0);
+  assert.ok(!cr.last().members.some(m=>'watch' in m || 'watching' in m || 'audience' in m));
   ap.socket.close();
   await wait(()=>cw.last().payload?.status==='reconnecting');
   ap=await open(a,aMedia);
@@ -90,6 +94,7 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   const cNew=await open(c,bMedia);
   assert.equal((await request(path+'/'+aMedia,undefined,auth(c))).status,409);
   await wait(()=>ap.last().payload.members.length===2 && bp.last().payload.members.length===2);
+  await wait(()=>viewers(a.peerId)===1 && viewers(b.peerId)===1);
   ap.send(offer(aId,c.peerId,'retired'));
   bp.send(offer(bId,c.peerId,'second'));
   await wait(()=>cNew.events.some(m=>m.type==='signal.offer'&&m.connectionId==='second'));
@@ -116,6 +121,7 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   assert.equal((await request(path+'/events',undefined,auth(a))).status,403);
   rebound.send({type:'remove',peer:c.peerId});
   await wait(()=>cr.events.some(m=>m.type==='closed'&&m.reason==='kicked') && bp.last().payload.members.length===1);
+  await wait(()=>rebound.last().members.find(m=>m.id===b.peerId)?.viewers===0);
   assert.equal((await request(path+'/'+bMedia,undefined,auth(c))).status,403);
   rebound.send({type:'leave'});
   await wait(()=>bp.events.some(m=>m.type==='room.closed'));

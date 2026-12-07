@@ -163,6 +163,11 @@ Tiles use a recent frame when one is available locally. An unopened
 screen or a hardware-only frame shows a monitor icon. The switcher does not
 download extra streams for thumbnails.
 
+The eye on each stream shows how many room members are watching. Select
+the eye count on **Your screen** to see their names, including while you watch
+someone else. Previewing your own screen never adds you to its audience.
+Room members see totals. Only the sharer receives the viewer list for that stream.
+
 While watching, open **Remote controls** (the sliders icon) and select
 **Mouse**, **Keyboard**, or **Controller** to request access. If someone
 requests control of your screen, open **Your screen**, find their name in

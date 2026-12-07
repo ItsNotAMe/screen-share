@@ -98,7 +98,15 @@ export class SharedRoom {
   }
   private roster(s: State) {
     const members = s.members.filter(m => m.entered).map(m => ({ id: m.id, name: m.name,
-      connected: !!this.socket(m, 'room'), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish') }));
+      connected: !!this.socket(m, 'room'), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish'), viewers: 0 }));
+    // Share only totals across the room. Viewer identities are already sent privately to their publisher.
+    const publishers = new Map(members.map(m => [m.id, m]));
+    for (const watcher of s.members) {
+      const watch = watcher.watch;
+      if (!watch) continue;
+      const owner = publishers.get(watch.publisher);
+      if (owner && owner.stream === watch.stream && this.socket(watcher, 'watch')) ++owner.viewers;
+    }
     for (const m of s.members) {
       const ws = this.socket(m, 'room');
       if (ws) send(ws, { v: 3, type: 'room', roomId: s.id, self: m.id, moderator: s.moderator, name: s.policy.name,
@@ -213,7 +221,7 @@ export class SharedRoom {
       if (lane === 'room') { m.entered = true; m.expires = Date.now() + GRACE; }
       if (lane === 'publish') delete m.resumeUntil;
       await this.save(s);
-      if (lane !== 'watch') this.roster(s);
+      this.roster(s);
       if (lane !== 'room') this.media(s, publisher);
       return new Response(null, { status: 101, webSocket: pair[0] });
     } catch (error) { return failure(error); } }); } catch (error) { return failure(error); }

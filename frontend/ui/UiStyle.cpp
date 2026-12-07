@@ -300,6 +300,9 @@ QPushButton#roomShareOptions { padding: 0; }
 QPushButton#shareRoomScreen:hover, QPushButton#roomShareOptions:hover { background: #244439; }
 QPushButton#shareRoomScreen:focus, QPushButton#roomShareOptions:focus { border-color: #75c9b6; }
 QPushButton#roomShareOptions::menu-indicator { image: none; width: 0; }
+QPushButton#roomAudience { background: transparent; border: 1px solid transparent; color: #bfdfd2; padding: 0 4px; border-radius: 5px; }
+QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #254438; border-color: #508672; }
+QPushButton#roomAudience::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
 QLabel#roomSummary, QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }

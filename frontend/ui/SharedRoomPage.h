@@ -52,7 +52,7 @@ private:
     QWidget *shareTile_, *shareDivider_;
     QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
-    QPushButton *share_, *shareOptions_, *screenPicker_, *invite_, *settings_, *peopleButton_;
+    QPushButton *share_, *shareOptions_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
     QLabel *peopleHeading_, *roomSummary_;
     bool compactPeople_ = false, fullscreen_ = false, controlRequested_ = false;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
