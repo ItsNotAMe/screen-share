@@ -291,6 +291,15 @@ QSlider#sessionVolume::groove:horizontal { height: 4px; background: #40534a; bor
 QSlider#sessionVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
 QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
+QPushButton#shareRoomScreen { color: #83e8db; background: #12312c; border-color: #397c70; }
+QPushButton#shareRoomScreen:hover { background: #1c423b; border-color: #55bcad; }
+QPushButton#watchMember { padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; }
+QPushButton#watchMember:hover:enabled { background: #1c2b25; border-color: #375346; }
+QPushButton#watchMember[selected="true"] { background: #172d27; border-color: #397a6a; }
+QPushButton#watchMember:focus, QPushButton#shareRoomScreen:focus { border-color: #6bdbcb; }
+QLabel#SharedAvatar { background: #263c34; border-radius: 15px; color: #e6f2ed; font-weight: 600; }
+QLabel#memberName { color: #edf5f2; font-weight: 600; }
+QLabel#memberActivity { color: #a3b5af; font-size: 9pt; }
 QLabel#SessionSourceSummary { font-size: 10pt; color: #c5d1cb; }
 QLabel#roomPhase, QLabel#SessionConnection { color: #7bdbb8; }
 QPushButton#stopRoom, QPushButton#confirmViewerRemoval { background: #a52b2b; color: #ffffff; border: 1px solid #c44747; padding: 10px 16px; }

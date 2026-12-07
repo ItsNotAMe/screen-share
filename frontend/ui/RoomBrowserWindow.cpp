@@ -1,4 +1,7 @@
 #include "ui/RoomBrowserWindow.h"
+#include "ui/SharedRoomPage.h"
+#include <QNetworkReply>
+#include <QJsonDocument>
 #include "ui/SessionPopup.h"
 #include "ui/RoomApplication.h"
 #include "shared/RoomLink.h"
@@ -348,7 +351,7 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     directory_.changed = [this](const auto& value) {
         Refresh(value);
         if (directoryChanged) directoryChanged(value);
-        if (closing_ && !closedNotified_ && !active_ && !directory_.running()) QTimer::singleShot(0, this, [this] { close(); });
+        if (closing_ && !closedNotified_ && !inRoom() && !directory_.running()) QTimer::singleShot(0, this, [this] { close(); });
     };
     for (auto* optionForm : findChildren<QFormLayout*>()) alignOptionRows(optionForm);
     for (auto* combo : findChildren<QComboBox*>()) styleComboPopup(combo);
@@ -360,8 +363,39 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     const auto actionHeight=std::max({42,roomId_->sizeHint().height(),paste->sizeHint().height(),join->sizeHint().height()});
     for(auto* control:{static_cast<QWidget*>(roomId_),static_cast<QWidget*>(paste),static_cast<QWidget*>(join)})control->setFixedHeight(actionHeight);
     OpenCreate();
+    create->setEnabled(false); create->setText("Checking service…"); stream->hide();
+    // A released single-host service remains usable until its shared-room
+    // migration is installed. The feature check carries no credentials.
+    auto* network = new QNetworkAccessManager(this);
+    auto health = origin_; health.setPath("/v2/health");
+    QNetworkRequest request(health); request.setTransferTimeout(5000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    request.setRawHeader("X-ScreenShare-Shared-Rooms","1");
+    auto* reply = network->get(request); reply->setReadBufferSize(4097);
+    connect(reply,&QNetworkReply::readyRead,reply,[reply]{ if (reply->bytesAvailable()>4096) reply->abort(); });
+    connect(reply,&QNetworkReply::finished,this,[this,reply,network,stream,create]{
+        const bool supported = reply->error()==QNetworkReply::NoError &&
+            QJsonDocument::fromJson(reply->read(4096)).object()["sharedRooms"]==true;
+        network->deleteLater();
+        if (closing_) return;
+        checkingService_=false; create->setEnabled(true);
+        if (!supported) {
+            create->setText("Create && start sharing"); stream->show();
+            if (!createPanel_->isHidden()) RefreshSources();
+            return;
+        }
+        sharedAvailable_=true; directory_.UseSharedRooms();
+        create->setText("Create room"); stream->hide();
+        auto* capacity = new QSpinBox; capacity->setRange(2,64); capacity->setValue(viewerLimit_->value()+1);
+        connect(capacity,&QSpinBox::valueChanged,viewerLimit_,[this](int value){viewerLimit_->setValue(value-1);});
+        detailsBody_->insertWidget(detailsBody_->count()-1,optionField("People limit",capacity));
+    });
 }
 RoomBrowserWindow::~RoomBrowserWindow() = default;
+void RoomBrowserWindow::revokeControl() {
+    if (active_) active_->revokeControl();
+    if (shared_) shared_->revokeControl();
+}
 void RoomBrowserWindow::resizeEvent(QResizeEvent* event) {
     createColumns_->setDirection(event->size().width() >= 780 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     QWidget::resizeEvent(event);
@@ -428,6 +462,7 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
             active_->profileNicknameResult=[label=QPointer<QLabel>(nicknameError)](const QString& message){if(label)label->setText(message);};
             active_->setProfileNickname(*RoomProfile::normalizeNickname(nickname->text()));
         }
+        if (shared_) shared_->setNickname(*RoomProfile::normalizeNickname(nickname->text()));
         if (profileChanged) profileChanged();
     });
     connect(decoder, &QComboBox::currentIndexChanged, dialog, [this, decoder, error] {
@@ -461,7 +496,7 @@ void RoomBrowserWindow::RefreshSources() {
     if (!source_->count()) SetError("No capture sources available. Refresh to try again.");
 }
 void RoomBrowserWindow::JoinListedRoom(const QString& id) {
-    if (active_ || closing_) return;
+    if (inRoom() || closing_) return;
     SetError();
     if (roomId_->text() != id) password_->clear();
     roomId_->setText(id);
@@ -528,10 +563,10 @@ void RoomBrowserWindow::SetJoinState(JoinState state) {
     if (state==JoinState::Joining) cancel->setFocus();
 }
 void RoomBrowserWindow::CancelJoin(bool returnHome) {
-    if (joinState_==JoinState::Idle || !active_) return;
+    if (joinState_==JoinState::Idle || !inRoom()) return;
     SetJoinState(returnHome || joinState_==JoinState::ReturningHome ? JoinState::ReturningHome : JoinState::Cancelling);
     passwordRetry_=false;passwordRejected_=false;joinFailure_.clear();password_->clear();
-    active_->close();
+    if (active_) active_->close(); else shared_->close();
 }
 void RoomBrowserWindow::OpenCreate() {
     setWindowTitle("ScreenShare — Create room"); heading_->setText("Create a room");
@@ -539,7 +574,8 @@ void RoomBrowserWindow::OpenCreate() {
     detailsBody_->insertWidget(3, passwordPanel_); passwordPanel_->show();
     password_->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
     findChild<QPushButton*>("createV2Room")->show(); findChild<QPushButton*>("joinV2Room")->hide();
-    RefreshSources(); password_->clear(); SetError(); name_->setFocus();
+    if (!sharedAvailable_ && !checkingService_) RefreshSources();
+    password_->clear(); SetError(); name_->setFocus();
     QTimer::singleShot(0, this, [this] { findChild<QScrollArea*>("RoomBrowserScroll")->verticalScrollBar()->setValue(0); });
 }
 void RoomBrowserWindow::OpenJoin(const QString& roomId) {
@@ -564,11 +600,11 @@ void RoomBrowserWindow::Refresh(const RoomDirectory::Status& state) {
     case RoomDirectory::Phase::Reconnecting: message = "Reconnecting. The room list may be outdated."; break;
     case RoomDirectory::Phase::Failed: message = "Room list unavailable. Refresh to try again."; break;
     }
-    rooms_->setPushedRooms(rooms,message);
+    rooms_->setPushedRooms(rooms,message,sharedAvailable_);
 }
 void RoomBrowserWindow::Launch(bool host) {
-    if (active_ || closing_) return;
-    if (host && source_->currentIndex() < 0) { SetError("Choose an available capture source before sharing."); return; }
+    if (inRoom() || closing_) return;
+    if (host && !sharedAvailable_ && source_->currentIndex() < 0) { SetError("Choose an available capture source before sharing."); return; }
     QString roomName;
     if (host) {
         roomName=screenshare::room::wire::NormalizeRoomName(name_->text());
@@ -590,6 +626,8 @@ void RoomBrowserWindow::Launch(bool host) {
     auto capture = input["capture"].toObject();
     if (capture.contains("window")) capture["window"] = QString::number(source_->currentData().toMap()["window"].toULongLong());
     input["capture"] = capture;
+    const bool sharedRoom = host ? sharedAvailable_ : IsSharedRoomId(*roomId);
+    if (sharedRoom) { input.remove("capture"); input["audio"]=QJsonObject{{"source","shared"}}; }
     if (!host) input["decoder"] = profile_.decoder();
     try {
         auto config = ParseRoomSessionConfig(input, loopback_);
@@ -610,6 +648,10 @@ void RoomBrowserWindow::Launch(bool host) {
         const auto playback = profile_.playback();
         config.media.playbackVolume = playback.volume; config.media.playbackMuted = playback.muted;
         SetError();
+        if (sharedRoom) {
+            config.media.preferHardwareDecoding = profile_.decoder() != "software";
+            LaunchShared(std::move(config)); return;
+        }
         active_ = std::make_unique<RoomSessionWindow>(std::move(config), factory_, loopback_, &profile_);
         if (!host) {
             SetJoinState(JoinState::Joining);
@@ -668,6 +710,43 @@ void RoomBrowserWindow::Launch(bool host) {
         }
     } catch (...) { SetJoinState(JoinState::Idle);SetError("Invalid room or capture settings."); }
 }
+void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
+    const bool creating = config.room.host;
+    const bool suppliedPassword = !config.room.password.empty();
+    shared_ = std::make_unique<SharedRoomPage>(std::move(config),factory_,loopback_,enumerateSources_,&profile_);
+    if (!creating) SetJoinState(JoinState::Joining);
+    auto present = [this] {
+        if (presentPage) presentPage(shared_.get()); else { shared_->show(); hide(); }
+    };
+    shared_->admitted = [this,present]{
+        if (closing_ || joinState_ == JoinState::Cancelling || joinState_ == JoinState::ReturningHome) return;
+        SetJoinState(JoinState::Idle); present();
+    };
+    shared_->finished = [this,creating,suppliedPassword](SharedRoomPage::Error error, const QString& notice) {
+        QTimer::singleShot(0,this,[this,creating,suppliedPassword,error,notice]{
+            const auto joining = joinState_;
+            shared_.reset(); SetJoinState(JoinState::Idle);
+            if (closing_) { close(); return; }
+            if (joining == JoinState::ReturningHome && back) { back(); return; }
+            if (joining == JoinState::Cancelling) { roomId_->setFocus(); return; }
+            using Error = SharedRoomPage::Error;
+            if (error != Error::Cancelled && notice.isEmpty()) {
+                if (presentPage) presentPage(this); else show();
+                if (!creating && error == Error::Forbidden) { passwordRejected_=suppliedPassword; PromptPassword(); return; }
+                auto reason = v2::RoomError::AdmissionUnconfirmed;
+                if (error == Error::Full) reason = v2::RoomError::RoomFull;
+                if (error == Error::Closed) reason = v2::RoomError::RoomClosed;
+                if (error == Error::NotFound) reason = v2::RoomError::RoomNotFound;
+                if (error == Error::RateLimited) reason = v2::RoomError::RateLimited;
+                SetError(RoomEntryError(reason,creating)); return;
+            }
+            if (returnFromSession) returnFromSession(notice);
+            else { if (presentPage) presentPage(this); else show(); if (!notice.isEmpty()) Toast::show(window(),notice); }
+        });
+    };
+    password_->clear();
+    if (creating) present();
+}
 void RoomBrowserWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if (!closing_) directory_.Start(origin_);
@@ -677,8 +756,10 @@ void RoomBrowserWindow::hideEvent(QHideEvent* event) {
 }
 void RoomBrowserWindow::closeEvent(QCloseEvent* event) {
     closing_ = true;
-    if (active_ || directory_.running()) {
-        if (active_) active_->close(); directory_.Stop(); event->ignore(); return;
+    if (inRoom() || directory_.running()) {
+        if (active_) active_->close();
+        if (shared_) shared_->close();
+        directory_.Stop(); event->ignore(); return;
     }
     event->accept(); if (!closedNotified_) { closedNotified_ = true; if (closed) closed(); }
 }

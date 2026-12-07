@@ -424,7 +424,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     layout->addWidget(gamepad_);
     gamepad_->SetVideo(video_);
     gamepad_->prepareGrant=[this](uint8_t caps){return session_.prepareInputGrant(caps);};
-    if(config.room.host) {
+    if(config.room.host && !config.room.sharedStream) {
         gamepad_->removeViewerRequested=[this](const QString& peer) { ConfirmViewerRemoval(peer); };
         gamepad_->removingViewer=[this] { return QString::fromStdString(session_.removingViewer()); };
         session_.viewerRemoved=[this](const auto& result) {
@@ -862,7 +862,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     }
     layout->removeItem(roomForm);
     auto* roomSettings=new QWidget; roomSettings->setLayout(roomForm);
-    if(config.room.host) settingsTabs->addTab(roomSettings,"Room"); else {roomSettings->setParent(settingsPage);roomSettings->hide();}
+    if(config.room.host && !config.room.sharedStream) settingsTabs->addTab(roomSettings,"Room"); else {roomSettings->setParent(settingsPage);roomSettings->hide();}
     // Profile editing belongs to the application's top-bar menu.
     roomForm->setRowVisible(nickname_,false); roomForm->setRowVisible(updateNickname_,false);
     if(config.room.host)roomForm->setRowVisible(updatePolicy_,false);roomForm->setRowVisible(reloadRoom,false);
@@ -961,12 +961,14 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if(!streamFullscreen_)return;streamFullscreen_=false;
             primary->addWidget(video_,1);video_->setCornerRadius(8);pages->setCurrentWidget(dashboard);video_->show();
             auto* shell=window();if(auto* app=dynamic_cast<AppShellWindow*>(shell))app->setChromeVisible(true);
+            if (fullscreenChanged) fullscreenChanged(false);
             shell->setWindowState(*previousState);video_->setFocus();
         };
         connect(fullscreen,&QPushButton::clicked,this,[this,pages,cinema,cinemaLayout,previousState]{
             if(streamFullscreen_){exitFullscreen_();return;}
             *previousState=window()->windowState();streamFullscreen_=true;video_->setCornerRadius(0);cinemaLayout->addWidget(video_);pages->setCurrentWidget(cinema);video_->show();
             if(auto* app=dynamic_cast<AppShellWindow*>(window()))app->setChromeVisible(false);
+            if (fullscreenChanged) fullscreenChanged(true);
             window()->showFullScreen();video_->setFocus();
             Toast::show(window(),"Fullscreen. Ctrl+Alt+Shift+F exits fullscreen. Ctrl+Alt+Shift+Q releases control.",6500);
         });
@@ -980,6 +982,14 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         button->setFixedHeight(42);button->setIconSize(QSize(20,20));footer->setAlignment(button,Qt::AlignVCenter);
     }
     move(error_,dashboardLayout); error_->hide();
+    if (config.room.sharedStream) {
+        dashboardLayout->setContentsMargins(0, 0, 0, 0);
+        for (int i = 0; i < sessionHeader->count(); ++i)
+            if (auto* item = sessionHeader->itemAt(i)->widget()) item->hide();
+        copyLink_->hide(); stop_->hide();
+        if (config.room.host) { openSettings->setText("Stream settings"); settingsTitle->setText("Stream settings"); }
+        else if (auto* toggle = findChild<QPushButton*>("toggleSessionControls")) toggle->setChecked(false);
+    }
     for(auto* combo:findChildren<QComboBox*>()) styleComboPopup(combo);
     pages->setCurrentWidget(dashboard);
     session_.error = [this](const auto& message) { error_->setText(message);error_->setVisible(!message.isEmpty()); };

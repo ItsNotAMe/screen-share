@@ -13,6 +13,7 @@ public:
     explicit RoomDirectory(bool diagnosticLoopback = false, QObject* parent = nullptr);
     ~RoomDirectory() override;
     bool Start(QUrl httpsOrigin);
+    void UseSharedRooms();
     void Stop();
     bool running() const { return bool(network_) || desired_.has_value(); }
     Status status() const { return status_; }
@@ -23,6 +24,7 @@ private:
     void Publish();
     void Fail();
     bool loopback_;
+    bool shared_ = false;
     QTimer timer_;
     std::optional<QUrl> desired_;
     std::unique_ptr<RoomNetwork> network_;

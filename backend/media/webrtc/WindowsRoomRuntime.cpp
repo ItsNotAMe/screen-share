@@ -77,8 +77,8 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
                 options.audio.deviceId, options.audio.processId};
             ValidateAudioSelection(initial);
             if (options.audioForSelection) native.audioForSelection = options.audioForSelection;
-            else if (!options.audioEndpoints) native.audioForSelection = [capture = native.captureSwitch, state](AudioSelection selection) -> AudioSwitchControl::Factory {
-                if (selection.kind == AudioKind::SharedSource) return [capture, state] {
+            else if (!options.audioEndpoints) native.audioForSelection = [capture = native.captureSwitch, state, excludePlayback = options.excludeLocalPlaybackFromDisplay](AudioSelection selection) -> AudioSwitchControl::Factory {
+                if (selection.kind == AudioKind::SharedSource) return [capture, state, excludePlayback] {
                     auto resolve = [capture, window = uint64_t(0), process = DWORD(0),
                                     audio = std::shared_ptr<WindowsApplicationAudioTarget>{}]() mutable -> AudioSelection {
                         const auto selected = capture->Status().selected;
@@ -94,10 +94,15 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
                         if (!audio) audio = std::make_shared<WindowsApplicationAudioTarget>(pid);
                         return {AudioKind::Process, {}, audio->Resolve()};
                     };
-                    return std::make_unique<SourcePcmCapture>(std::move(resolve), [](AudioSelection source) {
+                    return std::make_unique<SourcePcmCapture>(std::move(resolve), [excludePlayback](AudioSelection source) {
                         AudioCaptureConfig config;
                         config.source = source.kind == AudioKind::Process ? AudioCaptureSource::ProcessOutput : AudioCaptureSource::SystemOutput;
                         config.processId = source.processId;
+                        if (excludePlayback && config.source == AudioCaptureSource::SystemOutput) {
+                            // Keep incoming room audio out of a simultaneously shared display.
+                            config.source = AudioCaptureSource::ProcessOutput;
+                            config.processId = GetCurrentProcessId(); config.excludeProcessTree = true;
+                        }
                         return WasapiPcmEndpoints(config).capture();
                     }, [state](bool ready) {
                         if (auto control = state->audioControl.lock()) { if (ready) control->Ready(); else control->Failed(); }

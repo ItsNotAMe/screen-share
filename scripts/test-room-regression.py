@@ -157,12 +157,14 @@ def cases(desktop):
               ("cli-media", "RoomCliTests.exe", "media", None),
               ("cli-delayed-viewer", "RoomCliTests.exe", "media", "delayed-viewer"),
               ("ui-media", "RoomUiTests.exe", "media", None),
+              ("shared-rooms", "RoomUiTests.exe", "media", "shared-rooms"),
               ("controller-ui", "RoomUiTests.exe", "media", "controllers"),
               ("desktop-input-ui", "RoomUiTests.exe", "media", "desktop-input"),
               ("mutation-recovery", "RoomUiTests.exe", "media", "mutation-ack-delay")]
     if desktop:
         result += [("windows-cli", "RoomCliWindowsTests.exe", "windows-media", None),
                    ("windows-ui", "RoomUiWindowsTests.exe", "windows-media", None),
+                   ("windows-shared-rooms", "RoomUiWindowsTests.exe", "windows-media", "shared-rooms"),
                    ("windows-controller-ui", "RoomUiWindowsTests.exe", "windows-media", "controllers"),
                    ("windows-desktop-input-ui", "RoomUiWindowsTests.exe", "windows-media", "desktop-input")]
     return result

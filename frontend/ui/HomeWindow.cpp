@@ -125,7 +125,15 @@ QWidget* HomeWindow::buildRoomPanel() {
     return rooms_;
 }
 void HomeWindow::refreshRooms() { rooms_->refreshRooms(); }
-void HomeWindow::setPushedRooms(const QVector<HomeActiveRoom>& rooms, const QString& unavailable) { rooms_->setPushedRooms(rooms, unavailable); }
+void HomeWindow::setPushedRooms(const QVector<HomeActiveRoom>& rooms, const QString& unavailable, bool shared) {
+    rooms_->setPushedRooms(rooms, unavailable, shared);
+    if (shared) {
+        findChild<QLabel*>("HomeActionTitlePrimary")->setText("Create Room");
+        findChild<QLabel*>("HomeActionDetailPrimary")->setText("Invite people to share");
+        findChild<QPushButton*>("HomePrimary")->setAccessibleName("Create room");
+        findChild<QLabel*>("HomeActionDetail")->setText("Watch or share a screen");
+    }
+}
 
 QWidget* HomeWindow::buildMainMenu()
 {
@@ -246,6 +254,7 @@ QWidget* RoomDirectoryWidget::buildRoomPanel()
     columnLayout->setSpacing(12);
     auto* host = label("Host", "HomeInfoTitle"); host->setFixedWidth(140); columnLayout->addWidget(host);
     auto* viewers = label("Viewers", "HomeInfoTitle"); viewers->setFixedWidth(70);
+    hostHeading_=host; countHeading_=viewers;
     viewers->setAlignment(Qt::AlignLeft | Qt::AlignVCenter); columnLayout->addWidget(viewers);
     auto* access = label("Access", "HomeInfoTitle"); access->setFixedWidth(130);
     columnLayout->addWidget(access);
@@ -325,8 +334,10 @@ void RoomDirectoryWidget::refreshRooms()
     if (request_) request_();
 }
 
-void RoomDirectoryWidget::setPushedRooms(const QVector<HomeActiveRoom>& rooms, const QString& unavailable)
+void RoomDirectoryWidget::setPushedRooms(const QVector<HomeActiveRoom>& rooms, const QString& unavailable, bool shared)
 {
+    shared_ = shared;
+    hostHeading_->setVisible(!shared); countHeading_->setText(shared ? "People" : "Viewers");
     directoryStatus_->setText(unavailable);
     directoryStatus_->setVisible(!unavailable.isEmpty());
     if (unavailable.isEmpty() || !rooms.empty()) updateRooms(rooms);
@@ -366,8 +377,13 @@ void RoomDirectoryWidget::updateRooms(const QVector<HomeActiveRoom>& rooms)
         viewers->setText(room.viewerLimit > 0 ? QString("%1 / %2").arg(room.peerCount).arg(room.viewerLimit) : QString::number(room.peerCount));
         const auto capacity = room.viewerLimit > 0 ? QString("%1 of %2 viewer places occupied").arg(room.peerCount).arg(room.viewerLimit) :
             QString("%1 viewers").arg(room.peerCount);
-        viewers->setToolTip(capacity); viewers->setAccessibleName(capacity);
+        if (shared_) {
+            viewers->setText(QString("%1 / %2").arg(room.peerCount+1).arg(room.viewerLimit+1));
+            viewers->setToolTip(QString("%1 of %2 places occupied").arg(room.peerCount+1).arg(room.viewerLimit+1));
+        } else viewers->setToolTip(capacity);
+        viewers->setAccessibleName(viewers->toolTip());
         auto* host = row->findChild<QLabel*>("HomeHostNickname");
+        host->setVisible(!shared_);
         host->setText(host->fontMetrics().elidedText(room.hostNickname.isEmpty() ? QStringLiteral("\u2014") : room.hostNickname, Qt::ElideRight, host->width()));
         host->setToolTip(room.hostNickname);
         auto* join = row->findChild<QPushButton*>("HomeTinyButton");
@@ -378,7 +394,7 @@ void RoomDirectoryWidget::updateRooms(const QVector<HomeActiveRoom>& rooms)
         join->setText(full ? "Full" : reconnecting || !room.joinable ? "Wait…" : "Join");
         if (!available) join->setIcon({});
         else if (join->icon().isNull()) join->setIcon(QIcon(renderSvgResource(":/screenshare/ui/icons/watch.svg", QSize(18,18), "#ffffff")));
-        const auto reason = full ? QStringLiteral("This room is full. Wait for a viewer to leave or for the host to increase the limit.") :
+        const auto reason = full && shared_ ? QStringLiteral("The room is full.") : full ? QStringLiteral("This room is full. Wait for a viewer to leave or for the host to increase the limit.") :
             reconnecting ? QStringLiteral("The host is reconnecting. Joining will be available when the host returns.") :
             !room.joinable ? QStringLiteral("This room is temporarily unavailable.") : QStringLiteral("Join this room");
         join->setToolTip(reason); join->setAccessibleDescription(reason);

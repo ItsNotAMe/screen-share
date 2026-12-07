@@ -14,6 +14,9 @@ Override the origin with `--signal-server HTTPS_ORIGIN`, or set
 
 Open `ScreenShareUi.exe`, choose Create Room or Join Room, and share the new
 room ID or link. Room lists update through a persistent subscription.
+On a service with shared rooms enabled, anyone in the room can share a screen
+and watch another person at the same time. Select a name in **People** to watch.
+The room stays open when its creator leaves. [Shared room controls](docs/usage.md#shared-rooms)
 Nicknames, capture/audio selections, stream settings, diagnostics and explicit
 host-approved remote input use the shared backend.
 

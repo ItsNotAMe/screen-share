@@ -27,3 +27,11 @@ new_sqlite_classes = ["V2Room", "V2Control"]
 [[migrations]]
 tag = "v2-directory"
 new_sqlite_classes = ["V2Directory"]
+
+[[durable_objects.bindings]]
+name = "SHARED_ROOMS"
+class_name = "SharedRoom"
+
+[[migrations]]
+tag = "shared-rooms"
+new_sqlite_classes = ["SharedRoom"]

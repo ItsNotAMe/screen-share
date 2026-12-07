@@ -57,7 +57,7 @@ export class V2Directory {
         let publication: Publication;
         try { publication = await request.json(); } catch { return json({ error: 'invalid_publication' }, 400); }
         if (!publication || Object.keys(publication).sort().join(',') !== 'leaseExpiresAt,room,roomId,version' ||
-            !/^[A-Za-z0-9_-]{22}$/.test(publication.roomId) || !Number.isSafeInteger(publication.version) || publication.version < 1 ||
+            !/^(?:sr_)?[A-Za-z0-9_-]{22}$/.test(publication.roomId) || !Number.isSafeInteger(publication.version) || publication.version < 1 ||
             !Number.isSafeInteger(publication.leaseExpiresAt) || publication.leaseExpiresAt <= Date.now() || publication.leaseExpiresAt > Date.now() + 180000)
           return json({ error: 'invalid_publication' }, 400);
         if (publication.room !== null && (publication.room.roomId !== publication.roomId ||

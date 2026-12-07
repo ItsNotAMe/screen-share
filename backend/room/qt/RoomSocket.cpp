@@ -51,6 +51,9 @@ bool RoomSocket::Start(Config config) {
             !config.token.isEmpty() && config.token.size() <= 512;
         for (auto c : config.token) valid = valid && c >= 33 && c <= 126;
     }
+    if (!config.sharedRoom.isEmpty() || !config.publisher.isEmpty())
+        valid = valid && !config.directory && config.selection && Identifier(config.sharedRoom) && Identifier(config.publisher) &&
+            ((config.selfPeerId == config.publisher) == (config.expectedRole == "host"));
     if (!valid) { Emit(EventKind::Error, Error::Configuration); return false; }
     config_ = std::move(config);
     cache_ = wire::StateSubscription(config_.directory);
@@ -93,7 +96,10 @@ void RoomSocket::Open() {
         if (generation == generation_) Drop(Error::Protocol, true);
     });
     auto url = config_.origin;
-    url.setPath(config_.directory ? "/v2/directory/events" : "/v2/rooms/" + config_.roomId + "/events");
+    if (!config_.sharedRoom.isEmpty())
+        url.setPath("/v3/rooms/" + config_.sharedRoom + "/media/" + config_.publisher + "/" + config_.roomId + "/" + QString::number(config_.selection));
+    else if (config_.directory) url.setPath(config_.sharedDirectory ? "/v3/directory/events" : "/v2/directory/events");
+    else url.setPath("/v2/rooms/" + config_.roomId + "/events");
     QNetworkRequest request(url);
     if (!config_.directory) request.setRawHeader("Authorization", "Bearer " + config_.token);
     else request.setRawHeader("X-ScreenShare-Directory-Features", "host-nickname");
@@ -195,13 +201,15 @@ void RoomSocket::Receive(uint64_t generation, const QString& text) {
         if (!config_.expectedRole.isEmpty()) {
             for (auto member : cache_.Payload()["members"].toArray()) {
                 const auto item = member.toObject();
-                if (item["peerId"] == config_.selfPeerId && item["role"] != config_.expectedRole) {
+                if ((item["peerId"] == config_.selfPeerId && item["role"] != config_.expectedRole) ||
+                    (!config_.publisher.isEmpty() && item["role"] == "host" && item["peerId"] != config_.publisher)) {
                     Drop(Error::Protocol, true); return;
                 }
             }
         }
+        const bool firstSnapshot = !ready_;
         ready_ = true;
-        if (type == "state.snapshot") {
+        if (type == "state.snapshot" && (firstSnapshot || config_.sharedRoom.isEmpty())) {
             retries_ = 0; awaitingPong_ = false; deadline_.stop();
             heartbeat_.start(29000 + QRandomGenerator::global()->bounded(2001));
         }

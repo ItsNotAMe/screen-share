@@ -8,6 +8,15 @@ RoomDirectory::RoomDirectory(bool loopback, QObject* parent) : QObject(parent), 
 }
 RoomDirectory::~RoomDirectory() { timer_.stop(); network_.reset(); }
 void RoomDirectory::Publish() { if (changed) changed(status_); }
+void RoomDirectory::UseSharedRooms() {
+    if (shared_) return;
+    shared_ = true;
+    if (desired_) {
+        const auto origin = *desired_;
+        Stop();
+        Start(origin);
+    }
+}
 bool RoomDirectory::Start(QUrl origin) {
     const bool local = loopback_ && origin.scheme() == "http" && (origin.host() == "127.0.0.1" || origin.host() == "::1");
     if (!origin.isValid() || origin.host().isEmpty() || !origin.userInfo().isEmpty() || origin.hasQuery() || origin.hasFragment() ||
@@ -40,7 +49,7 @@ void RoomDirectory::Tick() {
     if (!network_) {
         if (!desired_) { timer_.stop(); return; }
         network_ = std::make_unique<RoomNetwork>(loopback_);
-        RoomSocket::Config config; config.directory = true; config.origin = *desired_;
+        RoomSocket::Config config; config.directory = true; config.sharedDirectory = shared_; config.origin = *desired_;
         config.origin.setScheme(config.origin.scheme() == "https" ? "wss" : "ws");
         opening_ = network_->Open(++handle_, std::move(config));
     }

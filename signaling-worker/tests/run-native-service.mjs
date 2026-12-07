@@ -14,7 +14,7 @@ const executable = resolve(process.argv[2] ?? '');
 const fault = process.argv[5] ?? '';
 const impairment = process.argv[4] === 'network-impairment';
 if (impairment ? !['collapse', 'loss2', 'loss5', 'reorder', 'duplicate', 'processes'].includes(fault) :
-    fault && !['viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
+    fault && !['shared-rooms', 'shared-rooms-capture', 'viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
 if (!process.argv[2] || !process.argv[3]) throw new Error('Usage: node run-native-service.mjs <RoomServiceTests.exe> <artifact-root>');
 const artifact = join(resolve(process.argv[3]), 'native-service-' + randomUUID());
 await mkdir(artifact, { recursive: true });
@@ -29,7 +29,7 @@ try {
   const bundle = await build({ stdin: { resolveDir: workerRoot, contents: `
     import worker from './src/v2/worker.ts';
     import { V2Room as BaseRoom } from './src/v2/worker.ts';
-    export { V2Control, V2Directory } from './src/v2/worker.ts';
+    export { V2Control, V2Directory, SharedRoom } from './src/v2/worker.ts';
     ${fault === 'mutation-ack-delay' ? `
     // Test-only override: persist normally and push all state/media immediately,
     // but deliver the first acknowledgement after the client's real 10s deadline.
@@ -81,6 +81,7 @@ try {
   ` }, bundle: true, write: false, format: 'esm', target: 'es2022' });
   report.workerBundleSha256 = createHash('sha256').update(bundle.outputFiles[0].text).digest('hex');
   mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, host: '127.0.0.1', port: 0, compatibilityDate: '2026-05-21', durableObjects: {
+    ...(['shared-rooms','shared-rooms-capture'].includes(fault) ? { SHARED_ROOMS: { className:'SharedRoom', useSQLite:true } } : {}),
     V2_ROOMS: { className: 'V2Room', useSQLite: true }, V2_CONTROL: { className: 'V2Control', useSQLite: true }, V2_DIRECTORY: { className: 'V2Directory', useSQLite: true } } });
   const origin = (await mf.ready).origin;
   const extra = process.argv.slice(6);

@@ -716,7 +716,7 @@ if(SCREENSHARE_BUILD_QT_UI)
         target_link_libraries(ScreenShareUi PRIVATE ScreenShareUiShell Qt6::Network Qt6::Svg Qt6::Widgets shell32)
         if(TARGET ScreenShareRoomFrontend)
             # The normal app and room entry points share one shell implementation.
-            add_library(ScreenShareRoomUi STATIC frontend/ui/QtRoomSession.cpp frontend/ui/RoomSessionWindow.cpp frontend/ui/RoomGamepadControl.cpp frontend/ui/RoomBrowserWindow.cpp frontend/ui/PeerDiagnosticsWidget.cpp frontend/ui/SessionDetailsWidget.cpp frontend/ui/RoomApplication.cpp)
+            add_library(ScreenShareRoomUi STATIC frontend/ui/QtRoomSession.cpp frontend/ui/RoomSessionWindow.cpp frontend/ui/RoomGamepadControl.cpp frontend/ui/RoomBrowserWindow.cpp frontend/ui/SharedRoomPage.cpp backend/room/qt/SharedRoomConnection.cpp frontend/ui/PeerDiagnosticsWidget.cpp frontend/ui/SessionDetailsWidget.cpp frontend/ui/RoomApplication.cpp)
             target_link_libraries(ScreenShareRoomUi PUBLIC ScreenShareRoomFrontend ScreenShareUiShell Qt6::Widgets)
             target_link_libraries(ScreenShareUi PRIVATE ScreenShareRoomUi)
             target_compile_definitions(ScreenShareUi PRIVATE SCREENSHARE_HAS_ROOM_V2_UI)
@@ -732,6 +732,10 @@ if(SCREENSHARE_BUILD_QT_UI)
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
                         "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/room-ui-evidence" media)
                     set_tests_properties(room-v2-qt-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                    add_test(NAME shared-room-qt-ui COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
+                        "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/shared-room-evidence" media shared-rooms)
+                    set_tests_properties(shared-room-qt-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
                     # Keep moderation admissions in a fresh local service so the
                     # combined UI flow does not depend on a rate-limit minute boundary.
                     add_test(NAME room-v2-viewer-removal COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"

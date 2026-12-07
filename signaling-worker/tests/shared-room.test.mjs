@@ -1,0 +1,123 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { Miniflare } from 'miniflare';
+import { validateServerEvent } from '../src/v2/protocol.ts';
+
+for (const departure of ['leave','disconnect']) test('streams survive creator '+departure, {timeout:45000}, async t => {
+  // A private fixture can advance disconnected membership expiry without
+  // sleeping for 90 seconds. No test route is exposed by the public worker.
+  const bundle = await build({ stdin:{resolveDir:process.cwd(),contents:`
+    export { default, V2Room, V2Directory, V2Control } from './src/v2/worker.ts';
+    import { SharedRoom as Base } from './src/shared/room.ts';
+    export class SharedRoom extends Base {
+      async fetch(request) {
+        if (new URL(request.url).pathname !== '/test/expire-disconnected') return super.fetch(request);
+        await this.lane.run(async () => {
+          const state = await this.ctx.storage.get('room');
+          for (const member of state.members) if (!member.room) member.expires=0;
+          await this.ctx.storage.put('room',state);
+        });
+        await this.alarm(); return new Response(null,{status:204});
+      }
+    }`}, bundle:true, write:false, format:'esm', target:'es2022' });
+  const mf = new Miniflare({ modules:true, script:bundle.outputFiles[0].text, compatibilityDate:'2026-05-21',
+    durableObjects:Object.fromEntries(Object.entries({ V2_ROOMS:'V2Room', V2_CONTROL:'V2Control',
+      V2_DIRECTORY:'V2Directory', SHARED_ROOMS:'SharedRoom' }).map(([k,className]) => [k,{className,useSQLite:true}])) });
+  t.after(() => mf.dispose());
+  const request = (path, body, headers={}) => mf.dispatchFetch('https://test'+path, {method:body?'POST':'GET',
+    headers:{'CF-Connecting-IP':'192.0.2.2',...(body?{'Content-Type':'application/json'}:{}),...headers},
+    body:body?JSON.stringify(body):undefined});
+  const create = async () => (await request('/v3/rooms',{v:2,nickname:'Alice',password:'friends',
+    policy:{name:'Friends',visibility:'public',viewerLimit:2}})).json();
+  const a = await create(), path = '/v3/rooms/'+a.roomId;
+  const auth = member => ({ Upgrade:'websocket', Authorization:'Bearer '+member.token });
+  const wait = async predicate => {
+    const deadline = Date.now()+4500;
+    while (!await predicate()) { if (Date.now()>deadline) throw new Error('Missing room transition: '+predicate); await new Promise(r=>setTimeout(r,10)); }
+  };
+  const open = async (who,route='events') => {
+    const res = await request(path+'/'+route,undefined,auth(who)); assert.equal(res.status,101);
+    const socket=res.webSocket, events=[];
+    socket.addEventListener('message',e=>events.push(JSON.parse(e.data))); socket.accept();
+    t.after(()=>{try{socket.close();}catch{}});
+    await wait(()=>events.length>0);
+    if(route!=='events') assert.ok(validateServerEvent(new TextEncoder().encode(JSON.stringify(events[0]))).ok);
+    return { events, last:()=>events.at(-1), send:message=>socket.send(JSON.stringify(message)), socket };
+  };
+  const join = (nickname,password='friends') => request(path+'/join',{v:2,nickname,password});
+  const ar = await open(a);
+  if (departure==='leave') {
+    const admission=await request('/v2/rooms',{v:2,nickname:'Host',password:'',policy:{name:'Classic',visibility:'public',viewerLimit:2}});
+    assert.equal(admission.status,201); const classic=await admission.json();
+    const res=await request('/v2/rooms/'+classic.roomId+'/events',undefined,auth(classic));
+    assert.equal(res.status,101); const ws=res.webSocket; ws.accept(); t.after(()=>{try{ws.close();}catch{}});
+    const listed=async version=>(await (await request('/'+version+'/rooms')).json()).payload.rooms.map(room=>room.roomId);
+    await wait(async()=>{const rooms=await listed('v3');return rooms.includes(a.roomId) && rooms.includes(classic.roomId);});
+    assert.deepEqual(await listed('v2'),[classic.roomId]);
+  }
+  assert.equal((await join('B','wrong')).status,403);
+  const b=await (await join('Blair')).json(), br=await open(b);
+  const c=await (await join('Casey')).json(), cr=await open(c);
+  const settings = {type:'settings',name:'Friday games',public:true,limit:3,revision:1};
+  cr.send(settings);
+  await wait(()=>cr.events.some(m=>m.type==='settings.conflict'));
+  ar.send(settings);
+  await wait(()=>cr.last().name==='Friday games' && cr.last().policyRevision===2);
+  ar.send({...settings,name:'Old edit'});
+  await wait(()=>ar.events.some(m=>m.type==='settings.conflict'));
+  br.send({type:'rename',name:'Blair and friends'});
+  await wait(()=>cr.last().members.some(m=>m.name==='Blair and friends'));
+  assert.equal((await join('Full')).status,409);
+  const external=await create();
+  assert.equal((await request(path+'/events',undefined,auth(external))).status,403);
+  const aId='a'.repeat(32), bId='b'.repeat(32);
+  const aMedia='media/'+a.peerId+'/'+aId+'/1', bMedia='media/'+b.peerId+'/'+bId+'/2';
+  assert.equal((await request(path+'/'+aMedia,undefined,auth(b))).status,409);
+  let ap=await open(a,aMedia);
+  const bp=await open(b,bMedia);
+  await wait(()=>cr.last().members.filter(m=>m.live).length===2);
+  assert.equal(ap.last().payload.members.length,1);
+  const bw=await open(b,aMedia), cw=await open(c,aMedia);
+  await wait(()=>ap.last().payload.members.length===3);
+  ap.socket.close();
+  await wait(()=>cw.last().payload?.status==='reconnecting');
+  ap=await open(a,aMedia);
+  await wait(()=>cw.last().payload?.status==='open' && ap.last().payload.members.length===3);
+  const offer=(id,to,connectionId)=>({v:2,roomId:id,type:'signal.offer',toPeerId:to,connectionId,payload:{sdp:'fixture'}});
+  ap.send(offer(aId,c.peerId,'first'));
+  await wait(()=>cw.events.some(m=>m.type==='signal.offer' && m.fromPeerId===a.peerId));
+  const cNew=await open(c,bMedia);
+  assert.equal((await request(path+'/'+aMedia,undefined,auth(c))).status,409);
+  await wait(()=>ap.last().payload.members.length===2 && bp.last().payload.members.length===2);
+  ap.send(offer(aId,c.peerId,'retired'));
+  bp.send(offer(bId,c.peerId,'second'));
+  await wait(()=>cNew.events.some(m=>m.type==='signal.offer'&&m.connectionId==='second'));
+  assert.ok(!cNew.events.some(m=>m.connectionId==='retired'));
+  const rebound=await open(b);
+  assert.equal(rebound.last().members.find(m=>m.id===b.peerId).stream,bId);
+  if (departure==='leave') ar.send({type:'leave'});
+  else {
+    ar.socket.close();
+    await wait(()=>cr.last().members.some(m=>m.id===a.peerId && !m.connected));
+    assert.equal(cr.last().moderator,a.peerId);
+    const recovered=await open(a);
+    assert.equal(recovered.last().moderator,a.peerId);
+    recovered.socket.close();
+    await wait(()=>cr.last().members.some(m=>m.id===a.peerId && !m.connected));
+    const ns=await mf.getDurableObjectNamespace('SHARED_ROOMS');
+    assert.equal((await ns.get(ns.idFromName(a.roomId)).fetch('https://internal/test/expire-disconnected')).status,204);
+  }
+  await wait(()=>cr.last().members.length===2 && cr.last().moderator===b.peerId);
+  await wait(()=>bw.events.some(m=>m.type==='room.closed'));
+  assert.equal(cr.last().members.find(m=>m.id===b.peerId).stream,bId);
+  cNew.send({v:2,type:'signal.answer',roomId:bId,toPeerId:b.peerId,connectionId:'second',payload:{sdp:'fixture'}});
+  await wait(()=>bp.events.some(m=>m.type==='signal.answer' && m.fromPeerId===c.peerId));
+  assert.equal((await request(path+'/events',undefined,auth(a))).status,403);
+  rebound.send({type:'remove',peer:c.peerId});
+  await wait(()=>cr.events.some(m=>m.type==='closed'&&m.reason==='kicked') && bp.last().payload.members.length===1);
+  assert.equal((await request(path+'/'+bMedia,undefined,auth(c))).status,403);
+  rebound.send({type:'leave'});
+  await wait(()=>bp.events.some(m=>m.type==='room.closed'));
+  assert.ok([404,409].includes((await join('Late')).status));
+});

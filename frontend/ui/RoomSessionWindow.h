@@ -31,6 +31,7 @@ public:
     void setProfileNickname(const QString&);
     std::function<void(const QString&)> profileNicknameResult;
     std::function<void()> closed;
+    std::function<void(bool)> fullscreenChanged;
 protected:
     bool eventFilter(QObject*,QEvent*) override;
     void closeEvent(QCloseEvent*) override;

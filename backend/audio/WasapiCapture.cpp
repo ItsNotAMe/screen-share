@@ -245,7 +245,7 @@ private:
     Microsoft::WRL::ComPtr<IUnknown> activated_;
 };
 
-Microsoft::WRL::ComPtr<IAudioClient> ActivateProcessLoopbackAudioClient(uint32_t processId, std::stop_token stop)
+Microsoft::WRL::ComPtr<IAudioClient> ActivateProcessLoopbackAudioClient(uint32_t processId, bool exclude, std::stop_token stop)
 {
     if (processId == 0) {
         throw std::runtime_error("Application audio capture requires a process id");
@@ -255,7 +255,7 @@ Microsoft::WRL::ComPtr<IAudioClient> ActivateProcessLoopbackAudioClient(uint32_t
     activationParams.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
     activationParams.ProcessLoopbackParams.TargetProcessId = static_cast<DWORD>(processId);
     activationParams.ProcessLoopbackParams.ProcessLoopbackMode =
-        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+        exclude ? PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE : PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
 
     PROPVARIANT activateProperties;
     PropVariantInit(&activateProperties);
@@ -494,7 +494,7 @@ void WasapiCapture::Start(const AudioCaptureConfig& config, std::stop_token stop
     config_ = config;
 
     if (config.source == AudioCaptureSource::ProcessOutput) {
-        audioClient_ = ActivateProcessLoopbackAudioClient(config.processId, stop);
+        audioClient_ = ActivateProcessLoopbackAudioClient(config.processId, config.excludeProcessTree, stop);
         deviceId_ = L"process:" + std::to_wstring(config.processId);
         deviceName_ = L"Application audio";
     } else {

@@ -329,6 +329,26 @@ std::future<RoomResult> RoomSession::Start(RoomOptions options) {
         impl_->executor.Post([state, reply, options = std::move(options)] {
             state->startReply = reply;
             try {
+            if (options.sharedStream) {
+                const auto& route = *options.sharedStream;
+                RoomSocket::Config socket;
+                socket.origin = QUrl(QString::fromStdString(options.origin));
+                if (socket.origin.scheme() != "https" && socket.origin.scheme() != "http") {
+                    state->BeginStop(RoomError::Admission); return;
+                }
+                socket.origin.setScheme(socket.origin.scheme() == "https" ? "wss" : "ws");
+                socket.roomId = QString::fromStdString(options.roomId);
+                socket.selfPeerId = QString::fromStdString(route.self);
+                socket.expectedRole = options.host ? "host" : "viewer";
+                socket.sharedRoom = QString::fromStdString(route.room);
+                socket.publisher = QString::fromStdString(route.publisher);
+                socket.token = QByteArray::fromStdString(route.token);
+                socket.selection = route.selection;
+                std::promise<RoomAdmission::Result> admitted;
+                state->admission = admitted.get_future();
+                admitted.set_value({0, RoomAdmission::Error::None, false, std::move(socket)});
+                state->Schedule(); return;
+            }
             RoomAdmission::Request request;
             request.origin = QUrl(QString::fromStdString(options.origin)); request.create = options.host;
             request.roomId = QString::fromStdString(options.roomId); request.nickname = QString::fromStdString(options.nickname);

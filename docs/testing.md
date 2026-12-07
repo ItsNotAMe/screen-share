@@ -403,7 +403,16 @@ node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe
 node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/ui-controller-evidence media controllers
 node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/ui-resolution-evidence media native-resolution
 node signaling-worker/tests/run-native-service.mjs build/release/RoomUiWindowsTests.exe build/ui-native-evidence windows-media
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiWindowsTests.exe build/shared-rooms-evidence windows-media shared-rooms
 ```
+
+The shared-room scenario opens three app windows. Two participants share,
+a viewer switches between them, and the second stream continues after the
+creator leaves. It verifies that a controller grant does not follow the viewer.
+The Windows scenario uses a generated capture window and requires frames to
+be presented on a visible desktop. On an unattended machine, the separate
+`shared-rooms-capture` scenario checks capture, transport and decoding. Its
+report explicitly omits visible-frame verification.
 
 The shared source chooser is exercised from both room creation and the host room.
 Room UI regressions cover cancel/confirm, keyboard dismissal and focus return,

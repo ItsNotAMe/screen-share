@@ -58,6 +58,7 @@ QString Name(QJsonValue v, int points = 32, int bytes = 128) {
 }
 }
 QString NormalizeRoomName(const QString& value) { return Name(value, 64, 256); }
+QString NormalizeNickname(const QString& value) { return Name(value, 32, 128); }
 bool ValidRoomPassword(const QString& value) {
     const auto bytes = value.toUtf8();
     if (bytes.size() > 128 || QString::fromUtf8(bytes) != value) return false;

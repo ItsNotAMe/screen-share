@@ -67,7 +67,8 @@ std::future<RoomAdmission::Result> RoomAdmission::Start(Request request) {
     }
     if (!valid) { reject(Error::InvalidRequest); return future; }
     auto endpoint = url;
-    endpoint.setPath(request.create ? "/v2/rooms" : "/v2/rooms/" + request.roomId + "/join");
+    const QString base = request.shared ? "/v3/rooms" : "/v2/rooms";
+    endpoint.setPath(request.create ? base : base + "/" + request.roomId + "/join");
     QNetworkRequest http(endpoint);
     http.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     http.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);

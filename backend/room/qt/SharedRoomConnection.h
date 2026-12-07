@@ -1,0 +1,41 @@
+#pragma once
+#include "RoomAdmission.h"
+#include "api/RoomSession.h"
+#include <QElapsedTimer>
+#include <QWebSocket>
+
+namespace screenshare::room::qt {
+class SharedRoomConnection final : public QObject {
+public:
+    struct Member { QString id, name, stream; bool connected = false, live = false; };
+    struct Roster { QString name, moderator; QList<Member> members; bool publicRoom = true; int limit = 0; qint64 policyRevision = 0; };
+    explicit SharedRoomConnection(bool loopback, QObject* parent = nullptr);
+    void Start(RoomAdmission::Request);
+    void Leave();
+    void Remove(const QString& peer);
+    void Rename(const QString&);
+    void SetPolicy(const QString&, bool publicRoom, int limit, qint64 revision);
+    bool Ready() const { return ready_; }
+    QString self() const { return membership_.selfPeerId; }
+    QString room() const { return membership_.roomId; }
+    v2::RoomOptions::SharedStream Select(const QString& publisher);
+    std::function<void(const Roster&)> changed;
+    std::function<void()> reconnecting;
+    std::function<void()> policyConflict;
+    std::function<void(RoomAdmission::Error, const QString&)> ended;
+private:
+    void Open();
+    void Lost();
+    void Finish(RoomAdmission::Error, const QString&);
+    void Receive(const QString&);
+    RoomAdmission admission_;
+    std::future<RoomAdmission::Result> result_;
+    RoomSocket::Config membership_;
+    QWebSocket* socket_ = nullptr;
+    QTimer poll_, retry_, deadline_, heartbeat_;
+    QElapsedTimer outage_;
+    int attempts_ = 0;
+    uint64_t selection_ = 0;
+    bool ready_ = false, finished_ = false;
+};
+}

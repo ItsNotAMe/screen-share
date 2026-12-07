@@ -37,6 +37,7 @@ struct AudioCaptureConfig {
     std::chrono::milliseconds bufferDuration{100};
     bool pcm48kStereo = false;
     bool pcm48kNativeChannels = false; // v2: resample/convert, preserve speaker layout for explicit downmix.
+    bool excludeProcessTree = false; // Process loopback only.
 };
 
 struct AudioCaptureFormat {

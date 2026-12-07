@@ -404,6 +404,7 @@ void RoomGamepadControl::Tick() {
             nameLabel->setToolTip(QString("<qt>%1</qt>").arg(name.toHtmlEscaped()));nameLabel->setAccessibleName(name);
             card->findChild<QLabel*>("PeerAvatar")->setText(name.left(1).toUpper());
             auto* remove = card->findChild<QPushButton*>("removeRoomViewer");
+            remove->setVisible(bool(removeViewerRequested));
             remove->setEnabled(bool(removeViewerRequested) && room.phase==v2::RoomPhase::Active && removing.isEmpty());
             remove->setAccessibleName(QString(removing==id?"Removing %1 from the room":"Remove %1 from the room").arg(name));
             remove->setToolTip(removing==id?"Removing viewer…":"Remove viewer. Disconnect video, audio and remote control. A confirmation follows.");

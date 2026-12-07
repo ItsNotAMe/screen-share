@@ -23,6 +23,9 @@ public:
         QString expectedRole; // Required for room sockets; supplied by admission.
         QByteArray token;
         bool directory = false;
+        QString sharedRoom, publisher;
+        bool sharedDirectory = false;
+        uint64_t selection = 0;
     };
     enum class SendResult { Sent, NotReady, Invalid, Forbidden, Backpressure, TargetUnavailable };
     using Notify = std::function<void(const Event&)>;

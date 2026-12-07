@@ -1,0 +1,49 @@
+#pragma once
+#include "RoomSessionWindow.h"
+#include "room/qt/SharedRoomConnection.h"
+#include <QHash>
+class QStackedWidget;
+class QScrollArea;
+class QVBoxLayout;
+
+class SharedRoomPage final : public QWidget {
+public:
+    using Connection = screenshare::room::qt::SharedRoomConnection;
+    using Error = screenshare::room::qt::RoomAdmission::Error;
+    SharedRoomPage(RoomSessionConfig, QtRoomSession::Factory, bool loopback, bool enumerate, RoomProfile*);
+    void revokeControl();
+    void setNickname(const QString& name) { connection_.Rename(name); }
+    std::function<void()> admitted;
+    std::function<void(Error, const QString&)> finished;
+protected:
+    void closeEvent(QCloseEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+private:
+    void Refresh();
+    void LayoutPeople();
+    void ChooseSource();
+    void StartMedia(bool publishing, const QString& publisher, const QString& stream);
+    void Watch(const QString&, const QString&);
+    void MediaClosed(bool publishing);
+    void End(Error, const QString&);
+    void MaybeFinish();
+    const Connection::Member* Member(const QString&) const;
+    RoomSessionConfig defaults_;
+    QtRoomSession::Factory factory_;
+    bool loopback_, enumerate_, entered_ = false, ending_ = false, notified_ = false;
+    RoomProfile* profile_;
+    Connection connection_;
+    Connection::Roster roster_;
+    QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
+    Error endError_ = Error::None;
+    QBoxLayout* columns_;
+    QScrollArea* people_;
+    QVBoxLayout* rows_;
+    QHash<QString,QWidget*> memberRows_;
+    QStackedWidget* stage_;
+    QLabel *title_, *empty_, *notice_;
+    QPushButton *share_, *invite_, *settings_, *peopleButton_;
+    QLabel* watchingLabel_;
+    bool compactPeople_ = false, fullscreen_ = false, controlRequested_ = false;
+    std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
+};

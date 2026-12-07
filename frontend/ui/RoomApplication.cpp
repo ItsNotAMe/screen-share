@@ -23,10 +23,10 @@ RoomApplication::RoomApplication(QUrl origin, QtRoomSession::Factory factory,
         actions.createRoom = [this] { OpenRoom(true); };
         actions.joinRoom = [this] { OpenRoom(false); };
         actions.openRoom = [this](const QString& id) {
-            if(closing_ || browser_->activeSession())return;
+            if(closing_ || browser_->inRoom())return;
             browser_->OpenJoin(id);
             browser_->JoinListedRoom(id);
-            if(!browser_->activeSession())Present(browser_.get());
+            if(!browser_->inRoom())Present(browser_.get());
         };
         actions.requestRooms = [this] {
             // Only an explicit Refresh replaces the live subscription.
@@ -49,7 +49,7 @@ RoomApplication::RoomApplication(QUrl origin, QtRoomSession::Factory factory,
                     room.status == "full" ? HomeActiveRoom::Availability::Full : room.status == "reconnecting" ?
                         HomeActiveRoom::Availability::Reconnecting : HomeActiveRoom::Availability::Open});
             home_->setPushedRooms(rooms, state.phase == Directory::Phase::Ready ? QString{} :
-                state.phase == Directory::Phase::Failed ? "Room list unavailable. Reconnect to try again." : "Connecting to room list…");
+                state.phase == Directory::Phase::Failed ? "Room list unavailable. Reconnect to try again." : "Connecting to room list…", browser_->supportsSharedRooms());
         };
         ShowHome();
     } else Present(browser_.get());
@@ -62,7 +62,7 @@ void RoomApplication::ShowHome() {
     browser_->directory().Start(origin_);
 }
 void RoomApplication::OpenRoom(bool host, const QString& roomId) {
-    if (closing_ || !browser_ || browser_->activeSession()) return;
+    if (closing_ || !browser_ || browser_->inRoom()) return;
     if (host) browser_->OpenCreate(); else browser_->OpenJoin(roomId);
     Present(browser_.get());
 }
@@ -76,10 +76,10 @@ RoomApplication::RoomApplication(RoomSessionConfig config, QtRoomSession::Factor
 }
 
 void RoomApplication::Initialize() {
-    shell_.hasActiveSession = [this] { return session() != nullptr || closing_; };
+    shell_.hasActiveSession = [this] { return session_ || (browser_ && browser_->inRoom()) || closing_; };
     shell_.setPanicHotkeyHandler([this] {
         if (session_) session_->revokeControl();
-        if (browser_ && browser_->activeSession()) browser_->activeSession()->revokeControl();
+        if (browser_) browser_->revokeControl();
     });
     shell_.resize(1000, 820);
     shell_.setMinimumSize(740, 600);

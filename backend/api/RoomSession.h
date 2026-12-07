@@ -22,6 +22,10 @@ struct RoomOptions {
     std::string origin, roomId, nickname, name, password;
     bool host = false, publicRoom = true;
     int viewerLimit = 4;
+    // Supplied in memory by a previously admitted shared room. Never accepted
+    // from a link/config file or included in diagnostics.
+    struct SharedStream { std::string room, self, publisher, token; uint64_t selection = 0; };
+    std::optional<SharedStream> sharedStream;
 };
 enum class RoomPhase { Idle, Admitting, Connecting, Active, Reconnecting, Stopping, Stopped, Failed };
 enum class RoomCloseReason { HostLeft, HostExpired, RemovedByHost, ServerShutdown };

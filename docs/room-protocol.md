@@ -1,7 +1,44 @@
 # Room protocol and ownership
 
-The v2 protocol is used by the default UI and CLI. Implementation and contract
-tests live in `backend/room`, `signaling-worker/src/v2` and `tests`.
+The CLI and classic rooms use v2. Updated Windows clients can also use the
+shared-room service. Implementation and contract tests live in `backend/room`,
+`signaling-worker/src` and `tests`.
+
+## Shared room ownership and connections
+
+A shared room has one Durable Object for membership, moderation, and signaling.
+The creator initially moderates. Leaving or expiring transfers moderation to a
+remaining connected member, with admission order breaking ties. The final
+departure closes the room and retires its directory entry and capacity lease.
+Classic and shared rooms count against the same service cap. The updated
+directory also receives classic room publications. Older clients continue to
+subscribe to the classic directory.
+
+Admission uses HTTPS and the existing bounded, password-checked request.
+The `sr_` room ID in an invite is public. Each member receives a separate random
+256-bit bearer token. The service stores its digest. The client holds the token
+in memory and sends it in the authorization header on the configured service’s
+WSS origin. A room link cannot choose a server. The admission role identifies
+which request created the membership. Current moderator authority comes from
+the server’s room state. Room policy writes compare the observed policy revision.
+
+The room socket carries the roster. Media sockets bind an authenticated member
+to one publisher, stream incarnation, and selection sequence. Each publisher has
+one outgoing session, with peers added only for current subscribers. Each watcher
+gets one incoming session, including when both people watch each other. A
+replaced socket or delayed selection cannot reinstate an older subscription.
+The server validates the sender, destination, direction, connection generation,
+and message budgets before forwarding WebRTC signaling. The client verifies
+the publisher identity in the media roster. Media and remote input use the
+existing encrypted WebRTC transports. The signaling service remains trusted
+for participant identity and exchanging WebRTC fingerprints.
+
+Stream switches tear down old input grants. Moderator status grants no mouse,
+keyboard or controller permission. Removing a member retires both media roles
+and their token. A room socket may reconnect for 90 seconds. A dropped publisher
+may resume the same stream for 35 seconds before the next expiry sweep. The
+service keeps existing subscribers during this short outage. Fresh connections
+recreate media peers and require fresh input approval.
 
 ## Game mouse input
 

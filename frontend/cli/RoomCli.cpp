@@ -4,6 +4,7 @@
 #include "shared/RoomStreamDiagnostics.h"
 #include "shared/PresentationDiagnostics.h"
 #include "shared/RoomLaunch.h"
+#include "shared/RoomLink.h"
 #include "shared/RoomInputCommands.h"
 #include "shared/RoomInputStatus.h"
 #include "shared/RoomDiagnosticReport.h"
@@ -258,6 +259,8 @@ int RunRoomCli(int argc, char** argv) {
             RoomProfile profile;
             config = ParseRoomCommand(arguments, &profile);
         }
+        if (!config.room.host && IsSharedRoomId(QString::fromStdString(config.room.roomId)))
+            throw std::invalid_argument("Open this shared room in ScreenShareUi to select a stream.");
         QCoreApplication application(argc, argv);
         webrtc::WinsockInitializer winsock;
         if (winsock.error() || !webrtc::InitializeSSL()) throw std::runtime_error("Media networking initialization failed");

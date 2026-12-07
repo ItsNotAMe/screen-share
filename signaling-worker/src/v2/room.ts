@@ -13,7 +13,7 @@ type Member = { peerId: string; nickname: string; role: 'host' | 'viewer'; hash:
 type State = { roomId: string; policy: Policy; verifier?: Verifier; revision: number; members: Member[]; closed: boolean; closeReason?: string;
   directory?: { version: number; signature: string; nextRenew: number; pending?: Publication }; capacityRenew?: number };
 type Attachment = { peerId: string; generation: number; connectedAt: number; window?: number; count?: number; signals?: number; signalBytes?: number };
-export interface RoomEnv { V2_ROOMS: DurableObjectNamespace; V2_CONTROL: DurableObjectNamespace; V2_DIRECTORY: DurableObjectNamespace; }
+export interface RoomEnv { V2_ROOMS: DurableObjectNamespace; V2_CONTROL: DurableObjectNamespace; V2_DIRECTORY: DurableObjectNamespace; SHARED_ROOMS?: DurableObjectNamespace; }
 type Delivery = { kind: 'publish'; roomId: string; publication: Publication } | { kind: 'renew' | 'release'; roomId: string };
 
 // All admission/attachment/expiry mutations share one input gate, including
@@ -93,6 +93,14 @@ export class V2Room {
         return true;
       }
       if (!response.ok) return false;
+      // Updated clients discover both types of room. Older clients keep their
+      // original directory and cannot discover a room they cannot enter.
+      if (job.kind === 'publish' && this.env.SHARED_ROOMS) {
+        const rooms = this.env.V2_DIRECTORY;
+        const mirror = await rooms.get(rooms.idFromName('shared-directory')).fetch('https://internal/publish', {
+          method: 'POST', body: JSON.stringify(job.publication), signal: AbortSignal.timeout(5000) });
+        if (!mirror.ok) return false;
+      }
       await this.stateLane.run(async () => {
         // Never write back the pre-network room snapshot: commands may have
         // changed it while the request was in flight.

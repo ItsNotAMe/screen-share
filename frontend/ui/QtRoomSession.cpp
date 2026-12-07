@@ -156,6 +156,7 @@ void QtRoomSession::tick() {
         lastFrames_ = frames_->statistics(); session_.reset(); frames_.reset(); timer_.stop();
         config_.media.frames.reset();
         config_.room.password.clear();
+        config_.room.sharedStream.reset();
         if (statusChanged) statusChanged(last_);
         if (finished) finished(last_);
     }

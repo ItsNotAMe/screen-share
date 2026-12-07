@@ -17,6 +17,7 @@ public:
         bool create = false;
         QString roomId, nickname, name, visibility = "public", password;
         int viewerLimit = 4;
+        bool shared = false;
     };
     struct Result {
         uint64_t operation = 0;

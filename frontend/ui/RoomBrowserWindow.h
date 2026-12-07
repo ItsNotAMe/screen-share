@@ -11,6 +11,7 @@ class AppShellWindow;
 class QSpinBox;
 class QBoxLayout;
 class QVBoxLayout;
+class SharedRoomPage;
 
 class RoomBrowserWindow final : public QWidget {
 public:
@@ -18,6 +19,9 @@ public:
                       bool diagnosticLoopback = false, QString profileFile = {}, bool enumerateSources = true);
     ~RoomBrowserWindow() override;
     RoomSessionWindow* activeSession() const { return active_.get(); }
+    bool inRoom() const { return bool(active_) || bool(shared_); }
+    bool supportsSharedRooms() const { return sharedAvailable_; }
+    void revokeControl();
     screenshare::room::qt::RoomDirectory& directory() { return directory_; }
     std::function<void()> closed;
     // An application shell can present these existing widgets as pages.
@@ -44,6 +48,7 @@ private:
     void SetJoinState(JoinState);
     void CancelJoin(bool returnHome = false);
     void Launch(bool host);
+    void LaunchShared(RoomSessionConfig);
     void Refresh(const screenshare::room::qt::RoomDirectory::Status&);
     void RefreshSources();
     void PromptPassword();
@@ -55,6 +60,9 @@ private:
     RoomProfile profile_;
     screenshare::room::qt::RoomDirectory directory_;
     std::unique_ptr<RoomSessionWindow> active_;
+    std::unique_ptr<SharedRoomPage> shared_;
+    bool sharedAvailable_ = false;
+    bool checkingService_ = true;
     QLineEdit *name_, *roomId_, *password_;
     QWidget *createPanel_, *joinPanel_;
     QLabel* heading_;

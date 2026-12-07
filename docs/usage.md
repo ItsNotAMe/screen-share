@@ -40,6 +40,9 @@ Full rooms show **Full**; a reconnecting host or unavailable directory shows
 
 ## Command line
 
+The CLI creates and joins single-host v2 rooms. Use the Windows UI to choose a
+stream in a shared room.
+
 ```powershell
 ScreenShare --create-room --name "My room" --nickname Host --display 0
 ScreenShare --join-room ROOM_ID --nickname Viewer
@@ -137,6 +140,35 @@ Passwords use a UTF-8 file rather than command-line text. Links carry a room ID,
 not credentials or an arbitrary server address.
 
 ## Controls and diagnostics
+
+### Shared rooms
+
+On a service with shared rooms enabled, **Create room** opens the room with
+capture off. **Share screen** opens the display/window picker. Each person can
+publish one source and watch one other person at the same time. Select a live
+person in **People** to watch them. Select the current stream again to stop
+watching. At compact widths, **People** opens the list above the video.
+Use your own row to return to your preview and review requests for control.
+The header's **Stop sharing** ends only your outgoing stream.
+
+The creator initially moderates the room. When they leave, a remaining
+connected member takes over room settings and removal. A temporary disconnect
+has a 90-second membership grace period. When the last member leaves, the room
+closes. Switching streams releases the old stream's input permissions. The new
+publisher decides whether to grant access to their own PC.
+
+Shared-source display audio on Windows build 20348 and later captures audio
+from other apps and excludes ScreenShare playback so reciprocal streams do
+not echo into each other. Window sharing retains its app-only audio. Explicit
+system-device capture includes all audio on that device. On older Windows
+builds, choose System audio for a display. When sharing and watching together
+in that mode, route incoming playback to a separate output to avoid sharing it.
+
+Shared invites use `screenshare://room/v3/sr_…`. Older services continue to
+offer **Create & start sharing** for single-host rooms. Current Windows clients
+can also join a classic invite or discover an existing public classic room.
+
+### Single-host room controls
 
 The host can grant mouse, keyboard and controller permissions independently,
 with or without a viewer request. Room admission does not grant input. The host

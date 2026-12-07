@@ -37,7 +37,7 @@ public:
 
     explicit HomeWindow(Actions actions, QWidget* parent = nullptr);
     void refreshRooms();
-    void setPushedRooms(const QVector<HomeActiveRoom>&, const QString& unavailable = {});
+    void setPushedRooms(const QVector<HomeActiveRoom>&, const QString& unavailable = {}, bool shared = false);
 
 private:
     QWidget* buildMainMenu();
@@ -56,7 +56,7 @@ private:
 class RoomDirectoryWidget final : public QWidget {
 public:
     RoomDirectoryWidget(std::function<void()> refresh, std::function<void(const QString&)> join, QWidget* parent = nullptr);
-    void setPushedRooms(const QVector<HomeActiveRoom>&, const QString& unavailable = {});
+    void setPushedRooms(const QVector<HomeActiveRoom>&, const QString& unavailable = {}, bool shared = false);
     void refreshRooms();
 private:
     QWidget* buildRoomPanel();
@@ -72,5 +72,7 @@ private:
     QPushButton* clearSearch_ = nullptr;
     QPushButton* refreshRoomsButton_ = nullptr;
     QLabel* directoryStatus_ = nullptr;
+    QLabel *hostHeading_ = nullptr, *countHeading_ = nullptr;
+    bool shared_ = false;
     QLineEdit* search_ = nullptr;
 };
