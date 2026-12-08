@@ -369,7 +369,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     peerDiagnostics->setVisible(config.room.host); layout->addWidget(peerDiagnostics);
     auto* sessionDetails=new SessionDetailsWidget(config.room.host,this);
     gamepad_ = new RoomGamepadControl(config.room.host, [this] { return session_.input(); },
-        [this] { return session_.status(); }, this, std::move(devices), std::move(read));
+        [this] { return session_.status(); }, this, std::move(devices), std::move(read),config.room.sharedStream && !config.room.host);
     layout->addWidget(gamepad_);
     gamepad_->SetVideo(video_);
     gamepad_->prepareGrant=[this](uint8_t caps){return session_.prepareInputGrant(caps);};
@@ -687,6 +687,11 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             bitrate->setText(status.stream.receiveBps?QString("%1 Mbps").arg(*status.stream.receiveBps/1000000.0,0,'f',1):QString(QChar(0x2014)));
         };
         controlsBody->addWidget(detailsButton);
+        if(config.room.sharedStream){
+            controlsBody->removeItem(metrics);playbackForm->addRow(connectionTitle);
+            playbackForm->addRow(metrics);playbackForm->addRow(detailsButton);
+            playbackForm->addRow(gamepad_->findChild<QWidget*>("InputShortcuts"));
+        }
         auto decoded=std::make_shared<unsigned>(0);auto* fpsTimer=new QTimer(this);fpsTimer->setInterval(1000);
         auto sampleClock=std::make_shared<QElapsedTimer>();sampleClock->start();
         auto decodedSize=std::make_shared<QSize>();
@@ -796,7 +801,12 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         mediaSettings->show();
         if(config.room.host){settingsPage->tabs->addTab(roomSettings,uiIcon("room"),"Room");roomSettings->show();}
     } else {
-        sharedSettingsPage_=mediaSettings;mediaSettings->hide();
+        sharedSettingsPage_=mediaSettings;
+        if(!config.room.host){
+            auto* scroll=new QScrollArea(this);scroll->setFrameShape(QFrame::NoFrame);scroll->setWidgetResizable(true);
+            scroll->setWidget(mediaSettings);sharedSettingsPage_=scroll;
+        }
+        sharedSettingsPage_->hide();
     }
     // Profile editing belongs to the application's top-bar menu.
     roomForm->setRowVisible(nickname_,false); roomForm->setRowVisible(updateNickname_,false);
@@ -858,7 +868,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         });
     }
     connect(detailsPopup,&QDialog::finished,this,[this,showVideo=!config.room.host&&config.preview]{video_->setVisible(showVideo);});
-    connect(detailsButton,&QPushButton::clicked,this,[this,detailsPopup]{video_->hide();detailsPopup->open();});
+    connect(detailsButton,&QPushButton::clicked,this,[this,detailsPopup]{if(openingDetails)openingDetails();video_->hide();detailsPopup->open();});
     auto* footer=new QHBoxLayout;
     if (config.room.sharedStream) {
         sharedActions_=new QWidget(this); sharedActions_->setLayout(footer);
@@ -914,8 +924,11 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             Toast::show(window(),"Fullscreen. Ctrl+Alt+Shift+F exits fullscreen. Ctrl+Alt+Shift+Q releases control.",6500);
         });
         auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escape,&QShortcut::activated,this,[this]{if(streamFullscreen_)exitFullscreen_();});
-        auto* toggle=new QPushButton("Controls"); toggle->setObjectName("toggleSessionControls");toggle->setIcon(uiIcon("controls"));toggle->setIconSize(QSize(20,20));toggle->setFixedHeight(42);toggle->setCheckable(true);toggle->setChecked(true);footer->addWidget(toggle);
-        connect(toggle,&QPushButton::toggled,controlsScroll,&QWidget::setVisible);
+        if(config.room.sharedStream)controlsScroll->hide();
+        else{
+            auto* toggle=new QPushButton("Controls"); toggle->setObjectName("toggleSessionControls");toggle->setIcon(uiIcon("controls"));toggle->setIconSize(QSize(20,20));toggle->setFixedHeight(42);toggle->setCheckable(true);toggle->setChecked(true);footer->addWidget(toggle);
+            connect(toggle,&QPushButton::toggled,controlsScroll,&QWidget::setVisible);
+        }
         if(openSettings){openSettings->setText({});openSettings->setAccessibleName("Playback settings");openSettings->setToolTip("Playback settings");openSettings->setFixedSize(42,42);openSettings->setIconSize(QSize(20,20));footer->addWidget(openSettings);}
     }
     if(config.room.host)footer->addStretch(); stop_->setText(config.room.host?"Stop sharing":"Leave room");stop_->setIcon(uiIcon("stop","#ffffff"));stop_->setIconSize(QSize(20,20));stop_->setMinimumHeight(42);move(stop_,footer);
@@ -933,9 +946,6 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         };
         if (!config.room.host) {
             iconOnly(fullscreenButton_,"Fullscreen",fullscreenButton_->toolTip());
-            auto* toggle=findChild<QPushButton*>("toggleSessionControls");
-            iconOnly(toggle,"Remote controls","Remote controls · Request mouse, keyboard or controller access");
-            toggle->setChecked(false);
         }
     }
     for(auto* combo:findChildren<QComboBox*>()) styleComboPopup(combo);
@@ -1081,8 +1091,10 @@ void RoomSessionWindow::setSettingsOverlay(QWidget* panel) {
 }
 void RoomSessionWindow::setCompactSharedActions(bool compact) {
     if (!sharedActions_) return;
-    for (auto name : {"sessionVolume", "sessionVolumePercent"})
-        if (auto* item=sharedActions_->findChild<QWidget*>(name)) item->setVisible(!compact);
+    if(auto* slider=sharedActions_->findChild<QSlider*>("sessionVolume")){
+        slider->setMinimumWidth(compact?62:90);slider->setMaximumWidth(compact?78:160);
+    }
+    if(auto* percent=sharedActions_->findChild<QWidget*>("sessionVolumePercent"))percent->setVisible(!compact);
 }
 void RoomSessionWindow::RefreshHostPreview() {
     ++previewRevision_;

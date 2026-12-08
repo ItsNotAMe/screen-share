@@ -29,6 +29,8 @@ public:
     QtRoomSession& session() { return session_; }
     QWidget* sharedActions() const { return sharedActions_; }
     QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
+    RoomGamepadControl* inputControls() const { return gamepad_; }
+    std::function<void()> openingDetails;
     void setSettingsOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
     void revokeControl();

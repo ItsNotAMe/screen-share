@@ -12,6 +12,7 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class VideoFrameWidget;
+class RoomInputMenu;
 
 class RoomGamepadControl final : public QWidget {
 public:
@@ -20,11 +21,16 @@ public:
     RoomGamepadControl(bool host, std::function<std::shared_ptr<screenshare::input::Port>()>,
         std::function<screenshare::v2::RoomStatus()>, QWidget* parent,
         Devices = screenshare::ViewerGamepad::ConnectedDevices,
-        Read = screenshare::ViewerGamepad::ReadState);
+        Read = screenshare::ViewerGamepad::ReadState, bool sharedViewer = false);
     ~RoomGamepadControl() override;
     void Revoke(const QString& explanation = {});
     void SetVideo(VideoFrameWidget*);
     void SetVideoAvailable(bool);
+    RoomInputMenu* viewerMenu() const { return viewerMenu_; }
+    bool gameMouse() const;
+    void setGameMouse(bool);
+    enum class PeerAction { Give, Allow, Deny, Revoke };
+    bool changePeerAccess(const QString&,uint8_t,PeerAction);
     std::function<bool(uint8_t)> prepareGrant;
     std::function<void(const QString&)> removeViewerRequested;
     std::function<QString()> removingViewer;
@@ -56,6 +62,7 @@ private:
     VideoFrameWidget* video_ = nullptr;
     QCheckBox* consent_;
     QCheckBox* gameMouseMode_ = nullptr;
+    RoomInputMenu* viewerMenu_ = nullptr;
     QPushButton* action_;
     QLabel* status_;
     QLabel* diagnostics_;

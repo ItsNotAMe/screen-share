@@ -174,11 +174,17 @@ the eye count on **Your screen** to see their names, including while you watch
 someone else. Previewing your own screen never adds you to its audience.
 Room members see totals. Only the sharer receives the viewer list for that stream.
 
-While watching, open **Remote controls** (the sliders icon) and select
-**Mouse**, **Keyboard**, or **Controller** to request access. If someone
-requests control of your screen, open **Your screen**, find their name in
-**Viewers**, select the requested input, and choose **Allow** or **Deny**.
-Each person manages access to their own screen.
+While watching, click the [input controls chevron](design/08-shared-room-inputs.png) attached to the selected screen tile (or
+beside the screen picker in a narrow window). Choose **Mouse**, **Keyboard**,
+or **Controller** to request access. Select a pending input to cancel the
+request or an active input to release it. You can turn on **Game mouse** at
+any time. The cursor only locks after the sharer grants mouse access and you
+click the video. The volume slider stays in the room toolbar.
+
+When someone requests control, the sharer can **Allow** or **Deny** it while
+watching another screen. To give or revoke control directly, click the eye
+beside **Your screen**, [choose the viewer by name](design/09-shared-room-viewer-access.png), then choose the input.
+Click outside the menu or press **Escape** to close it.
 
 [See two people sharing](design/05-shared-room.png), [view the same room as
 its host](design/06-shared-room-host.png), or [see the host’s settings drawer](design/07-shared-room-settings.png).

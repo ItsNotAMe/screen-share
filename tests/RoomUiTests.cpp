@@ -3008,11 +3008,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
     auto* audienceButton=button(*alice,"roomAudience");auto* audienceMenu=audienceButton->menu();
     alignedPair(audienceButton,4);
-    audienceMenu->popup(audienceButton->mapToGlobal(QPoint()));Check(audienceMenu->findChild<QListWidget*>("roomAudienceNames")->isVisible());
+    audienceMenu->popup(audienceButton->mapToGlobal(QPoint()));
+    auto* audienceList=audienceMenu->findChild<QListWidget*>("roomAudienceNames");
+    Check(audienceList->isVisible() && audienceList->item(1)->text()=="Casey");audienceList->setCurrentRow(1);
     // A deliberate stop must survive the server's updated roster and media teardown.
     for(auto* tile:casey->window().findChildren<QPushButton*>("watchMember"))if(tile->isChecked())tile->click();
     Wait([&]{return !media(*casey,false);});
-    audience(*alice,{"Blair"});tileCount(*casey,a,1);audienceMenu->hide();
+    audience(*alice,{"Blair"});tileCount(*casey,a,1);
+    for(auto* choice:audienceMenu->findChildren<QToolButton*>("audienceCapability"))Check(!choice->isVisible());
+    audienceMenu->hide();
     const auto b=publish(*blair);
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
     Check(!media(*casey,false)); // Multiple remote sources require a choice.
@@ -3092,20 +3096,56 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     audience(*alice,{"Blair"});audience(*blair,{"Alice","Casey"});tileCount(*casey,a,1);tileCount(*casey,b,2);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
-    // A viewer asks via the sliders button. The person sharing this screen
-    // can approve from their own preview even though someone else owns the room.
-    auto* controls=button(*casey,"toggleSessionControls"); controls->click();
+    // The selected stream has its own disclosure; the video keeps its whole viewport.
+    auto* controls=button(*casey,"screenInputChevron");Check(controls && controls->isVisible() && controls->text().isEmpty());
+    Check(!button(*casey,"toggleSessionControls"));
+    auto* viewerMenu=casey->window().findChild<QMenu*>("sharedViewerInputMenu");
+    auto* canvas=media(*casey,false)->findChild<QWidget*>("roomVideo");const auto originalSize=canvas->size();
+    controls->click();Check(viewerMenu->isVisible() && canvas->size()==originalSize);
+    auto* gameMouse=viewerMenu->findChild<QCheckBox*>("gameMouseMode");Check(gameMouse && gameMouse->isVisible() && gameMouse->isEnabled());
+    gameMouse->setChecked(true);
+    if(!previews.isEmpty())Check(viewerMenu->grab().save(QDir(previews).filePath("shared-room-input-controls.png")));
     auto* requestPad=media(*casey,false)->findChild<QToolButton*>("selectControllerInput");
-    Wait([&]{return requestPad && requestPad->isVisible() && requestPad->isEnabled();}); requestPad->click();
+    Wait([&]{return requestPad && requestPad->isVisible() && requestPad->isEnabled();});
+    Check(gameMouse->mapToGlobal(QPoint()).x()>=requestPad->mapToGlobal(QPoint(requestPad->width(),0)).x());
+    requestPad->setFocus(Qt::TabFocusReason);QKeyEvent tabInput(QEvent::KeyPress,Qt::Key_Tab,Qt::NoModifier);
+    QApplication::sendEvent(requestPad,&tabInput);Check(QApplication::focusWidget()==gameMouse);
     auto blairInput=media(*blair,true)->session().input();
+    {auto state=stateFor(blairInput,c);Check(state && !state->requested && !state->granted);}
+    requestPad->click();
     Wait([&]{auto state=stateFor(blairInput,c);return state && state->requested==screenshare::input::Gamepad && !state->granted;});
-    button(*blair,"shareRoomScreen")->click();
-    auto* sharing=media(*blair,true); Check(sharing->isVisible());
-    openSettings(*blair,{"Playback","Sharing"},"Sharing");closeSettings(*blair);
-    RespondToInputRequest(*sharing,screenshare::input::Gamepad,true,c);
+    QKeyEvent closePopup(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(requestPad,&closePopup);
+    Check(!viewerMenu->isVisible());
+    auto* allowRoom=button(*blair,"allowRoomInput");auto* denyRoom=button(*blair,"denyRoomInput");
+    Wait([&]{return denyRoom->isVisible() && denyRoom->accessibleName().contains("Casey");});denyRoom->click();
+    Wait([&]{return requestPad->property("controlState").toString()=="off";});
+    controls->click();requestPad->click();viewerMenu->hide();
+    Wait([&]{return allowRoom->isVisible() && allowRoom->isEnabled();});allowRoom->click();
     Wait([&]{return requestPad->property("controlState").toString()=="granted";});
-    requestPad->click(); Wait([&]{auto state=stateFor(blairInput,c);return state && !state->granted;});
-    controls->click();
+    controls->click();requestPad->click();viewerMenu->hide();Wait([&]{auto state=stateFor(blairInput,c);return state && !state->granted;});
+    auto* eye=button(*blair,"roomAudience");auto* audiencePopup=eye->menu();
+    auto* viewerList=audiencePopup->findChild<QListWidget*>("roomAudienceNames");
+    audiencePopup->popup(eye->mapToGlobal(QPoint(0,-audiencePopup->sizeHint().height())));
+    Check(viewerList->isVisible() && media(*blair,false)->isVisible());
+    auto rowFor=[&](const QString& id){for(int i=0;i<viewerList->count();++i)if(viewerList->item(i)->data(Qt::UserRole)==id)return i;return -1;};
+    const int caseyRow=rowFor(QString::fromStdString(c));Check(caseyRow>=0);viewerList->setCurrentRow(caseyRow);
+    QToolButton* pad=nullptr;for(auto* choice:audiencePopup->findChildren<QToolButton*>("audienceCapability"))
+        if(choice->property("capability").toUInt()==screenshare::input::Gamepad)pad=choice;
+    Wait([&]{return pad && pad->isEnabled() && pad->accessibleName().contains("Give") && pad->accessibleName().contains("Casey");});
+    pad->click();Wait([&]{return requestPad->property("controlState").toString()=="granted";});
+    viewerList->setCurrentRow(1-caseyRow);Wait([&]{return pad->accessibleName().contains("Give") && pad->accessibleName().contains("Alice");});
+    viewerList->setCurrentRow(caseyRow);Wait([&]{return pad->accessibleName().contains("Revoke");});
+    if(!previews.isEmpty())Check(audiencePopup->grab().save(QDir(previews).filePath("shared-room-viewer-access.png")));
+    // An outside press dismisses the menu without activating the underlying control.
+    auto* under=button(*blair,"TitleSettings");const QPoint at=under->rect().center();
+    QMouseEvent outside(QEvent::MouseButtonPress,QPointF(at),QPointF(under->mapToGlobal(at)),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(under,&outside);Check(!audiencePopup->isVisible() && media(*blair,false)->isVisible());
+    {auto state=stateFor(blairInput,c);Check(state && state->granted==screenshare::input::Gamepad);}
+    audiencePopup->popup(eye->mapToGlobal(QPoint(0,-audiencePopup->sizeHint().height())));pad->click();audiencePopup->hide();
+    Wait([&]{return requestPad->property("controlState").toString()=="off";});
+    Check(gameMouse->isChecked());
+    button(*blair,"shareRoomScreen")->click();Check(media(*blair,true)->isVisible());
+    openSettings(*blair,{"Playback","Sharing"},"Sharing");closeSettings(*blair);
     auto* dock=casey->window().findChild<QWidget*>("roomActionBar");
     auto* full=button(*casey,"sessionFullscreen"); Check(dock->isAncestorOf(full));
     full->click(); Wait([&]{return !dock->isVisible();});
@@ -3117,12 +3157,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         for (auto* btn:dock->findChildren<QPushButton*>()) if (btn->isVisible()) {
             const QRect bounds(btn->mapTo(dock,QPoint()),btn->size()); Check(dock->rect().contains(bounds));
         }
-        for (auto name:{"sessionMute","sessionFullscreen","toggleSessionControls","openSessionSettings","leaveSharedRoom"}) {
+        for (auto name:{"sessionMute","sessionFullscreen","openSessionSettings","leaveSharedRoom"}) {
             auto* action=button(*casey,name);
             Check(action && action->isVisible() && action->text().isEmpty() && !action->icon().isNull() &&
                   action->size()==QSize(42,42) && !action->accessibleName().isEmpty() && !action->toolTip().isEmpty());
         }
+        auto* slider=dock->findChild<QSlider*>("sessionVolume");Check(slider && slider->isVisible() && slider->width()>=60);
+        int target=slider->value()==42?63:42;slider->setValue(target);
+        Wait([&]{return media(*casey,false)->session().status().playback.selected.volume==target;});
         const bool compact=button(*casey,"roomScreenPicker")->isVisible();
+        auto* anchor=button(*casey,"roomScreenPicker");
+        if(!compact)for(auto* tile:dock->findChildren<QPushButton*>("watchMember"))if(tile->isChecked())anchor=tile;
+        Check(controls->isVisible() && std::abs(controls->mapToGlobal(QPoint()).x()-anchor->mapToGlobal(QPoint(anchor->width(),0)).x())<=1);
         for(auto* tile:dock->findChildren<QPushButton*>("watchMember")) {
             Check(tile->isVisible()!=compact && tile->isChecked()==(tile->property("peer")==b));
             if(tile->isVisible())Check(tile->mapTo(dock,QPoint()).x()<button(*casey,"copySharedRoomInvite")->mapTo(dock,QPoint()).x());

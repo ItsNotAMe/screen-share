@@ -27,6 +27,7 @@ private:
     void Refresh();
     void LayoutPeople();
     void LayoutScreens();
+    void UpdateInputRequest();
     bool CanManageRoom() const;
     void SyncSettings();
     void SelectScreen(const QString& peer,const QString& stream);
@@ -58,10 +59,13 @@ private:
     QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
     QPushButton *share_, *shareOptions_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
+    QPushButton *inputChevron_,*allowRequest_,*denyRequest_;
+    QWidget* requestBar_;QLabel* requestLabel_;
+    QString requestedPeer_;uint8_t requestedInput_=0;
     QLabel* peopleHeading_;
     SessionSettingsDrawer* settingsDrawer_;
     SharedRoomPolicyEditor* roomPolicy_;
     std::optional<bool> peopleExpanded_;
-    bool fullscreen_ = false, controlRequested_ = false;
+    bool fullscreen_ = false, gameMouse_ = false;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
 };

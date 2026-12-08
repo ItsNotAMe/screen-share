@@ -1,4 +1,5 @@
 #include "RoomGamepadControl.h"
+#include "RoomInputMenu.h"
 #include "VideoFrameWidget.h"
 #include "UiStyle.h"
 #include "Toast.h"
@@ -27,7 +28,7 @@
 
 using namespace screenshare;
 RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<input::Port>()> port,
-    std::function<v2::RoomStatus()> room, QWidget* parent, Devices devices, Read read)
+    std::function<v2::RoomStatus()> room, QWidget* parent, Devices devices, Read read, bool sharedViewer)
     : QWidget(parent), host_(host), port_(std::move(port)), room_(std::move(room)), read_(std::move(read)) {
     setObjectName("roomGamepadControl");
     auto* layout = new QVBoxLayout(this);
@@ -146,7 +147,8 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
         devices_->setPlaceholderText("No controller detected");
         auto* selection=new QWidget;auto* choices=new QHBoxLayout(selection);choices->setContentsMargins(0,0,0,0);choices->setSpacing(6);
         for(const auto& entry:{std::pair{"Mouse",input::Mouse},std::pair{"Keyboard",input::Keyboard},std::pair{"Controller",input::Gamepad}}) {
-            auto* button=new QToolButton(selection);button->setProperty("capability",int(entry.second));button->setProperty("inputChoice",true);
+            QToolButton* button=sharedViewer?new RoomInputChoice(entry.first,selection):new QToolButton(selection);
+            button->setProperty("capability",int(entry.second));button->setProperty("inputChoice",true);
             button->setObjectName(QString("select%1Input").arg(entry.first));button->setCheckable(true);
             button->setFocusPolicy(Qt::StrongFocus);
             button->setToolButtonStyle(Qt::ToolButtonIconOnly);button->setIconSize(QSize(22,22));
@@ -185,12 +187,41 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
         shortcut("Fullscreen","Ctrl+Alt+Shift+F","fullscreenShortcut","Toggle fullscreen without sending this shortcut to the game.");
         shortcut("Release all","Ctrl+Alt+Shift+Q","releaseControlShortcut","Release all remote control and unlock the mouse.");
         layout->insertWidget(layout->indexOf(gameHint)+1,shortcuts);
+        if(sharedViewer){
+            viewerMenu_=new RoomInputMenu(this);viewerMenu_->setObjectName("sharedViewerInputMenu");
+            auto* content=new QWidget;auto* row=new QHBoxLayout(content);row->setContentsMargins(8,6,8,6);row->setSpacing(12);
+            row->addWidget(selection);row->addWidget(gameMouseMode_);viewerMenu_->setContent(content);
+        }
         connect(gameMouseMode_,&QCheckBox::toggled,this,[this](bool enabled){
             PauseInput();if(video_)video_->setGameMouseMode(enabled);
         });
         capabilities_->setCurrentIndex(capabilities_->findData(0));
         refresh->click();
     }
+}
+bool RoomGamepadControl::gameMouse() const{return gameMouseMode_ && gameMouseMode_->isChecked();}
+void RoomGamepadControl::setGameMouse(bool on){if(gameMouseMode_)gameMouseMode_->setChecked(on);}
+bool RoomGamepadControl::changePeerAccess(const QString& id,uint8_t cap,PeerAction action){
+    if(!host_ || (cap!=input::Mouse && cap!=input::Keyboard && cap!=input::Gamepad))return false;
+    const auto port=port_();const auto room=room_();const auto peer=id.toStdString();
+    if(!port || room.phase!=v2::RoomPhase::Active ||
+       std::none_of(room.members.begin(),room.members.end(),[&](const auto& m){return !m.host && m.peerId==peer;}))return false;
+    const auto states=port->Read();
+    for(const auto& state:states)if(state.peer==peer && state.ready && !state.grantPending && !state.revokePending){
+        if(action==PeerAction::Deny){if(!(state.requested&cap))return false;port->Deny(peer,cap);return true;}
+        const bool removing=action==PeerAction::Revoke;
+        if(removing!=bool(state.granted&cap) || (!removing && (action==PeerAction::Allow)!=bool(state.requested&cap)))return false;
+        if(!removing && (room.stream.capture.state==media::HostMediaState::SourceUnavailable ||
+           ((cap&(input::Mouse|input::Keyboard)) && std::any_of(states.begin(),states.end(),[&](const auto& s){return s.peer!=peer && (s.granted&cap); }))))return false;
+        const auto next=uint8_t(removing?(state.granted&~cap):(state.granted|cap));
+        if(!next){port->Revoke(peer);return true;}
+        if((!removing && prepareGrant && !prepareGrant(next)) || !port->Grant(peer,next)){
+            actionError_="This input is unavailable for the shared source.";
+            Toast::show(window(),actionError_);return false;
+        }
+        actionError_.clear();return true;
+    }
+    return false;
 }
 RoomGamepadControl::~RoomGamepadControl() {
     qApp->removeEventFilter(this);Revoke();
@@ -543,6 +574,7 @@ void RoomGamepadControl::Tick() {
                 button->style()->unpolish(button);button->style()->polish(button);button->update();
                 const auto description=QString("%1: %2").arg(entry.first,withdrawing?"Releasing control":allowed?"Click to release control":selected?"Click to cancel request":"Click to request control");
                 button->setAccessibleName(description);
+                if(viewerMenu_)static_cast<RoomInputChoice*>(button)->setStatus(withdrawing?"Releasing":allowed?"Active":selected?"Pending":"Request");
                 button->setToolTip(entry.first==QStringLiteral("Keyboard")?description+". For window sharing, input pauses while the shared window is not focused.":description);
             }
         }

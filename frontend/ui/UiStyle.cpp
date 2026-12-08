@@ -304,6 +304,9 @@ QPushButton#roomAudience { background: transparent; border: 1px solid transparen
 QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #254438; border-color: #508672; }
 QPushButton#roomAudience::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
+QPushButton#roomScreenPicker[joinedControls="true"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#screenInputChevron { background: #1b342c; color: #bae4d4; border: 1px solid #578b77; border-left: 0; border-radius: 0; border-top-right-radius: 6px; border-bottom-right-radius: 6px; padding: 0; }
+QPushButton#screenInputChevron:hover, QPushButton#screenInputChevron:focus { background: #284c40; border-color: #87d9c4; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
 QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
 QLabel#roomHostBadge { font-size: 9pt; }
@@ -341,6 +344,12 @@ QPushButton#PeerCapability[pendingRequest="true"]:hover { background: #655027; }
 QMenu#PeerRequestMenu { background: #191e1c; color: #edf5f2; border: 1px solid #3c4b45; padding: 5px; }
 QMenu#PeerRequestMenu::item { padding: 9px 14px; border-radius: 4px; }
 QMenu#PeerRequestMenu::item:selected { background: #25584b; color: #c7fff2; }
+QMenu[roomInputPopup="true"], QWidget#roomInputMenuBody { background: #151d1a; color: #edf5f2; }
+QMenu[roomInputPopup="true"] { border: 1px solid #3c4b45; padding: 1px; }
+QListWidget#roomAudienceNames { background: #151d1a; color: #edf5f2; border: none; }
+QListWidget#roomAudienceNames::item { padding: 2px 7px; border-radius: 4px; }
+QListWidget#roomAudienceNames::item:selected { background: #23463a; color: #b9f4dc; }
+QWidget#roomInputMenuBody QToolButton:focus { border: 1px solid #83d8c4; }
 QToolButton[inputChoice="true"] { background: #151d1b; color: #a3b5af; border: 1px solid transparent; border-radius: 8px; padding: 10px 3px; outline: 0; }
 QToolButton[inputChoice="true"]:hover { background: #20312c; }
 QToolButton[inputChoice="true"][controlState="requested"] { background: #40351f; }
