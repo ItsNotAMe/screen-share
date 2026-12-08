@@ -2870,6 +2870,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         });
     };
     checkHost(*alice,"Alice",true,2); checkHost(*casey,"Alice",false,2);
+    for(auto* activity:casey->window().findChildren<QLabel*>("memberActivity"))
+        Check(activity->text()=="In room" && activity->accessibleName()=="In room");
     Check(!button(*casey,"openSessionSettings")->isVisible());
     auto* idleSettings=openSettings(*alice,{"Room"},"Room");
     auto* nameField=idleSettings->findChild<QLineEdit*>("sharedRoomName");auto* savePolicy=button(*alice,"saveSharedRoomSettings");
@@ -3056,6 +3058,12 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Check(hostDock->rect().contains(QRect(action->mapTo(hostDock,QPoint()),action->size())));
     }
     checkHost(*alice,"Alice",true,2);
+    for(auto* badge:alice->window().findChildren<QLabel*>("roomHostBadge"))if(badge->isVisible()){
+        auto* activity=badge->parentWidget()->findChild<QLabel*>("memberActivity");
+        Check(activity && activity->isVisible() && activity->text()==QStringLiteral("●\u00a0Live") &&
+            activity->accessibleName()=="Sharing screen" && !activity->wordWrap() &&
+            activity->fontMetrics().horizontalAdvance(activity->text())<=activity->contentsRect().width());
+    }
     if (!previews.isEmpty()) {
         alice->window().resize(1320,850); QApplication::processEvents();
         snapshot(*alice,"shared-room-host.png");

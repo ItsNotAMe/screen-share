@@ -398,8 +398,11 @@ void SharedRoomPage::Refresh() {
         row->name->setName(display); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
         QTextBoundaryFinder boundary(QTextBoundaryFinder::Grapheme,m.name);
         row->avatar->setText(m.name.left(boundary.toNextBoundary()).toUpper());
-        row->status->setText(away ? "Reconnecting…" : m.live ? "Sharing screen" : "In room");
-        setFlag(row->status,"live",m.live && !away);
+        const bool liveShare=m.live && !away;
+        const QString activity=away ? QStringLiteral("Reconnecting…") : liveShare ? QStringLiteral("Sharing screen") : QStringLiteral("In room");
+        row->status->setText(liveShare ? QStringLiteral("●\u00a0Live") : activity);
+        row->status->setAccessibleName(activity);row->status->setToolTip(activity);
+        setFlag(row->status,"live",liveShare);
         row->options->setVisible(!self && roster_.moderator==connection_.self()); row->options->setEnabled(ready);
         row->options->setAccessibleName("Member options for "+display); row->options->setToolTip(row->options->accessibleName().toHtmlEscaped());
         if (m.stream.isEmpty()) continue;

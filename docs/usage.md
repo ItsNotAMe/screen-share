@@ -161,8 +161,9 @@ You can keep watching someone else throughout. The bottom settings gear shows
 and audio. The room host also sees **Room** for the name, public listing, and
 people limit, even before anyone starts sharing. A single available section
 opens directly. The top-bar **Settings** still opens app-wide preferences.
-Use the chevron beside the online count to show or hide the member list. Your choice stays in
-effect as you resize the window or switch streams.
+Use the chevron beside the online count to show or hide the member list. **Live**
+under a name means that person is sharing a screen. The list stays open or
+closed as you resize the window or switch streams.
 
 Tiles use a recent frame when one is available locally. An unopened
 screen or a hardware-only frame shows a monitor icon. The switcher does not
