@@ -18,7 +18,7 @@ public:
         state_->x=event.x;state_->y=event.y;
         if(event.kind==screenshare::input::Kind::Key)++state_->keys;
         if(event.kind==screenshare::input::Kind::Key && !event.down)++state_->keyUps;
-        if(event.kind==screenshare::input::Kind::Button && !event.down)++state_->buttonUps;
+        if((event.kind==screenshare::input::Kind::Button || event.kind==screenshare::input::Kind::RelativeButton) && !event.down)++state_->buttonUps;
         if(event.kind==screenshare::input::Kind::Wheel)++state_->wheels;
         ++state_->applied;return true;
     }

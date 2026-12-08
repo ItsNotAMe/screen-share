@@ -179,8 +179,9 @@ beside the screen picker in a narrow window). Choose **Mouse**, **Keyboard**,
 or **Controller** to request access. Select a pending input to cancel the
 request or an active input to release it. You can turn on **Game mouse** at
 any time. The cursor only locks after the sharer grants mouse access and you
-click the video. The controls menu shows **Ctrl+Alt+Shift+Q** to unlock the
-cursor and release all control, and **Ctrl+Alt+Shift+F** to toggle fullscreen.
+click the video. Press **Shift+F1** to unlock the cursor and keep your controls.
+Click the video once to lock it again. The controls menu also lists
+**Ctrl+Alt+Shift+Q** to release all controls and **Ctrl+Alt+Shift+F** for fullscreen.
 The volume slider stays in the room toolbar.
 
 When someone requests control, the sharer can **Allow** or **Deny** it while
@@ -242,7 +243,9 @@ then selects the game when ready to play. On the viewer, turn on the **Game mous
 click the video. The first click captures the mouse without clicking in the game.
 Movement uses raw relative counts, with the hidden viewer cursor locked at the video centre, so camera
 turning continues at screen edges. Clicks and wheel input do not reposition the
-host cursor. Disable Game mouse for ordinary desktop pointing.
+host cursor. Press **Shift+F1** to use your cursor locally. Any held mouse
+buttons are released, and your keyboard and controller permissions stay active.
+Click the video to lock the cursor again. Disable Game mouse for ordinary desktop pointing.
 
 With keyboard control active over the video, Escape opens the game's menu and
 Tab reaches the game. **Ctrl+Alt+Shift+F** toggles viewer fullscreen;

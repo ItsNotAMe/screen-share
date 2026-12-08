@@ -329,6 +329,10 @@ native registration/confinement at the video centre (including resize), the cons
 wheel, a hidden cursor across grant updates, and unlocking on permission removal,
 focus loss and stream clear. It creates a temporary window, confines the local
 cursor briefly and records events without delivering input to a game.
+`RoomUiTests --game-mouse-unlock` on the Windows Qt platform checks Shift+F1
+and click-to-recapture with mouse-only access and with all three controls.
+It verifies that the host receives a held button's release, the capture click
+stays local, keyboard and controller input still work, and the grant is unchanged.
 
 For a two-PC game check, run the same updated build on host and viewer, create a
 fresh room and share the game window. Grant Mouse and Keyboard while the host is
@@ -336,6 +340,7 @@ in ScreenShare: granting must preserve focus. The host then selects the game;
 the viewer enables Game mouse and clicks the video. Check continuous camera
 turns past screen edges, combined movement and camera input, buttons/wheel, Tab,
 and Escape opening the game menu while viewer fullscreen remains active. Check
+Shift+F1 to unlock and click the video to lock it again. Check
 Ctrl+Alt+Shift+F for fullscreen and Ctrl+Alt+Shift+Q for release, then request/grant
 again. Alt+Tab must release held input and unlock the viewer cursor; click the
 video to recapture. Host focus loss pauses game input, and host revoke or

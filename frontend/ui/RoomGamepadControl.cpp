@@ -30,7 +30,8 @@ using namespace screenshare;
 namespace {
 struct ViewerShortcut { const char* label; const char* keys; const char* explanation; };
 constexpr ViewerShortcut kViewerFullscreen{"Fullscreen","Ctrl+Alt+Shift+F","Toggle fullscreen without sending this shortcut to the game."};
-constexpr ViewerShortcut kViewerRelease{"Unlock and release all","Ctrl+Alt+Shift+Q","Release all remote control and unlock the mouse."};
+constexpr ViewerShortcut kViewerUnlock{"Unlock mouse","Shift+F1","Keep your controls. Click the video to lock the cursor again."};
+constexpr ViewerShortcut kViewerRelease{"Release all controls","Ctrl+Alt+Shift+Q","Release all remote control and unlock the mouse."};
 
 void addShortcut(QHBoxLayout* row,const ViewerShortcut& shortcut,const char* keyName,bool stretch){
     auto* caption=new QLabel(shortcut.label);caption->setObjectName("InputShortcutAction");caption->setWordWrap(stretch);
@@ -176,7 +177,8 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
         layout->insertWidget(layout->indexOf(selection),hint);
         gameMouseMode_=new QCheckBox("Game mouse",this);gameMouseMode_->setObjectName("gameMouseMode");
         gameMouseMode_->setProperty("roomSwitch",true);
-        gameMouseMode_->setToolTip("For 3D camera control: click the video to lock the cursor. Ctrl+Alt+Shift+Q releases control; Ctrl+Alt+Shift+F toggles fullscreen.");
+        const auto gameHelp=QString("Click the video to lock the cursor. %1 unlocks it and keeps your controls.").arg(kViewerUnlock.keys);
+        gameMouseMode_->setToolTip(gameHelp);gameMouseMode_->setAccessibleDescription(gameHelp);
         layout->insertWidget(layout->indexOf(selection)+1,gameMouseMode_);
         auto* gameHint=new QLabel(this);
         gameHint->setObjectName("gameMouseHint");gameHint->setTextFormat(Qt::PlainText);gameHint->setWordWrap(true);
@@ -192,6 +194,7 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
             auto* row=new QHBoxLayout;row->setSpacing(8);
             addShortcut(row,binding,name,true);shortcutLayout->addLayout(row);
         };
+        shortcut(kViewerUnlock,"unlockMouseShortcut");
         shortcut(kViewerFullscreen,"fullscreenShortcut");
         shortcut(kViewerRelease,"releaseControlShortcut");
         layout->insertWidget(layout->indexOf(gameHint)+1,shortcuts);
@@ -201,11 +204,13 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
             auto* row=new QHBoxLayout;row->setSpacing(12);body->addLayout(row);
             row->addWidget(selection);row->addWidget(gameMouseMode_);
             auto* line=new QFrame;line->setObjectName("SettingsDivider");line->setFixedHeight(1);body->addWidget(line);
+            auto* unlock=new QHBoxLayout;unlock->setSpacing(6);body->addLayout(unlock);
+            addShortcut(unlock,kViewerUnlock,"popupUnlockShortcut",false);
+            auto* relock=new QLabel("Click the video to lock again.");relock->setObjectName("InputShortcutAction");
+            unlock->addStretch();unlock->addWidget(relock);
             auto* hints=new QHBoxLayout;hints->setSpacing(6);body->addLayout(hints);
             addShortcut(hints,kViewerRelease,"popupReleaseShortcut",false);hints->addStretch();
             addShortcut(hints,kViewerFullscreen,"popupFullscreenShortcut",false);
-            gameMouseMode_->setAccessibleDescription(QString("With mouse access, click the video to lock the cursor. %1 releases all control and unlocks the cursor. %2 toggles fullscreen.")
-                .arg(kViewerRelease.keys,kViewerFullscreen.keys));
             viewerMenu_->setContent(content);
         }
         connect(gameMouseMode_,&QCheckBox::toggled,this,[this](bool enabled){
@@ -276,7 +281,7 @@ void RoomGamepadControl::RequestControl(uint8_t capability) {
 void RoomGamepadControl::SetVideo(VideoFrameWidget* video) {
     video_=video;
     video_->inputCaptureFailed=[this](const QString& message){Toast::show(window(),message);};
-    video_->gameMouseCaptureStarted=[this]{Toast::show(window(),"Mouse captured. Ctrl+Alt+Shift+Q releases control. Ctrl+Alt+Shift+F toggles fullscreen.",6500);};
+    video_->gameMouseCaptureStarted=[this]{Toast::show(window(),QString("Mouse locked. Press %1 to unlock.").arg(kViewerUnlock.keys),5000);};
     if(gameMouseMode_)video_->setGameMouseMode(gameMouseMode_->isChecked());
     video_->setRemoteInputHandler([this](const auto& value) {
         if(value.kind==RemoteInputKind::ReleaseControl) {Revoke();return;}
@@ -330,17 +335,21 @@ void RoomGamepadControl::Revoke(const QString& explanation) {
     if (auto port = port_()) {for(const auto& state:port->Read())blockedPermission_=std::max(blockedPermission_,state.permission);port->Revoke();}
     const QSignalBlocker blocker(consent_); consent_->setChecked(false);
 }
-void RoomGamepadControl::PauseInput() {
-    inputPaused_->store(true);
-    // Release only input this viewer actually held, under its original grant.
-    // A focus change is not a request to withdraw the host's permission.
-    if(auto port=port_())for(auto& [id,held]:heldInput_) {
+void RoomGamepadControl::ReleaseHeldDesktopInput(uint8_t caps) {
+    const auto port=port_();
+    for(auto it=heldInput_.begin();it!=heldInput_.end();) {
+        auto& held=it->second;
+        if(!(caps & (held.first.kind==input::Kind::Key ? input::Keyboard : input::Mouse))){++it;continue;}
         held.first.down=false;
-        if(!port->SubmitIfCurrent(requestedPeer_,held.second,held.first)) {
+        if(port && !port->SubmitIfCurrent(requestedPeer_,held.second,held.first)) {
             port->RevokeIfCurrent(requestedPeer_,held.second);
         }
+        it=heldInput_.erase(it);
     }
-    heldInput_.clear();
+}
+void RoomGamepadControl::PauseInput() {
+    inputPaused_->store(true);
+    ReleaseHeldDesktopInput(input::Mouse|input::Keyboard);
     capturingDesktop_=false;
     if(video_)video_->setControlCapture(false,false,false);
 }
@@ -348,9 +357,25 @@ bool RoomGamepadControl::eventFilter(QObject* watched, QEvent* event) {
     if(host_)return QWidget::eventFilter(watched,event);
     const auto* widget=qobject_cast<QWidget*>(watched);
     if(widget && (widget==window() || window()->isAncestorOf(widget)) &&
-        (event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress)) {
+        (event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress || event->type()==QEvent::KeyRelease)) {
         const auto* key=static_cast<QKeyEvent*>(event);
-        if(key->key()==Qt::Key_Q && (key->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier))==
+        if(key->key()==Qt::Key_F1) {
+            const bool press=event->type()==QEvent::KeyPress, up=event->type()==QEvent::KeyRelease;
+            // The release and repeats still belong to this shortcut after unlocking,
+            // even if Shift was released first. A fresh press starts a new sequence.
+            if(press && !key->isAutoRepeat())swallowUnlockKey_=false;
+            if(swallowUnlockKey_ || (!up && video_ && video_->gameMouseCaptured() && key->modifiers()==Qt::ShiftModifier)) {
+                if(press && !key->isAutoRepeat()) {
+                    swallowUnlockKey_=true;
+                    video_->releaseGameMouse();
+                    ReleaseHeldDesktopInput(input::Mouse);
+                    Toast::show(window(),"Mouse unlocked. Click the video to lock it again.");
+                }
+                if(up && !key->isAutoRepeat())swallowUnlockKey_=false;
+                event->accept();return true;
+            }
+        }
+        if(event->type()!=QEvent::KeyRelease && key->key()==Qt::Key_Q && (key->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier))==
             (Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier)) {
             if(event->type()==QEvent::KeyPress && !key->isAutoRepeat())Revoke();
             event->accept();return true;
@@ -569,7 +594,7 @@ void RoomGamepadControl::Tick() {
         status_->hide();
         const auto mouseState=!gameMouseMode_->isChecked()?QString("Lock the cursor for 3D camera control."):
             !(granted&input::Mouse)?QString("Request mouse access, then click the video."):
-            video_ && video_->gameMouseCaptured()?QString("Cursor locked. Release control to unlock."):
+            video_ && video_->gameMouseCaptured()?QString("Cursor locked. Press %1 to unlock.").arg(kViewerUnlock.keys):
             QString("Click the video to hide and lock the cursor.");
         const auto controlHint=granted && !videoAvailable_->load()?QString("Remote control paused until video resumes."):
             granted && inputPaused_->load()?QString("Remote control paused. Click the video to resume."):mouseState;

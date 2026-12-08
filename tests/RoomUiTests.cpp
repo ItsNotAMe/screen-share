@@ -656,6 +656,74 @@ FramePresentationFactory InputProofPresentation() {
     return {};
 #endif
 }
+// Run on the Windows Qt platform so the cursor is actually confined and freed.
+void GameMouseUnlockScenario() {
+    using namespace screenshare::input;
+    auto evidence=std::make_shared<DesktopInputEvidence>();
+    auto pad=std::make_shared<RecordingGamepadSink>();
+    auto target=std::make_shared<DesktopTargetState>();
+    DesktopTarget geometry{1,0,0,0,0,320,180};
+    auto generation=target->Publish(geometry);
+    auto sink=std::make_shared<DesktopSink>(target,pad,[&](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(evidence);});
+    Service host(true,sink);auto viewer=std::make_shared<Service>(false);
+    host.Bind("viewer","unlock",true);viewer->Bind("host","unlock",true);
+    RoomStatus room;room.phase=RoomPhase::Active;room.members={{"host","Host",true},{"viewer","Viewer",false}};
+    QWidget window;QVBoxLayout body(&window);
+    VideoFrameWidget video(&window,[]{return std::make_unique<RecordingInputPresentation>();});body.addWidget(&video);
+    std::atomic<uint16_t> buttons{1};
+    RoomGamepadControl controls(false,[&]{return viewer;},[&]{return room;},&window,
+        []{return std::vector<screenshare::ViewerGamepadDevice>{{"pad","Test controller"}};},
+        [&](auto)->std::optional<screenshare::RemoteGamepadState>{screenshare::RemoteGamepadState p;p.buttons=buttons.load();return p;});
+    controls.SetVideo(&video);controls.setGameMouse(true);controls.hide();
+    window.resize(400,240);window.show();window.activateWindow();
+    QTimer tick;QObject::connect(&tick,&QTimer::timeout,[&] {
+        target->Touch(geometry);
+        for(const auto& p:host.Drain("viewer",true,true))viewer->Receive("host",p.reliable,p.bytes);
+        for(const auto& p:viewer->Drain("host",true,true))host.Receive("viewer",p.reliable,p.bytes);
+        screenshare::Nv12VideoFrame frame;frame.width=320;frame.height=180;frame.nv12.resize(320*180*3/2);
+        frame.inputMapping={generation,320,180,0,0,320,180};video.setVideoFrame(std::move(frame));
+    });tick.start(16);
+    auto* surface=video.findChild<QWidget*>("D3DVideoSurface");Check(surface);
+    auto mouse=[&](QEvent::Type type,Qt::MouseButton button) {
+        auto point=QPointF(surface->rect().center());
+        QMouseEvent e(type,point,point,button,type==QEvent::MouseButtonPress?button:Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(surface,&e);
+    };
+    auto click=[&]{mouse(QEvent::MouseButtonPress,Qt::LeftButton);mouse(QEvent::MouseButtonRelease,Qt::LeftButton);};
+    auto key=[&](QEvent::Type type,int code,Qt::KeyboardModifiers mods,bool repeat=false){
+        const auto f1=code==Qt::Key_F1;
+        QKeyEvent event(type,code,mods,f1?0x3b:0x11,f1?VK_F1:'W',0,{},repeat);QApplication::sendEvent(surface,&event);
+    };
+    Wait([&]{return video.presentedInputMapping().Valid() && viewer->Read().front().ready;});
+    for(const uint8_t caps:{uint8_t(Mouse|Keyboard|Gamepad),uint8_t(Mouse)}) {
+        Check(host.Grant("viewer",caps));
+        Wait([&]{return viewer->Read().front().granted==caps && video.hasMouseTracking();});
+        const auto epoch=viewer->Read().front().permission;
+        const auto ups=evidence->buttonUps.load(), keys=evidence->keys.load();
+        click();Check(video.gameMouseCaptured());
+        const auto before=evidence->applied.load();
+        mouse(QEvent::MouseButtonPress,Qt::RightButton);Wait([&]{return evidence->applied>before;});
+        if(caps&Keyboard)key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier);
+        key(QEvent::KeyPress,Qt::Key_F1,Qt::ShiftModifier);
+        Check(!video.gameMouseCaptured() && controls.gameMouse());
+        key(QEvent::KeyPress,Qt::Key_F1,Qt::NoModifier,true);
+        key(QEvent::KeyRelease,Qt::Key_F1,Qt::NoModifier);
+        mouse(QEvent::MouseButtonRelease,Qt::RightButton);
+        Wait([&]{return evidence->buttonUps==ups+1;});
+        if(caps&Keyboard){
+            Check(evidence->keyUps==0);key(QEvent::KeyRelease,Qt::Key_W,Qt::NoModifier);
+            // With the cursor free the same chord belongs to the game.
+            key(QEvent::KeyPress,Qt::Key_F1,Qt::ShiftModifier);key(QEvent::KeyRelease,Qt::Key_F1,Qt::NoModifier);
+            buttons=2;Wait([&]{return pad->buttons==2 && evidence->keys==keys+4;});
+        }
+        click();Check(video.gameMouseCaptured());
+        mouse(QEvent::MouseButtonPress,Qt::RightButton);mouse(QEvent::MouseButtonRelease,Qt::RightButton);
+        Wait([&]{return evidence->buttonUps==ups+2;}); // Neither capture click fired in the game.
+        for(auto state:{host.Read().front(),viewer->Read().front()})Check(state.granted==caps && state.permission==epoch);
+        host.Revoke();Wait([&]{return !video.gameMouseCaptured() && !video.hasMouseTracking() && !viewer->Read().front().granted;});
+        click();Check(!video.gameMouseCaptured());
+    }
+}
 void ControllerLagKeepsPermission() {
     using namespace screenshare::input;
     auto sink=std::make_shared<RecordingGamepadSink>();
@@ -3105,7 +3173,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto* gameMouse=viewerMenu->findChild<QCheckBox*>("gameMouseMode");Check(gameMouse && gameMouse->isVisible() && gameMouse->isEnabled());
     // The exit chord must be readable before a first-time viewer enables Game mouse or has any input grant.
     Check(!gameMouse->isChecked());
-    for(const auto& [widget,keys]:{std::pair{"popupReleaseShortcut","Ctrl+Alt+Shift+Q"},std::pair{"popupFullscreenShortcut","Ctrl+Alt+Shift+F"}}){
+    for(const auto& [widget,keys]:{std::pair{"popupUnlockShortcut","Shift+F1"},std::pair{"popupReleaseShortcut","Ctrl+Alt+Shift+Q"},std::pair{"popupFullscreenShortcut","Ctrl+Alt+Shift+F"}}){
         auto* hint=viewerMenu->findChild<QLabel*>(widget);
         Check(hint && hint->isVisible() && hint->text()==keys && hint->accessibleName().contains(keys));
         Check(viewerMenu->rect().contains(QRect(hint->mapTo(viewerMenu,QPoint()),hint->size())) &&
@@ -3291,6 +3359,10 @@ int main(int argc, char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs); // Deterministic file-picker interaction in UI proofs.
     QApplication application(argc, argv); application.setQuitOnLastWindowClosed(false);
     QApplication::setStyle("Fusion");
+    if(argc==2 && std::string(argv[1])=="--game-mouse-unlock") {
+        try { GameMouseUnlockScenario();std::cout<<"Game mouse unlock and recapture passed\n";return 0; }
+        catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
+    }
     if(argc==2 && std::string(argv[1])=="--source-picker-wheel") {
         try { SourcePickerWheelScenario();std::cout<<"{\"passed\":true,\"source_picker_wheel\":true}\n";return 0; }
         catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

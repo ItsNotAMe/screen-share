@@ -41,6 +41,7 @@ private:
     void RequestControl(uint8_t capability);
     void RespondToRequest(const QString& peer, uint8_t capability, bool allow);
     void PauseInput();
+    void ReleaseHeldDesktopInput(uint8_t caps);
     std::shared_ptr<std::atomic_bool> inputPaused_ = std::make_shared<std::atomic_bool>(false);
     bool videoAllowed_ = true;
     std::shared_ptr<std::atomic_bool> videoAvailable_ = std::make_shared<std::atomic_bool>(false);
@@ -49,6 +50,7 @@ private:
     QHash<QString,QWidget*> peerCards_;
     bool host_, armed_ = false, capturingDesktop_ = false;
     bool keyboardNavigation_ = false;
+    bool swallowUnlockKey_ = false;
     std::string requestedPeer_;
     uint64_t requestPermission_ = 0, blockedPermission_ = 0;
     std::shared_ptr<std::atomic<std::shared_ptr<const std::string>>> selectedDevice_ = std::make_shared<std::atomic<std::shared_ptr<const std::string>>>();
