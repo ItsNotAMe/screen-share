@@ -27,6 +27,20 @@
 #endif
 
 using namespace screenshare;
+namespace {
+struct ViewerShortcut { const char* label; const char* keys; const char* explanation; };
+constexpr ViewerShortcut kViewerFullscreen{"Fullscreen","Ctrl+Alt+Shift+F","Toggle fullscreen without sending this shortcut to the game."};
+constexpr ViewerShortcut kViewerRelease{"Unlock and release all","Ctrl+Alt+Shift+Q","Release all remote control and unlock the mouse."};
+
+void addShortcut(QHBoxLayout* row,const ViewerShortcut& shortcut,const char* keyName,bool stretch){
+    auto* caption=new QLabel(shortcut.label);caption->setObjectName("InputShortcutAction");caption->setWordWrap(stretch);
+    auto* key=new QLabel(shortcut.keys);key->setObjectName(keyName);key->setProperty("controlShortcutKey",true);
+    key->setAlignment(Qt::AlignCenter);key->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);
+    key->setAccessibleName(QString("%1: %2").arg(shortcut.label,shortcut.keys));
+    caption->setToolTip(shortcut.explanation);key->setToolTip(shortcut.explanation);
+    row->addWidget(caption,stretch?1:0);row->addWidget(key);
+}
+}
 RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<input::Port>()> port,
     std::function<v2::RoomStatus()> room, QWidget* parent, Devices devices, Read read, bool sharedViewer)
     : QWidget(parent), host_(host), port_(std::move(port)), room_(std::move(room)), read_(std::move(read)) {
@@ -174,23 +188,25 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
         auto* shortcutLayout=new QVBoxLayout(shortcuts);shortcutLayout->setContentsMargins(0,0,0,0);shortcutLayout->setSpacing(6);
         auto* divider=new QFrame(shortcuts);divider->setObjectName("SettingsDivider");divider->setFixedHeight(1);shortcutLayout->addWidget(divider);
         auto* shortcutTitle=new QLabel("Keyboard shortcuts",shortcuts);shortcutTitle->setObjectName("InputShortcutsTitle");shortcutLayout->addWidget(shortcutTitle);
-        auto shortcut=[&](const char* action,const char* keys,const char* name,const char* explanation) {
+        auto shortcut=[&](const ViewerShortcut& binding,const char* name) {
             auto* row=new QHBoxLayout;row->setSpacing(8);
-            auto* caption=new QLabel(action,shortcuts);caption->setObjectName("InputShortcutAction");caption->setWordWrap(true);
-            auto* key=new QLabel(keys,shortcuts);key->setObjectName(name);key->setProperty("controlShortcutKey",true);
-            key->setTextFormat(Qt::PlainText);key->setAlignment(Qt::AlignCenter);
-            key->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);
-            key->setAccessibleName(QString("%1: %2").arg(action,keys));
-            caption->setToolTip(explanation);key->setToolTip(explanation);
-            row->addWidget(caption,1);row->addWidget(key);shortcutLayout->addLayout(row);
+            addShortcut(row,binding,name,true);shortcutLayout->addLayout(row);
         };
-        shortcut("Fullscreen","Ctrl+Alt+Shift+F","fullscreenShortcut","Toggle fullscreen without sending this shortcut to the game.");
-        shortcut("Release all","Ctrl+Alt+Shift+Q","releaseControlShortcut","Release all remote control and unlock the mouse.");
+        shortcut(kViewerFullscreen,"fullscreenShortcut");
+        shortcut(kViewerRelease,"releaseControlShortcut");
         layout->insertWidget(layout->indexOf(gameHint)+1,shortcuts);
         if(sharedViewer){
             viewerMenu_=new RoomInputMenu(this);viewerMenu_->setObjectName("sharedViewerInputMenu");
-            auto* content=new QWidget;auto* row=new QHBoxLayout(content);row->setContentsMargins(8,6,8,6);row->setSpacing(12);
-            row->addWidget(selection);row->addWidget(gameMouseMode_);viewerMenu_->setContent(content);
+            auto* content=new QWidget;auto* body=new QVBoxLayout(content);body->setContentsMargins(8,6,8,8);body->setSpacing(6);
+            auto* row=new QHBoxLayout;row->setSpacing(12);body->addLayout(row);
+            row->addWidget(selection);row->addWidget(gameMouseMode_);
+            auto* line=new QFrame;line->setObjectName("SettingsDivider");line->setFixedHeight(1);body->addWidget(line);
+            auto* hints=new QHBoxLayout;hints->setSpacing(6);body->addLayout(hints);
+            addShortcut(hints,kViewerRelease,"popupReleaseShortcut",false);hints->addStretch();
+            addShortcut(hints,kViewerFullscreen,"popupFullscreenShortcut",false);
+            gameMouseMode_->setAccessibleDescription(QString("With mouse access, click the video to lock the cursor. %1 releases all control and unlocks the cursor. %2 toggles fullscreen.")
+                .arg(kViewerRelease.keys,kViewerFullscreen.keys));
+            viewerMenu_->setContent(content);
         }
         connect(gameMouseMode_,&QCheckBox::toggled,this,[this](bool enabled){
             PauseInput();if(video_)video_->setGameMouseMode(enabled);

@@ -179,7 +179,9 @@ beside the screen picker in a narrow window). Choose **Mouse**, **Keyboard**,
 or **Controller** to request access. Select a pending input to cancel the
 request or an active input to release it. You can turn on **Game mouse** at
 any time. The cursor only locks after the sharer grants mouse access and you
-click the video. The volume slider stays in the room toolbar.
+click the video. The controls menu shows **Ctrl+Alt+Shift+Q** to unlock the
+cursor and release all control, and **Ctrl+Alt+Shift+F** to toggle fullscreen.
+The volume slider stays in the room toolbar.
 
 When someone requests control, the sharer can **Allow** or **Deny** it while
 watching another screen. To give or revoke control directly, click the eye

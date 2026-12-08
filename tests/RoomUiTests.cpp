@@ -3103,7 +3103,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto* canvas=media(*casey,false)->findChild<QWidget*>("roomVideo");const auto originalSize=canvas->size();
     controls->click();Check(viewerMenu->isVisible() && canvas->size()==originalSize);
     auto* gameMouse=viewerMenu->findChild<QCheckBox*>("gameMouseMode");Check(gameMouse && gameMouse->isVisible() && gameMouse->isEnabled());
+    // The exit chord must be readable before a first-time viewer enables Game mouse or has any input grant.
+    Check(!gameMouse->isChecked());
+    for(const auto& [widget,keys]:{std::pair{"popupReleaseShortcut","Ctrl+Alt+Shift+Q"},std::pair{"popupFullscreenShortcut","Ctrl+Alt+Shift+F"}}){
+        auto* hint=viewerMenu->findChild<QLabel*>(widget);
+        Check(hint && hint->isVisible() && hint->text()==keys && hint->accessibleName().contains(keys));
+        Check(viewerMenu->rect().contains(QRect(hint->mapTo(viewerMenu,QPoint()),hint->size())) &&
+            hint->contentsRect().width()>=hint->fontMetrics().horizontalAdvance(hint->text()));
+    }
+    const auto menuSize=viewerMenu->size();
     gameMouse->setChecked(true);
+    Check(viewerMenu->size()==menuSize && canvas->size()==originalSize);
     if(!previews.isEmpty())Check(viewerMenu->grab().save(QDir(previews).filePath("shared-room-input-controls.png")));
     auto* requestPad=media(*casey,false)->findChild<QToolButton*>("selectControllerInput");
     Wait([&]{return requestPad && requestPad->isVisible() && requestPad->isEnabled();});
