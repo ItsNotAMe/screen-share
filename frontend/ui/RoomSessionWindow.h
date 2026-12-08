@@ -3,6 +3,7 @@
 #include "ui/RoomGamepadControl.h"
 #include "render/FramePresentationBackend.h"
 #include "ui/CapturePreviewImage.h"
+#include <QPointer>
 #include <QWidget>
 class QLabel;
 class QLineEdit;
@@ -15,6 +16,7 @@ class RoomProfile;
 class RoomGamepadControl;
 class QBoxLayout;
 class QThread;
+class Toast;
 
 class RoomSessionWindow final : public QWidget {
 public:
@@ -87,6 +89,8 @@ private:
     bool roomWasActive_ = false;
     bool closing_ = false, streamFullscreen_ = false, swallowEscapeRelease_ = false;
     bool swallowFullscreenRelease_ = false;
+    bool fullscreenEscHintShown_ = false;
+    QPointer<Toast> fullscreenNotice_;
     QPushButton* fullscreenButton_ = nullptr;
     std::function<void()> exitFullscreen_;
     uint64_t profileNicknameEdit_ = 0;

@@ -910,6 +910,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         qApp->installEventFilter(this);
         exitFullscreen_=[this,pages,dashboard,primary,previousState]{
             if(!streamFullscreen_)return;streamFullscreen_=false;
+            if(fullscreenNotice_)fullscreenNotice_->close();
             primary->addWidget(video_,1);video_->setCornerRadius(8);pages->setCurrentWidget(dashboard);video_->show();
             auto* shell=window();if(auto* app=dynamic_cast<AppShellWindow*>(shell))app->setChromeVisible(true);
             if (fullscreenChanged) fullscreenChanged(false);
@@ -917,11 +918,12 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         };
         connect(fullscreen,&QPushButton::clicked,this,[this,pages,cinema,cinemaLayout,previousState]{
             if(streamFullscreen_){exitFullscreen_();return;}
+            fullscreenEscHintShown_=false;
             *previousState=window()->windowState();streamFullscreen_=true;video_->setCornerRadius(0);cinemaLayout->addWidget(video_);pages->setCurrentWidget(cinema);video_->show();
             if(auto* app=dynamic_cast<AppShellWindow*>(window()))app->setChromeVisible(false);
             if (fullscreenChanged) fullscreenChanged(true);
             window()->showFullScreen();video_->setFocus();
-            Toast::show(window(),"Fullscreen. Ctrl+Alt+Shift+F exits fullscreen. Ctrl+Alt+Shift+Q releases control.",6500);
+            fullscreenNotice_=Toast::show(window(),"Fullscreen. Ctrl+Alt+Shift+F exits fullscreen. Ctrl+Alt+Shift+Q releases control.",6500);
         });
         auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escape,&QShortcut::activated,this,[this]{if(streamFullscreen_)exitFullscreen_();});
         if(config.room.sharedStream)controlsScroll->hide();
@@ -1055,6 +1057,10 @@ bool RoomSessionWindow::eventFilter(QObject* watched,QEvent* event) {
             if(event->type()==QEvent::KeyRelease && swallowEscapeRelease_){swallowEscapeRelease_=false;event->accept();return true;}
             if(video_->capturesKeyboard() && (widget==video_ || video_->isAncestorOf(widget))) {
                 if(event->type()==QEvent::ShortcutOverride) {event->accept();return true;}
+                if(streamFullscreen_ && !fullscreenEscHintShown_ && event->type()==QEvent::KeyPress && !key->isAutoRepeat()) {
+                    fullscreenEscHintShown_=true;
+                    fullscreenNotice_=Toast::show(window(),"Exit fullscreen · Ctrl+Alt+Shift+F",4000);
+                }
                 return false;
             }
             if(streamFullscreen_){

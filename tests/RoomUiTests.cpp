@@ -2516,7 +2516,68 @@ void ControllerScenario(const std::string& origin, bool physicalReader = false) 
     viewer.session().stop(); host.session().stop();
     Wait([&] { return !viewer.session().running() && !host.session().running(); });
 }
-void DesktopInputScenario(const std::string& origin) {
+void FullscreenEscapeScenario(RoomSessionWindow& host,RoomSessionWindow& viewer,VideoFrameWidget* video,
+    const std::shared_ptr<DesktopInputEvidence>& evidence) {
+    Wait([&]{for(const auto& peer:host.session().input()->Read())if(peer.ready)return true;return false;});
+    Check(host.session().input()->Grant(viewer.session().status().peerId,screenshare::input::Keyboard));
+    Wait([&]{for(const auto& state:viewer.session().input()->Read())if(state.granted==screenshare::input::Keyboard)return true;return false;});
+    Wait([&]{return viewer.findChild<QToolButton*>("selectKeyboardInput")->property("granted").toBool();});
+    auto* surface=video->findChild<QWidget*>("D3DVideoSurface");Check(surface);
+    viewer.activateWindow();Wait([&]{return QApplication::activeWindow()==&viewer;});
+    const QPointF center(surface->rect().center());
+    QMouseEvent keyboardFocus(QEvent::MouseButtonPress,center,center,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(surface,&keyboardFocus);
+    Check(QApplication::focusWidget()==surface);
+    const auto keyboardBefore=evidence->keys.load();
+    QKeyEvent keyboardPress(QEvent::KeyPress,Qt::Key_B,Qt::NoModifier,0x30,0x42,0);QApplication::sendEvent(surface,&keyboardPress);
+    Wait([&]{return evidence->keys>keyboardBefore;});
+    auto exitHint=[&]() -> QWidget* {
+        for(auto* label:viewer.findChildren<QLabel*>("ToastText"))
+            if(label->isVisible() && label->text()=="Exit fullscreen · Ctrl+Alt+Shift+F")return label->window();
+        return nullptr;
+    };
+    auto escape=[&](QWidget* recipient,QEvent::Type type,bool repeat=false) {
+        QKeyEvent key(type,Qt::Key_Escape,Qt::NoModifier,0x01,VK_ESCAPE,0,{},repeat);
+        QApplication::sendEvent(recipient,&key);
+    };
+    auto forwardEscape=[&](QWidget* recipient) {
+        const auto downs=evidence->escapeDowns.load(),ups=evidence->escapeUps.load();
+        escape(recipient,QEvent::KeyPress);escape(recipient,QEvent::KeyRelease);
+        Wait([&]{return evidence->escapeDowns==downs+1 && evidence->escapeUps==ups+1;});
+    };
+    forwardEscape(surface);Check(!exitHint()); // Windowed keyboard control.
+    auto* full=viewer.findChild<QPushButton*>("sessionFullscreen");
+    for(auto* recipient:{static_cast<QWidget*>(video),surface}) {
+        full->click();Check(viewer.isFullScreen() && !exitHint());
+        escape(recipient,QEvent::ShortcutOverride);Check(!exitHint());
+        // A key held before entering fullscreen may already be repeating.
+        const auto downs=evidence->escapeDowns.load(),ups=evidence->escapeUps.load();
+        escape(recipient,QEvent::KeyPress,true);escape(recipient,QEvent::KeyRelease);
+        Wait([&]{return evidence->escapeDowns==downs+1 && evidence->escapeUps==ups+1;});Check(!exitHint());
+        forwardEscape(recipient);
+        auto* first=exitHint();Check(first && viewer.isFullScreen());
+        forwardEscape(recipient);Check(exitHint()==first && viewer.isFullScreen());
+        if(recipient==video){
+            Wait([&]{return !exitHint();}); // Let the transient hint expire naturally.
+            forwardEscape(surface);Check(!exitHint() && viewer.isFullScreen());
+        }
+        QKeyEvent exitGameFull(QEvent::KeyPress,Qt::Key_F,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier,0x21,0x46,0);
+        QApplication::sendEvent(surface,&exitGameFull);Check(!viewer.isFullScreen() && !exitHint());
+        QKeyEvent releaseFull(QEvent::KeyRelease,Qt::Key_F,Qt::NoModifier,0x21,0x46,0);QApplication::sendEvent(surface,&releaseFull);
+    }
+    if(const auto output=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");!output.isEmpty()) {
+        auto* mode=viewer.findChild<QCheckBox*>("gameMouseMode");Check(mode);mode->setChecked(true);
+        QCoreApplication::processEvents();Check(viewer.grab().save(QDir(output).filePath("viewer-game-mouse.png")));
+        mode->setChecked(false);
+    }
+    QKeyEvent releaseControlKey(QEvent::KeyPress,Qt::Key_Q,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier,0x10,0x51,0);
+    QApplication::sendEvent(surface,&releaseControlKey);
+    Wait([&]{return !viewer.session().input()->Read().front().granted && !host.session().input()->Read().front().granted;});
+    Wait([&]{return !video->capturesKeyboard();});
+    full->click();Check(viewer.isFullScreen());
+    escape(surface,QEvent::KeyPress);escape(surface,QEvent::KeyRelease);
+    Check(!viewer.isFullScreen() && !exitHint());
+}
+void DesktopInputScenario(const std::string& origin,bool fullscreenOnly=false) {
     auto target=std::make_shared<screenshare::input::DesktopTargetState>();
     auto evidence=std::make_shared<DesktopInputEvidence>();
     RoomSessionConfig config;config.room.origin=origin;config.room.host=true;config.room.name="Mapped input";config.room.nickname="Input host";
@@ -2534,6 +2595,7 @@ void DesktopInputScenario(const std::string& origin) {
     viewer.setAttribute(Qt::WA_ShowWithoutActivating);viewer.show();
     auto* video=dynamic_cast<VideoFrameWidget*>(viewer.findChild<QWidget*>("roomVideo"));Check(video!=nullptr);
     Wait([&]{return video->presentedInputMapping().Valid();});
+    if(fullscreenOnly){FullscreenEscapeScenario(host,viewer,video,evidence);return;}
     const auto original=video->presentedInputMapping();Check(original.width==640 && original.height==480);
     auto* viewerCaps=viewer.findChild<QComboBox*>("inputCapabilities");auto* hostCaps=host.findChild<QComboBox*>("inputCapabilities");
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
@@ -2783,36 +2845,7 @@ void DesktopInputScenario(const std::string& origin) {
     Check(viewer.findChild<QCheckBox*>("controllerConsent")->isChecked());
     QEvent resume(QEvent::WindowActivate);QApplication::sendEvent(&viewer,&resume);
 #ifndef SCREENSHARE_WINDOWS_UI_PROOF
-    Check(host.session().input()->Grant(viewer.session().status().peerId,screenshare::input::Keyboard));
-    Wait([&]{for(const auto& state:viewer.session().input()->Read())if(state.granted==screenshare::input::Keyboard)return true;return false;});
-    Wait([&]{return viewer.findChild<QToolButton*>("selectKeyboardInput")->property("granted").toBool();});
-    auto* surface=video->findChild<QWidget*>("D3DVideoSurface");Check(surface);
-    viewer.activateWindow();Wait([&]{return QApplication::activeWindow()==&viewer && surface->focusPolicy()==Qt::StrongFocus;});
-    QMouseEvent keyboardFocus(QEvent::MouseButtonPress,center,center,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(surface,&keyboardFocus);
-    Check(QApplication::focusWidget()==surface);
-    const auto keyboardBefore=evidence->keys.load();
-    QKeyEvent keyboardPress(QEvent::KeyPress,Qt::Key_B,Qt::NoModifier,0x30,0x42,0);QApplication::sendEvent(surface,&keyboardPress);
-    Wait([&]{return evidence->keys>keyboardBefore;});
-    // Escape must reach the game through both preview recipients in fullscreen.
-    auto* full=viewer.findChild<QPushButton*>("sessionFullscreen");full->click();Check(viewer.isFullScreen());
-    for(auto* recipient:{static_cast<QWidget*>(video),surface}) {
-        const auto keys=evidence->keys.load();
-        QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier,0x01,VK_ESCAPE,0);
-        QKeyEvent escapeUp(QEvent::KeyRelease,Qt::Key_Escape,Qt::NoModifier,0x01,VK_ESCAPE,0);
-        QApplication::sendEvent(recipient,&escape);QApplication::sendEvent(recipient,&escapeUp);
-        Wait([&]{return evidence->keys>=keys+2;});Check(viewer.isFullScreen());
-    }
-    QKeyEvent exitGameFull(QEvent::KeyPress,Qt::Key_F,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier,0x21,0x46,0);
-    QApplication::sendEvent(surface,&exitGameFull);Check(!viewer.isFullScreen());
-    QKeyEvent releaseFull(QEvent::KeyRelease,Qt::Key_F,Qt::NoModifier,0x21,0x46,0);QApplication::sendEvent(surface,&releaseFull);
-    if(const auto output=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");!output.isEmpty()) {
-        auto* mode=viewer.findChild<QCheckBox*>("gameMouseMode");Check(mode);mode->setChecked(true);
-        QCoreApplication::processEvents();Check(viewer.grab().save(QDir(output).filePath("viewer-game-mouse.png")));
-        mode->setChecked(false);
-    }
-    QKeyEvent releaseControlKey(QEvent::KeyPress,Qt::Key_Q,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier,0x10,0x51,0);
-    QApplication::sendEvent(surface,&releaseControlKey);
-    Wait([&]{return !viewer.session().input()->Read().front().granted && !host.session().input()->Read().front().granted;});
+    FullscreenEscapeScenario(host,viewer,video,evidence);
 #endif
     host.revokeControl();Wait([&]{return !viewer.findChild<QCheckBox*>("controllerConsent")->isChecked();});
     // Backend rejection arrives after a locally accepted host click. Keep its
@@ -3398,7 +3431,7 @@ int main(int argc, char** argv) {
         HostPreviewQuality();
         WindowPlacementChecks();
         RoomEndNoticePolicyChecks();
-        Check(argc == 2 || (argc == 3 && (std::string(argv[2]) == "admission-feedback" || std::string(argv[2]) == "viewer-removal" || std::string(argv[2]) == "mutation-ack-delay" || std::string(argv[2]) == "controllers" || std::string(argv[2]) == "controllers-physical" || std::string(argv[2]) == "desktop-input" || std::string(argv[2]) == "native-resolution" || std::string(argv[2]) == "source-switch")));
+        Check(argc == 2 || (argc == 3 && (std::string(argv[2]) == "admission-feedback" || std::string(argv[2]) == "viewer-removal" || std::string(argv[2]) == "mutation-ack-delay" || std::string(argv[2]) == "controllers" || std::string(argv[2]) == "controllers-physical" || std::string(argv[2]) == "desktop-input" || std::string(argv[2]) == "fullscreen-escape" || std::string(argv[2]) == "native-resolution" || std::string(argv[2]) == "source-switch")));
         if(argc==2 || (argc==3 && std::string(argv[2])=="admission-feedback")) {
             DirectoryStateScenario();DirectoryAvailabilityScenario();ReportExportScenario();SourcePickerSearchScenario();SourcePickerWheelScenario();AdmissionFeedbackScenario();
         }
@@ -3416,6 +3449,9 @@ int main(int argc, char** argv) {
             const auto samples=SourceSwitchScenario(argv[1]);
             const QJsonObject metrics{{"passed",true},{"source_close_two_viewers",true},{"preview_ownership",true},{"steadyShare",samples}};
             std::cout<<QJsonDocument(metrics).toJson(QJsonDocument::Compact).constData()<<'\n';
+        }
+        else if(argc==3 && std::string(argv[2])=="fullscreen-escape") {
+            DesktopInputScenario(argv[1],true);std::cout<<"{\"passed\":true,\"fullscreen_escape\":true}\n";
         }
         else if(argc==3 && std::string(argv[2])=="desktop-input") {
             MediaFailureCleanup(argv[1]);

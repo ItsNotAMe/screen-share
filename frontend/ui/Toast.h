@@ -11,8 +11,8 @@ class QLabel;
 class Toast final : public QWidget {
 public:
     // Shows a transient notice centered near the bottom of `host`. The Toast owns
-    // its own lifetime (deletes itself once it has faded out).
-    static void show(QWidget* host, const QString& message, int visibleMs = 3200);
+    // its own lifetime. A caller that needs to dismiss it early can keep a QPointer.
+    static Toast* show(QWidget* host, const QString& message, int visibleMs = 3200);
 
 private:
     Toast(QWidget* host, const QString& message, int visibleMs);

@@ -321,9 +321,13 @@ remain unprefixed. It does not inject physical input or qualify a specific game.
 Game-input regressions cover relative wire payloads, accumulation instead of
 replacement of motion samples, generation isolation, permission removal,
 Escape/Tab routing and relative Windows payloads without absolute flags. The
-recording desktop UI scenario forwards Escape press/release in fullscreen through
-both video recipients, exits using Ctrl+Alt+Shift+F and releases control with
-Ctrl+Alt+Shift+Q. These do not establish hardware mouse sampling or game delivery.
+recording desktop UI scenario checks that the host receives Escape presses and
+releases through both video recipients. The exit hint appears on the first press
+in each fullscreen session with keyboard control, expires, and stays hidden on
+subsequent presses. The test also exits using Ctrl+Alt+Shift+F and releases control
+with Ctrl+Alt+Shift+Q. To run just the fullscreen case with Windows capture,
+use `node signaling-worker/tests/run-native-service.mjs build/release/RoomUiWindowsTests.exe build/fullscreen-escape windows-media fullscreen-escape`.
+These checks do not establish hardware mouse sampling or game delivery.
 `VideoFrameInputTests --game-mouse` with `QT_QPA_PLATFORM=windows` also checks
 native registration/confinement at the video centre (including resize), the consumed capture click, relative buttons and
 wheel, a hidden cursor across grant updates, and unlocking on permission removal,

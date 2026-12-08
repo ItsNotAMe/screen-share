@@ -247,8 +247,9 @@ host cursor. Press **Shift+F1** to use your cursor locally. Any held mouse
 buttons are released, and your keyboard and controller permissions stay active.
 Click the video to lock the cursor again. Disable Game mouse for ordinary desktop pointing.
 
-With keyboard control active over the video, Escape opens the game's menu and
-Tab reaches the game. **Ctrl+Alt+Shift+F** toggles viewer fullscreen;
+With keyboard control active over the video, Escape and Tab reach the game.
+The first time you press Escape during each fullscreen session, a brief hint
+also shows how to leave fullscreen. **Ctrl+Alt+Shift+F** toggles viewer fullscreen.
 **Ctrl+Alt+Shift+Q** releases viewer control and unlocks the mouse. Focus loss,
 permission removal, source changes and closing the viewer also unlock it and
 release held input. After a focus change, click the video to capture again.

@@ -12,14 +12,15 @@
 
 #include <algorithm>
 
-void Toast::show(QWidget* host, const QString& message, int visibleMs)
+Toast* Toast::show(QWidget* host, const QString& message, int visibleMs)
 {
     if (host == nullptr) {
-        return;
+        return nullptr;
     }
     for(auto* existing:host->findChildren<QWidget*>("Toast",Qt::FindDirectChildrenOnly)){existing->hide();existing->deleteLater();}
     auto* toast = new Toast(host, message, visibleMs);
     toast->start();
+    return toast;
 }
 
 Toast::Toast(QWidget* host, const QString& message, int visibleMs)
