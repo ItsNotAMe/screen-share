@@ -66,6 +66,7 @@ public:
     void releaseGameMouse();
     std::function<void(const QString&)> inputCaptureFailed;
     std::function<void()> gameMouseCaptureStarted;
+    std::function<void()> gameMouseCaptureEnded;
 
 protected:
     bool event(QEvent* event) override;

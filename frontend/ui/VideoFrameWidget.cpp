@@ -619,6 +619,7 @@ void VideoFrameWidget::releaseGameMouse()
     previousRawMouse_.reset();
     setCursor(controlMouse_?Qt::CrossCursor:Qt::ArrowCursor);
     d3dSurface_->setCursor(controlMouse_?Qt::CrossCursor:Qt::ArrowCursor);
+    if (gameMouseCaptureEnded) gameMouseCaptureEnded();
 }
 
 void VideoFrameWidget::emitRelativeMotion(int x,int y)

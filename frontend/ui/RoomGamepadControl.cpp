@@ -246,7 +246,12 @@ bool RoomGamepadControl::changePeerAccess(const QString& id,uint8_t cap,PeerActi
 }
 RoomGamepadControl::~RoomGamepadControl() {
     qApp->removeEventFilter(this);Revoke();
-    if(video_) {video_->setRemoteInputHandler({});video_->inputCaptureFailed={};video_->gameMouseCaptureStarted={};}
+    if (video_) {
+        video_->setRemoteInputHandler({});
+        video_->inputCaptureFailed = {};
+        video_->gameMouseCaptureStarted = {};
+        video_->gameMouseCaptureEnded = {};
+    }
 }
 void RoomGamepadControl::RequestControl(uint8_t capability) {
     const auto port=port_();const auto peer=peers_->currentData().toString().toStdString();
@@ -282,6 +287,8 @@ void RoomGamepadControl::SetVideo(VideoFrameWidget* video) {
     video_=video;
     video_->inputCaptureFailed=[this](const QString& message){Toast::show(window(),message);};
     video_->gameMouseCaptureStarted=[this]{Toast::show(window(),QString("Mouse locked. Press %1 to unlock.").arg(kViewerUnlock.keys),5000);};
+    // Once the cursor is free, its physical button releases are local.
+    video_->gameMouseCaptureEnded = [this] { ReleaseHeldDesktopInput(input::Mouse); };
     if(gameMouseMode_)video_->setGameMouseMode(gameMouseMode_->isChecked());
     video_->setRemoteInputHandler([this](const auto& value) {
         if(value.kind==RemoteInputKind::ReleaseControl) {Revoke();return;}
@@ -368,7 +375,6 @@ bool RoomGamepadControl::eventFilter(QObject* watched, QEvent* event) {
                 if(press && !key->isAutoRepeat()) {
                     swallowUnlockKey_=true;
                     video_->releaseGameMouse();
-                    ReleaseHeldDesktopInput(input::Mouse);
                     Toast::show(window(),"Mouse unlocked. Click the video to lock it again.");
                 }
                 if(up && !key->isAutoRepeat())swallowUnlockKey_=false;

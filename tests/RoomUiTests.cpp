@@ -2577,6 +2577,39 @@ void FullscreenEscapeScenario(RoomSessionWindow& host,RoomSessionWindow& viewer,
     escape(surface,QEvent::KeyPress);escape(surface,QEvent::KeyRelease);
     Check(!viewer.isFullScreen() && !exitHint());
 }
+void FullscreenMouseButtonScenario(RoomSessionWindow& host, RoomSessionWindow& viewer,
+    VideoFrameWidget& video, const DesktopInputEvidence& evidence) {
+    const auto peer = viewer.session().status().peerId;
+    Check(host.session().input()->Grant(peer, screenshare::input::Mouse));
+    Wait([&]{return viewer.session().input()->Read().front().granted == screenshare::input::Mouse;});
+    const auto permission = viewer.session().input()->Read().front().permission;
+    viewer.inputControls()->setGameMouse(true);
+    auto* surface = video.findChild<QWidget*>("D3DVideoSurface");
+    Check(surface);
+    auto mouse = [&](Qt::MouseButton button, QEvent::Type type) {
+        const QPointF point(surface->rect().center());
+        QMouseEvent event(type, point, point, button, type == QEvent::MouseButtonPress ? button : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    for (bool entering : {true, false}) {
+        Wait([&]{return video.hasFreshFrame() && video.presentedInputMapping().Valid();});
+        mouse(Qt::LeftButton, QEvent::MouseButtonPress);
+        mouse(Qt::LeftButton, QEvent::MouseButtonRelease);
+        Check(video.gameMouseCaptured());
+        const auto downs = evidence.relativeButtonDowns.load(), ups = evidence.buttonUps.load();
+        mouse(Qt::RightButton, QEvent::MouseButtonPress);
+        Wait([&]{return evidence.relativeButtonDowns == downs + 1;});
+        QKeyEvent toggle(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+        QApplication::sendEvent(surface, &toggle);
+        QKeyEvent keyUp(QEvent::KeyRelease, Qt::Key_F, Qt::NoModifier);
+        QApplication::sendEvent(surface, &keyUp);
+        Check(viewer.isFullScreen() == entering && !video.gameMouseCaptured());
+        Wait([&]{return evidence.buttonUps == ups + 1;});
+        mouse(Qt::RightButton, QEvent::MouseButtonRelease);
+        const auto state = viewer.session().input()->Read().front();
+        Check(state.permission == permission && state.granted == screenshare::input::Mouse);
+    }
+}
 void DesktopInputScenario(const std::string& origin,bool fullscreenOnly=false) {
     auto target=std::make_shared<screenshare::input::DesktopTargetState>();
     auto evidence=std::make_shared<DesktopInputEvidence>();
@@ -2595,7 +2628,11 @@ void DesktopInputScenario(const std::string& origin,bool fullscreenOnly=false) {
     viewer.setAttribute(Qt::WA_ShowWithoutActivating);viewer.show();
     auto* video=dynamic_cast<VideoFrameWidget*>(viewer.findChild<QWidget*>("roomVideo"));Check(video!=nullptr);
     Wait([&]{return video->presentedInputMapping().Valid();});
-    if(fullscreenOnly){FullscreenEscapeScenario(host,viewer,video,evidence);return;}
+    if(fullscreenOnly){
+        FullscreenEscapeScenario(host,viewer,video,evidence);
+        if(QApplication::platformName()=="windows")FullscreenMouseButtonScenario(host,viewer,*video,*evidence);
+        return;
+    }
     const auto original=video->presentedInputMapping();Check(original.width==640 && original.height==480);
     auto* viewerCaps=viewer.findChild<QComboBox*>("inputCapabilities");auto* hostCaps=host.findChild<QComboBox*>("inputCapabilities");
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
