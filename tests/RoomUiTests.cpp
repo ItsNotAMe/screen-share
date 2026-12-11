@@ -3588,6 +3588,13 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     QToolButton* pad=nullptr;for(auto* choice:audiencePopup->findChildren<QToolButton*>("audienceCapability"))
         if(choice->property("capability").toUInt()==screenshare::input::Gamepad)pad=choice;
     Wait([&]{return pad && pad->isEnabled() && pad->accessibleName().contains("Give") && pad->accessibleName().contains("Casey");});
+    auto* decline=audiencePopup->findChild<QPushButton*>("denyViewerInput");Check(decline && !decline->isVisible());
+    const auto actionPos=pad->mapToGlobal(QPoint()),popupPos=audiencePopup->pos();const auto popupSize=audiencePopup->size();
+    requestPad->click();
+    Wait([&]{return decline->isVisible() && pad->accessibleName().contains("Allow");});
+    Check(audiencePopup->size()==popupSize && audiencePopup->pos()==popupPos && pad->mapToGlobal(QPoint())==actionPos);
+    decline->click();Wait([&]{return !decline->isVisible() && pad->accessibleName().contains("Give");});
+    Check(audiencePopup->isVisible() && pad->mapToGlobal(QPoint())==actionPos && viewerList->currentRow()==caseyRow);
     pad->click();Wait([&]{return requestPad->property("controlState").toString()=="granted";});
     viewerList->setCurrentRow(1-caseyRow);Wait([&]{return pad->accessibleName().contains("Give") && pad->accessibleName().contains("Alice");});
     viewerList->setCurrentRow(caseyRow);Wait([&]{return pad->accessibleName().contains("Revoke");});

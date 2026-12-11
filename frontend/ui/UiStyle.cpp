@@ -398,6 +398,7 @@ QMenu[roomMenu="true"]::item { padding: 7px 14px; border-radius: 4px; }
 QMenu[roomMenu="true"]::item:selected { background: #254438; }
 QMenu[roomInputPopup="true"] { padding: 1px; }
 QWidget#roomInputMenuBody { background: transparent; color: #edf5f2; }
+QPushButton#denyViewerInput { padding: 1px 8px; }
 QListWidget#roomAudienceNames { background: #151d1a; color: #edf5f2; border: none; }
 QListWidget#roomAudienceNames::item { padding: 2px 7px; border-radius: 4px; }
 QListWidget#roomAudienceNames::item:selected { background: #23463a; color: #b9f4dc; }

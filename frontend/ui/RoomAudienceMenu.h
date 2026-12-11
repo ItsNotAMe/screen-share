@@ -21,15 +21,19 @@ public:
         auto* title=new QLabel("Watching your screen");body->addWidget(title);
         list_=new QListWidget;list_->setObjectName("roomAudienceNames");list_->setAccessibleName(title->text());
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);list_->setFrameShape(QFrame::NoFrame);body->addWidget(list_);
-        label_=new QLabel;label_->setTextFormat(Qt::PlainText);label_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-        body->addWidget(label_);actions_=new QWidget;auto* row=new QHBoxLayout(actions_);row->setContentsMargins(0,0,0,0);row->setSpacing(4);body->addWidget(actions_);
+        header_=new QWidget;auto* header=new QHBoxLayout(header_);header->setContentsMargins(0,0,0,0);body->addWidget(header_);
+        label_=new QLabel;label_->setTextFormat(Qt::PlainText);label_->setWordWrap(true);header->addWidget(label_,1);
+        deny_=new QPushButton;deny_->setObjectName("denyViewerInput");header->addWidget(deny_);
+        // A request can arrive under the pointer. Keep the action buttons
+        // stationary when the reject action appears alongside the heading.
+        const int headerHeight=qMax(26,fontMetrics().height()+8);header->addStrut(headerHeight);deny_->setFixedHeight(headerHeight);
+        actions_=new QWidget;auto* row=new QHBoxLayout(actions_);row->setContentsMargins(0,0,0,0);row->setSpacing(4);body->addWidget(actions_);
         for(int i=0;i<3;++i){
             auto* button=new RoomInputChoice(names_[i],actions_);buttons_[i]=button;
             button->setObjectName("audienceCapability");button->setProperty("capability",int(caps_[i]));button->setIcon(uiIcon(icons_[i]));row->addWidget(button);
             connect(button,&QToolButton::pressed,this,[this,i]{pressedPeer_=peer();pressedAction_=verbs_[i];});
             connect(button,&QToolButton::clicked,this,[this,i]{if(pressedPeer_==peer()&&pressedAction_==verbs_[i])act(caps_[i],pressedAction_);});
         }
-        deny_=new QPushButton;deny_->setObjectName("denyViewerInput");body->addWidget(deny_);
         connect(deny_,&QPushButton::pressed,this,[this]{pressedPeer_=peer();pressedDeny_=denyCap_;});
         connect(deny_,&QPushButton::clicked,this,[this]{if(pressedPeer_==peer() && pressedDeny_==denyCap_)act(denyCap_,Action::Deny);});
         connect(list_,&QListWidget::currentRowChanged,this,[this]{refreshActions();});
@@ -70,7 +74,7 @@ private:
         auto* p=publisher?publisher():nullptr;const auto id=peer(),name=nameFor(id);
         const bool valid=p && known_ && !id.isEmpty() && !name.isEmpty();
         const bool hadActions=!actions_->isHidden(),hadDeny=!deny_->isHidden();
-        actions_->setVisible(valid);label_->setVisible(valid);
+        actions_->setVisible(valid);header_->setVisible(valid);
         if(!valid){deny_->hide();if(isVisible() && (hadActions || hadDeny))updatePopupSize();return;}
         auto port=p->session().input();const auto states=port?port->Read():std::vector<screenshare::input::Status>{};
         const auto it=std::find_if(states.begin(),states.end(),[&](const auto& s){return s.peer==id.toStdString();});
@@ -95,7 +99,7 @@ private:
         deny_->setVisible(denyIndex>=0);
         if(isVisible() && (!hadActions || hadDeny!=(!deny_->isHidden())))updatePopupSize();
     }
-    QListWidget* list_;QWidget* actions_;QLabel* label_;QPushButton* deny_;
+    QListWidget* list_;QWidget *header_,*actions_;QLabel* label_;QPushButton* deny_;
     const std::array<QString,3> names_{"Mouse","Keyboard","Controller"};
     const std::array<QString,3> icons_{"mouse","keyboard","gamepad"};
     const std::array<uint8_t,3> caps_{screenshare::input::Mouse,screenshare::input::Keyboard,screenshare::input::Gamepad};
