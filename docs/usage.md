@@ -10,7 +10,7 @@ Fullscreen viewing and minimization are temporary. Off-screen saved placement is
 adjusted for the available display using [Qt's geometry restoration](https://doc.qt.io/qt-6.10/restoring-geometry.html).
 Invalid layout settings fall back to the normal startup layout.
 
-When the host ends a room, viewers return Home with a brief explanation. A room
+When the host ends a classic room, viewers return Home with a brief explanation. A room
 that expires after the host disconnects or closes with the service has its own
 notice. Leaving a room yourself stays quiet.
 
@@ -197,9 +197,11 @@ its host](design/06-shared-room-host.png), or [see the host’s settings drawer]
 
 The **Host** badge identifies who manages the room. Only that person sees
 the member menu with **Remove from room…**, which asks for confirmation.
-The creator initially holds this role. When they leave, a remaining
-connected member takes over room settings and removal. A temporary disconnect
-has a 90-second membership grace period. When the last member leaves, the room
+The creator initially holds this role. When the host leaves, the earliest admitted
+member still connected takes over. If everyone else is offline, the next person
+to connect takes over. A temporary disconnect reserves the host's place for
+90 seconds. Other participants can keep sharing and using their existing controls
+during this time and through a handoff. When the last member leaves, the room
 closes. Switching streams releases the old stream's input permissions. The new
 publisher decides whether to grant access to their own PC.
 

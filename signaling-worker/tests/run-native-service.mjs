@@ -14,12 +14,13 @@ const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const executable = resolve(process.argv[2] ?? '');
 const fault = process.argv[5] ?? '';
 const preview = fault === 'shared-room-preview';
-const testSharedRecovery = fault === 'shared-rooms' || fault === 'shared-rooms-capture';
+const hostHandoff = fault === 'shared-host-handoff';
+const testSharedRecovery = hostHandoff || fault === 'shared-rooms' || fault === 'shared-rooms-capture';
 const previewLauncher = preview ? await openPreviewLauncher(executable) : null;
 if (preview && !previewLauncher) process.exit(0);
 const impairment = process.argv[4] === 'network-impairment';
 if (impairment ? !['collapse', 'loss2', 'loss5', 'reorder', 'duplicate', 'processes'].includes(fault) :
-    fault && !preview && !['shared-rooms', 'shared-rooms-capture', 'viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'fullscreen-escape', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
+    fault && !preview && !testSharedRecovery && !['viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'fullscreen-escape', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
 if (!process.argv[2] || !process.argv[3]) throw new Error('Usage: node run-native-service.mjs <RoomServiceTests.exe> <artifact-root>');
 const artifact = join(resolve(process.argv[3]), 'native-service-' + randomUUID());
 await mkdir(artifact, { recursive: true });
@@ -37,20 +38,28 @@ try {
     export { V2Control, V2Directory } from './src/v2/worker.ts';
     ${testSharedRecovery ? `
     import { SharedRoom as BaseSharedRoom } from './src/shared/room.ts';
+    import { tokenHash } from './src/v2/admission.ts';
     export class SharedRoom extends BaseSharedRoom {
       delayed = new Map();
       async fetch(request) {
         const [,test,peer,mode] = new URL(request.url).pathname.split('/');
         if (test === 'drop') {
-          const lanes = mode === 'all' ? ['room','publish','watch'] : [mode];
+          const lanes = ['all','expire'].includes(mode) ? ['room','publish','watch'] : [mode==='outage'?'room':mode];
           const sockets = lanes.map(lane=>[lane,this.ctx.getWebSockets(lane+':'+peer).find(s=>s.readyState===1)]);
           if (sockets.some(([,ws])=>!ws)) return new Response(null,{status:404});
+          if(mode==='outage' || mode==='expire'){
+            const state=await this.ctx.storage.get('room');
+            this.outage={hash:state.members.find(m=>m.id===peer).hash,until:Date.now()+(mode==='outage'?38000:150000)};
+          }
           for (const [lane,ws] of sockets) {
             if (mode === 'all' && lane === 'publish') this.delayed.set(peer,ws);
             ws.close(1001,'simulated_link_loss');
           }
           return new Response(null,{status:204});
         }
+        if(this.outage && test==='events' && Date.now()<this.outage.until &&
+            await tokenHash(request.headers.get('Authorization')?.slice(7) ?? '')===this.outage.hash)
+          return new Response(null,{status:503});
         const result = await super.fetch(request);
         const previous = this.delayed.get(peer);
         if (test === 'media' && previous && result.status === 101 &&
@@ -101,7 +110,7 @@ try {
       const url = new URL(request.url);
       if (url.hostname !== '127.0.0.1') return new Response(null, { status: 403 });
       ${testSharedRecovery ? `
-      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(room|watch|publish|all)$/);
+      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(room|watch|publish|all|outage|expire)$/);
       if(drop && request.method==='POST')return env.SHARED_ROOMS.get(env.SHARED_ROOMS.idFromName(drop[1]))
         .fetch('https://internal/drop/'+drop[2]+'/'+drop[3]);
       ` : ''}
@@ -120,7 +129,7 @@ try {
   ` }, bundle: true, write: false, format: 'esm', target: 'es2022' });
   report.workerBundleSha256 = createHash('sha256').update(bundle.outputFiles[0].text).digest('hex');
   mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, host: '127.0.0.1', port: 0, compatibilityDate: '2026-05-21', durableObjects: {
-    ...(preview || ['shared-rooms','shared-rooms-capture'].includes(fault) ? { SHARED_ROOMS: { className:'SharedRoom', useSQLite:true } } : {}),
+    ...(preview || testSharedRecovery ? { SHARED_ROOMS: { className:'SharedRoom', useSQLite:true } } : {}),
     V2_ROOMS: { className: 'V2Room', useSQLite: true }, V2_CONTROL: { className: 'V2Control', useSQLite: true }, V2_DIRECTORY: { className: 'V2Directory', useSQLite: true } } });
   const origin = (await mf.ready).origin;
   const extra = process.argv.slice(6);
@@ -138,7 +147,7 @@ try {
       if (impairment) appendFileSync(join(artifact, 'progress.log'), chunk);
       if (log.length > 1024 * 1024) { report.logLimitExceeded = true; child.kill(); }
     });
-    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, impairment ? 90000 : 60000);
+    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, hostHandoff ? 220000 : impairment ? 90000 : 60000);
     report.exitCode = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
   }
   clearTimeout(timer);

@@ -38,6 +38,6 @@ private:
     QElapsedTimer outage_;
     int attempts_ = 0;
     uint64_t selection_ = 0;
-    bool ready_ = false, finished_ = false;
+    bool entered_ = false, ready_ = false, finished_ = false;
 };
 }

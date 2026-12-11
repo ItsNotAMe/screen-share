@@ -2936,7 +2936,7 @@ void NativeResolutionScenario(const std::string& origin) {
     }
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }
-static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
+static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool hostHandoff) {
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     {
         auto gpu=std::make_shared<D3dVideoDevice>();
@@ -2951,14 +2951,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
 #endif
     QTemporaryDir profiles;
     Check(profiles.isValid());
+    auto blairPad=std::make_shared<RecordingGamepadSink>();
     auto app = [&](const QString& name) {
         const auto path = profiles.filePath(name + ".ini");
         RoomProfile profile(path); Check(profile.saveNickname(name));
         const auto art=qEnvironmentVariable(name=="Alice"?"SCREENSHARE_ROOM_DEMO_GAME":"SCREENSHARE_ROOM_DEMO_EDITOR");
         auto sample=art.isEmpty()?nullptr:roomPreview::source(art);
         Check(art.isEmpty() || sample);
-        auto createRuntime = [name,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
-            if(name!="Casey")options.inputSink=std::make_shared<RecordingGamepadSink>();
+        auto createRuntime = [name,blairPad,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
+            if(name!="Casey")options.inputSink=name=="Blair"?blairPad:std::make_shared<RecordingGamepadSink>();
             options.useDefaultStun=false;
             return factory(std::move(options));
         };
@@ -3832,6 +3833,63 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(fallback && fallback==media(*casey,false) && fallback->isVisible());
     watch(*casey,b);
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
+    auto remainingInput=media(*blair,true)->session().input();
+    Check(remainingInput->Grant(c,screenshare::input::Gamepad));
+    const auto creator=a.toStdString();
+    Wait([&]{auto s=stateFor(remainingInput,creator);return s && s->ready;});
+    Check(remainingInput->Grant(creator,screenshare::input::Gamepad));
+    const auto peer=b.toStdString();
+    Wait([&]{auto s=stateFor(media(*alice,false)->session().input(),peer);return s && s->granted==screenshare::input::Gamepad;});
+    auto* watchedBlair=media(*casey,false);
+    auto viewerInput=watchedBlair->session().input();
+    Wait([&]{auto s=stateFor(viewerInput,peer);return s && s->granted==screenshare::input::Gamepad;});
+    const auto permission=stateFor(viewerInput,peer)->permission;
+    auto checkPlaybackAndControl=[&]{
+        Check(media(*casey,false)==watchedBlair);
+        const auto frames=watchedBlair->session().frameStatistics().received;
+        screenshare::input::Event pad;pad.kind=screenshare::input::Kind::Pad;
+        pad.buttons=blairPad->buttons==0x1000?0x2000:0x1000;
+        Wait([&]{Check(viewerInput->SubmitIfCurrent(peer,permission,pad));
+            return blairPad->buttons==pad.buttons && watchedBlair->session().frameStatistics().received>=frames+3;});
+    };
+    checkPlaybackAndControl();
+    auto waitForHandoff=[&](auto done,std::chrono::seconds limit){
+        const auto until=std::chrono::steady_clock::now()+limit;
+        while(!done()){
+            Check(std::chrono::steady_clock::now()<until);
+            checkPlaybackAndControl();
+        }
+    };
+    if(hostHandoff){
+        drop(a.toStdString(),"outage"); // Roster unavailable for 38s. Neither media connection was dropped.
+        auto* badge=button(*casey,"toggleSharedRoomPeople");
+        Wait([&]{return badge->text()=="2 online";});
+        waitForHandoff([&]{return badge->text()=="3 online" || !alice->browser()->inRoom();},55s);
+        Check(alice->browser()->inRoom());checkHost(*alice,"Alice",true,2);
+        audience(*alice,{"Blair"});audience(*blair,{"Alice","Casey"});
+        drop(a.toStdString(),"expire"); // Let the real 90s membership grace and cleanup alarm run.
+        waitForHandoff([&]{return sections(tabsFor(*blair)).contains("Room");},135s);
+        checkHost(*blair,"Blair",true,1);checkHost(*casey,"Blair",false,1);
+        audience(*blair,{"Casey"});tileCount(*casey,b,1);
+        Check(!stateFor(remainingInput,creator));
+        checkPlaybackAndControl();
+        Wait([&]{return !alice->browser()->inRoom();});
+        alice->browser()->OpenJoin(id);button(*alice,"joinV2Room")->click();
+        Wait([&]{auto* v=media(*alice,false);return v && v->session().frameStatistics().received>=3;});
+        const auto returning=media(*alice,false)->session().status().peerId;
+        Check(returning!=creator && !media(*alice,true));
+        checkHost(*alice,"Blair",false,2);checkHost(*blair,"Blair",true,2);
+        audience(*blair,{"Alice","Casey"});tileCount(*casey,b,2);
+        Wait([&]{auto s=stateFor(remainingInput,returning);return s && s->ready && !s->granted;});
+        checkPlaybackAndControl();
+        for(auto* participant:{alice.get(),casey.get(),blair.get()})if(participant->browser()->inRoom()){
+            button(*participant,"leaveSharedRoom")->click();Wait([&]{return !participant->browser()->inRoom();});
+        }
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+        replacementWindow.closeWriteChannel();Check(replacementWindow.waitForFinished(5000));
+#endif
+        return;
+    }
     auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
     tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
     choices->popup(switcher->mapToGlobal(QPoint()));auto* departed=choiceFor(a);Check(departed && departed->isEnabled());
@@ -3842,16 +3900,16 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(choiceFor(a)==departed && choiceFor(b)->isEnabled());choices->hide();tileArea->setMaximumWidth(QWIDGETSIZE_MAX);
     closeSettings(*blair);
     audience(*blair,{"Casey"});tileCount(*casey,b,1);
+    Wait([&]{return !stateFor(remainingInput,creator);});
+    checkPlaybackAndControl();
     auto* surviving=media(*casey,false); Check(surviving);
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
-    auto remainingInput=media(*blair,true)->session().input();
     // Casey is publishing to Blair, watching Blair, and controlling Blair's game when leaving.
     Check(publish(*casey)==QString::fromStdString(c));
     const auto departedStream=media(*casey,true)->session().status().roomId;
     audience(*casey,{"Blair"});watch(*blair,QString::fromStdString(c));
     Wait([&]{auto state=stateFor(remainingInput,c);return state && state->ready;});
-    Check(remainingInput->Grant(c,screenshare::input::Gamepad));
     Wait([&]{auto state=stateFor(surviving->session().input(),b.toStdString());return state && state->granted==screenshare::input::Gamepad;});
     button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
     audience(*blair,{});tileCount(*blair,b,0);
@@ -3918,14 +3976,15 @@ int main(int argc, char** argv) {
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
     int result = 0;
     try {
-        if (argc == 3 && (std::string(argv[2]) == "shared-rooms" || std::string(argv[2]) == "shared-rooms-capture")) {
+        const bool hostHandoff=argc==3 && std::string(argv[2])=="shared-host-handoff";
+        if (argc == 3 && (hostHandoff || std::string(argv[2]) == "shared-rooms" || std::string(argv[2]) == "shared-rooms-capture")) {
             bool verifyPresentation = false;
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
             screenshare::WindowsMediaRuntime mediaRuntime; Check(SUCCEEDED(mediaRuntime.result()));
             proof::TestWindow capture; captureWindow = capture.handle();
-            verifyPresentation = std::string(argv[2]) == "shared-rooms";
+            verifyPresentation = hostHandoff || std::string(argv[2]) == "shared-rooms";
 #endif
-            SharedRoomsScenario(QUrl(QString::fromUtf8(argv[1])),verifyPresentation);
+            SharedRoomsScenario(QUrl(QString::fromUtf8(argv[1])),verifyPresentation,hostHandoff);
             std::cout << "{\"passed\":true,\"participants\":3,\"simultaneousShares\":2,\"creatorLeft\":true,\"verifiedVisibleFrames\":"
                       << (verifyPresentation?"true":"false") << "}\n";
             webrtc::CleanupSSL(); return 0;

@@ -739,6 +739,10 @@ if(SCREENSHARE_BUILD_QT_UI)
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
                         "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/shared-room-evidence" media shared-rooms)
                     set_tests_properties(shared-room-qt-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                    add_test(NAME shared-room-host-handoff COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
+                        "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/host-handoff-evidence" media shared-host-handoff)
+                    set_tests_properties(shared-room-host-handoff PROPERTIES TIMEOUT 240 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
                     # Keep moderation admissions in a fresh local service so the
                     # combined UI flow does not depend on a rate-limit minute boundary.
                     add_test(NAME room-v2-viewer-removal COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"

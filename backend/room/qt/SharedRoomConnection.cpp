@@ -8,6 +8,7 @@
 
 namespace screenshare::room::qt {
 using Error = RoomAdmission::Error;
+using namespace std::chrono_literals;
 SharedRoomConnection::SharedRoomConnection(bool loopback, QObject* parent) : QObject(parent), admission_(loopback) {
     retry_.setSingleShot(true); deadline_.setSingleShot(true); heartbeat_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, [this]{ Open(); });
@@ -31,7 +32,12 @@ void SharedRoomConnection::Start(RoomAdmission::Request request) {
 }
 void SharedRoomConnection::Open() {
     if (finished_) return;
-    if (outage_.isValid() && outage_.elapsed() >= 35000) { Finish(Error::Unconfirmed, "Lost the connection to the room."); return; }
+    // The shared service reserves an entered membership for 90s. Its roster
+    // socket can reconnect independently while healthy media keeps flowing.
+    const auto window = entered_ ? 90s : 35s;
+    if (outage_.isValid() && std::chrono::milliseconds(outage_.elapsed()) >= window) {
+        Finish(Error::Unconfirmed, "Lost the connection to the room."); return;
+    }
     auto* ws = new QWebSocket(QString{}, QWebSocketProtocol::VersionLatest, this);
     socket_ = ws;
     ws->setMaxAllowedIncomingFrameSize(32768); ws->setMaxAllowedIncomingMessageSize(32768);
@@ -126,7 +132,7 @@ void SharedRoomConnection::Receive(const QString& text) {
         ids.insert(member.id); roster.members.push_back(member);
     }
     if (!ids.contains(self()) || !ids.contains(roster.moderator)) { invalid(); return; }
-    if (!ready_) { ready_ = true; attempts_ = 0; outage_.invalidate(); deadline_.stop(); heartbeat_.start(15000); }
+    if (!ready_) { entered_ = ready_ = true; attempts_ = 0; outage_.invalidate(); deadline_.stop(); heartbeat_.start(15000); }
     if (changed) changed(roster);
 }
 }
