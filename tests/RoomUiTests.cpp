@@ -3891,6 +3891,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     replacement.kind=CaptureKind::Window;replacement.window=22;
     changePicker->chosen(replacement);changePicker->accept(); // Deterministic media fixture has no OS window list.
 #endif
+    auto editingSource=stateFor(blairInput,c);
+    Check(editingSource && !editingSource->granted && !editingSource->hostInputEnabled && !blairInput->Grant(c,screenshare::input::Gamepad));
     Wait([&]{const auto capture=outgoing->session().status().capture;return !outgoing->session().capturePending() &&
         capture.revision==original.capture.revision+1 && capture.selected.window==replacement.window;});
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF

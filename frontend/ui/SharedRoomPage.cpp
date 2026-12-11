@@ -541,6 +541,7 @@ void SharedRoomPage::ChooseSource(bool replacing) {
             const bool change=old.kind!=source.kind || (source.kind==media::CaptureKind::Window ?
                 old.window!=source.window : old.display!=source.display) || status.stream.capture.state==media::HostMediaState::SourceUnavailable;
             const bool wasOn=status.audio.selected.kind!=media::AudioKind::None;
+            if(change)if(auto port=session.input())port->SetSourceEditPending(true);
             // Mute before switching targets. Enable audio only after switching successfully.
             if(wasOn && !picker->includesAudio()) {
                 if(change)captureAfterMute_=source;
@@ -662,11 +663,15 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
             if(ending_ || !instance->isEnabled())return;
             if(result.error==media::AudioUpdateError::None) {
                 if(next)instance->session().switchCapture(*next);
-            } else if(result.error!=media::AudioUpdateError::Cancelled)
-                Toast::show(window(),"Could not change shared audio. Check your sharing settings and try again.");
+            } else {
+                if(next)if(auto port=instance->session().input())port->SetSourceEditPending(false);
+                if(result.error!=media::AudioUpdateError::Cancelled)
+                    Toast::show(window(),"Could not change shared audio. Check your sharing settings and try again.");
+            }
         };
         auto captureUpdated=instance->session().captureUpdated;
         instance->session().captureUpdated=[this,instance,captureUpdated](const auto& result){
+            if(auto port=instance->session().input())port->SetSourceEditPending(false);
             if(captureUpdated)captureUpdated(result);
             if(std::exchange(enableAudioAfterCapture_,false) && !ending_ && instance->isEnabled() && result.error==media::CaptureUpdateError::None)
                 instance->session().switchAudio({media::AudioKind::SharedSource});

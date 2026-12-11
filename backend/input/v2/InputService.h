@@ -21,7 +21,7 @@ struct Status {
     std::optional<uint64_t> queueWaitUs, backendApplyUs;
     unsigned reliableQueued = 0, stateQueued = 0;
     bool transportBlocked = false;
-    bool hostInputEnabled = false; // Local host has a backend for applying granted input.
+    bool hostInputEnabled = false; // Local host can currently accept new input grants.
     uint8_t pendingCapabilities = 0; // Reserved while the host applies a grant.
 };
 inline bool ExclusiveControlInUse(const std::vector<Status>& states,const std::string& peer,uint8_t caps) {
@@ -54,6 +54,9 @@ public:
     virtual ~Port() = default;
     // End this publication immediately. Ignore on a viewing session.
     virtual void EndHostInput() = 0;
+    // A source edit can include a mute before capture replacement. Hold off
+    // grants for that whole edit, independently of native capture readiness.
+    virtual void SetSourceEditPending(bool) = 0;
     // Requests accumulate independently of already granted controls.
     virtual bool Request(const std::string&, uint8_t) = 0;
     virtual bool Grant(const std::string&, uint8_t) = 0;
@@ -90,6 +93,7 @@ public:
     // Invalidates immediately; joins the input owner and releases sinks.
     void Close();
     void EndHostInput() override;
+    void SetSourceEditPending(bool) override;
     bool Request(const std::string&, uint8_t) override;
     bool Grant(const std::string&, uint8_t) override;
     void Deny(const std::string&, uint8_t capabilities = 7) override;

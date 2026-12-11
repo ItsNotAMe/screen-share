@@ -52,7 +52,7 @@ struct Service::Impl {
         Clock::time_point lastInput{}, lastSend{}, lastStateDrain{}, blocked{};
         Clock::time_point measured{};
     };
-    bool host, closed = false;
+    bool host, closed = false, sourceEditPending = false;
     uint8_t allowed = 7;
     unsigned localPads = 0;
     uint64_t nextPermission = 0;
@@ -283,6 +283,12 @@ void Service::EndHostInput() {
     std::lock_guard lock(impl_->mutex);
     if(impl_->host)impl_->Invalidate();
 }
+void Service::SetSourceEditPending(bool pending) {
+    std::lock_guard lock(impl_->mutex);
+    if(!impl_->host || impl_->closed || impl_->sourceEditPending==pending)return;
+    impl_->sourceEditPending=pending;
+    if(pending)for(auto& [id,p]:impl_->peers)impl_->Revoke(p,Reason::SourceChanged);
+}
 void Service::Bind(const std::string& id,const std::string& connection,bool ready,bool selectiveRelease) {
     std::lock_guard lock(impl_->mutex);
     if(impl_->closed || id.empty() || id.size()>128 || connection.size()>128)return;
@@ -330,7 +336,7 @@ bool Service::Request(const std::string& id,uint8_t caps) {
 }
 bool Service::Grant(const std::string& id,uint8_t caps) {
     std::lock_guard lock(impl_->mutex); auto it=impl_->peers.find(id);
-    if(impl_->closed || !impl_->host || !impl_->sink || it==impl_->peers.end() || !it->second.status.ready || !caps || (caps&~impl_->allowed))return false;
+    if(impl_->closed || impl_->sourceEditPending || !impl_->host || !impl_->sink || it==impl_->peers.end() || !it->second.status.ready || !caps || (caps&~impl_->allowed))return false;
     // Reserve ownership with the host's decision, including while the driver is
     // applying it. A conflict must leave the other grants and requests intact.
     unsigned pads=0;uint8_t occupied=0;
@@ -509,7 +515,7 @@ std::vector<Status> Service::Read() const {
     for(const auto& [id,p]:impl_->peers) {
         auto status = p.status;
         status.pendingCapabilities=p.grant.value_or(0);
-        status.hostInputEnabled = impl_->host && bool(impl_->sink);
+        status.hostInputEnabled = impl_->host && impl_->sink && !impl_->closed && impl_->allowed && !impl_->sourceEditPending;
         status.reliableQueued = unsigned(p.incoming.size() + p.outgoing.size());
         status.stateQueued = unsigned(std::count_if(p.incomingState.begin(), p.incomingState.end(), [](const auto& value) { return bool(value); }) +
             std::count_if(p.outgoingState.begin(), p.outgoingState.end(), [](const auto& value) { return bool(value); }));
