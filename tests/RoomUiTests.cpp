@@ -2943,8 +2943,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         const auto art=qEnvironmentVariable(name=="Alice"?"SCREENSHARE_ROOM_DEMO_GAME":"SCREENSHARE_ROOM_DEMO_EDITOR");
         auto sample=art.isEmpty()?nullptr:roomPreview::source(art);
         Check(art.isEmpty() || sample);
-        auto createRuntime = [factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
-            options.inputSink=std::make_shared<RecordingGamepadSink>();
+        auto createRuntime = [name,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
+            if(name!="Casey")options.inputSink=std::make_shared<RecordingGamepadSink>();
             options.useDefaultStun=false;
             return factory(std::move(options));
         };
@@ -3460,6 +3460,12 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     openSettings(*blair,{"Room"},"Room");closeSettings(*blair);
     Check(casey->browser()->inRoom() && blair->browser()->inRoom());
     checkHost(*blair,"Blair",true,1); checkHost(*casey,"Blair",false,1);
+    publish(*casey);audience(*casey,{"Blair"});
+    auto* previewAudience=button(*casey,"roomAudience");
+    previewAudience->click();
+    Wait([&]{auto* choice=previewAudience->findChild<QToolButton*>("audienceCapability");
+        return choice && choice->isVisible() && !choice->isEnabled() && choice->accessibleName().startsWith("Off");});
+    previewAudience->findChild<QMenu*>()->hide();
     confirmRemoval(*blair,"Casey",true); Wait([&]{return !casey->browser()->inRoom();});
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF

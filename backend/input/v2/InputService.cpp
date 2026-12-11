@@ -474,6 +474,7 @@ std::vector<Status> Service::Read() const {
     const auto now = Clock::now();
     for(const auto& [id,p]:impl_->peers) {
         auto status = p.status;
+        status.hostInputEnabled = impl_->host && bool(impl_->sink);
         status.reliableQueued = unsigned(p.incoming.size() + p.outgoing.size());
         status.stateQueued = unsigned(std::count_if(p.incomingState.begin(), p.incomingState.end(), [](const auto& value) { return bool(value); }) +
             std::count_if(p.outgoingState.begin(), p.outgoingState.end(), [](const auto& value) { return bool(value); }));

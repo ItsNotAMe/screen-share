@@ -72,18 +72,20 @@ private:
         const bool hadActions=!actions_->isHidden(),hadDeny=!deny_->isHidden();
         actions_->setVisible(valid);label_->setVisible(valid);
         if(!valid){deny_->hide();if(isVisible() && (hadActions || hadDeny))updatePopupSize();return;}
-        label_->setText("Input access");label_->setAccessibleName("Input access for "+name);
         auto port=p->session().input();const auto states=port?port->Read():std::vector<screenshare::input::Status>{};
         const auto it=std::find_if(states.begin(),states.end(),[&](const auto& s){return s.peer==id.toStdString();});
         const bool ready=it!=states.end() && it->ready;
+        const bool noBackend=it!=states.end() && !it->hostInputEnabled;
+        const QString heading=noBackend?"Remote input is off on this host":"Input access";
+        label_->setText(heading);label_->setAccessibleName(heading+" · "+name);
         const bool source=p->session().status().stream.capture.state!=screenshare::media::HostMediaState::SourceUnavailable;
         int denyIndex=-1;
         for(int i=0;i<3;++i){
             auto* b=buttons_[i];const auto cap=caps_[i];const bool active=ready&&(it->granted&cap),pending=ready&&(it->requested&cap);
             const bool busy=!active && cap!=screenshare::input::Gamepad && std::any_of(states.begin(),states.end(),[&](const auto& s){return s.peer!=id.toStdString()&&(s.granted&cap);});
             verbs_[i]=active?Action::Revoke:pending?Action::Allow:Action::Give;
-            const QString verb=active?"Revoke":busy?"In use":pending?"Allow":"Give";
-            b->setStatus(verb);b->setEnabled(ready && !it->grantPending && !it->revokePending && !busy && (active||source));
+            const QString verb=active?"Revoke":noBackend?"Off":busy?"In use":pending?"Allow":"Give";
+            b->setStatus(verb);b->setEnabled(ready && !noBackend && !it->grantPending && !it->revokePending && !busy && (active||source));
             const QString state=active?"granted":pending?"requested":"off";
             if(b->property("controlState")!=state){b->setProperty("controlState",state);b->style()->unpolish(b);b->style()->polish(b);b->update();}
             const auto hint=QString("%1 %2 · %3").arg(verb,names_[i],name);b->setAccessibleName(hint);b->setToolTip(hint.toHtmlEscaped());

@@ -21,6 +21,7 @@ struct Status {
     std::optional<uint64_t> queueWaitUs, backendApplyUs;
     unsigned reliableQueued = 0, stateQueued = 0;
     bool transportBlocked = false;
+    bool hostInputEnabled = false; // Local host has a backend for applying granted input.
 };
 // Invoked exclusively on the service's owned input thread, outside the public
 // mailbox mutex. Driver operations must return promptly; hung native calls cannot
