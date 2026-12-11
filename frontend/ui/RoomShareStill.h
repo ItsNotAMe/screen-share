@@ -4,8 +4,8 @@
 #include <QFuture>
 #include <QPromise>
 #include <QThreadPool>
-#include <QElapsedTimer>
 #include <QSet>
+#include <chrono>
 
 // One bounded capture of the selected source, independent of which pane the
 // publisher has open. Never substitute the desktop for an unavailable window.
@@ -33,38 +33,51 @@ inline QFuture<QImage> CaptureRoomStill(screenshare::media::CaptureSelection sou
 }
 
 class RoomStillPublisher {
+    using Clock=std::chrono::steady_clock;
 public:
     ~RoomStillPublisher(){if(pending_)job_.cancel();}
-    template<class Send>
+    template<class Send, class Capture=decltype(&CaptureRoomStill)>
     void update(bool available,uint64_t revision,const screenshare::media::CaptureSelection& source,
-                qint64 selfSeat,qint64 publication,const QSet<qint64>& seats,Send send){
+                qint64 selfSeat,qint64 publication,const QSet<qint64>& seats,Send send,
+                Capture capture=CaptureRoomStill,Clock::time_point now=Clock::now()){
         if(available!=available_ || revision!=revision_ || selfSeat!=selfSeat_ || publication!=publication_){
             if(!delivered_.isEmpty())send(QImage{},delivered_.values());
-            available_=available;revision_=revision;selfSeat_=selfSeat;publication_=publication;++generation_;
+            available_=available;revision_=revision;selfSeat_=selfSeat;publication_=publication;
             if(pending_)job_.cancel();
-            image_={};delivered_.clear();attempt_.invalidate();lastSend_.invalidate();
+            pendingSeats_.clear();delivered_.clear();nextCapture_=Clock::time_point::min();
         }
-        if(pending_ && job_.isFinished()){
+        if(pending_){
+            if(!job_.isFinished())return;
             pending_=false;
-            if(jobGeneration_==generation_ && !job_.isCanceled())image_=job_.result();
+            if(!pendingSeats_.isEmpty() && !job_.isCanceled()){
+                const auto image=job_.result();
+                if(!image.isNull()){
+                    pendingSeats_.intersect(seats);
+                    if(!pendingSeats_.isEmpty()){
+                        send(image,pendingSeats_.values());
+                        delivered_.unite(pendingSeats_);
+                    }
+                    nextCapture_=now+std::chrono::seconds(2);
+                }
+            }
+            pendingSeats_.clear();
             job_={};
         }
-        if(!available || !selfSeat)return;
-        if(image_.isNull()){
-            if(!pending_ && (!attempt_.isValid() || attempt_.elapsed()>=10000)){
-                attempt_.start();pending_=true;jobGeneration_=generation_;job_=CaptureRoomStill(source);
-            }
-            return;
-        }
-        if(delivered_==seats)return;
+        if(!available || !selfSeat || delivered_==seats)return;
         delivered_.intersect(seats);
-        if(delivered_.size()==seats.size() || (lastSend_.isValid() && lastSend_.elapsed()<2000))return;
-        send(image_,(seats-delivered_).values());delivered_=seats;lastSend_.start();
+        if(delivered_.size()==seats.size() || now<nextCapture_)return;
+        // Seats identify individual connections. Freeze the audience before capture
+        // so a later join or reconnect can never receive an earlier frame.
+        pendingSeats_=seats-delivered_;
+        nextCapture_=now+std::chrono::seconds(10); // Back off if capture fails.
+        pending_=true;
+        job_=capture(source);
     }
 private:
     bool available_=false,pending_=false;
     qint64 selfSeat_=0,publication_=0;
-    uint64_t revision_=0,generation_=0,jobGeneration_=0;
-    QFuture<QImage> job_;QImage image_;QSet<qint64> delivered_;
-    QElapsedTimer attempt_,lastSend_;
+    uint64_t revision_=0;
+    QFuture<QImage> job_;
+    QSet<qint64> pendingSeats_,delivered_;
+    Clock::time_point nextCapture_=Clock::time_point::min();
 };

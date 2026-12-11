@@ -1,5 +1,6 @@
 #include "QuietTestDesktop.h"
 #include "ui/RoomSessionWindow.h"
+#include "ui/RoomShareStill.h"
 #include "ui/SourcePickerDialog.h"
 #include "ui/SourcePreviewLabel.h"
 #include "ui/RoomGamepadControl.h"
@@ -3032,7 +3033,83 @@ void NativeResolutionScenario(const std::string& origin) {
     }
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }
+static void RoomStillPrivacy() {
+    RoomStillPublisher publisher;
+    QPromise<QImage> job;
+    int captures=0;
+    QHash<qint64,QRgb> delivered;
+    auto capture=[&](CaptureSelection){
+        ++captures;
+        job=QPromise<QImage>{};
+        job.start();
+        return job.future();
+    };
+    auto send=[&](const QImage& image,const QList<qint64>& recipients){
+        for(auto seat:recipients){
+            if(image.isNull())delivered.remove(seat);
+            else delivered.insert(seat,image.pixel(0,0));
+        }
+    };
+    auto complete=[&](QRgb color){
+        QImage image(1,1,QImage::Format_RGB32);
+        image.fill(color);
+        job.addResult(image);
+        job.finish();
+    };
+    const QRgb before=qRgb(255,0,0),after=qRgb(0,255,0);
+    auto now=std::chrono::steady_clock::now();
+    auto update=[&](const QSet<qint64>& seats,uint64_t revision=1){
+        publisher.update(true,revision,{},1,10,seats,send,capture,now);
+    };
+    update({1,2});
+    Check(captures==1);
+    complete(before);
+    // Seat 3 arrived after the pixels were captured, before the UI polled the result.
+    update({1,2,3});
+    Check(delivered.value(1)==before && delivered.value(2)==before);
+    Check(!delivered.contains(3));
+    // Coalesce a burst of arrivals. If a seat is replaced while capturing,
+    // neither the old connection nor its replacement should receive this image.
+    now+=1s;
+    update({1,2,3,4});
+    Check(captures==1);
+    now+=1s;
+    update({1,2,3,4});
+    Check(captures==2);
+    update({1,2,3,5});
+    complete(after);
+    update({1,2,3,5});
+    Check(delivered.value(3)==after && !delivered.contains(4) && !delivered.contains(5));
+    Check(delivered.value(1)==before && delivered.value(2)==before);
+
+    now+=2s;
+    update({1,2,3,5});
+    Check(captures==3);
+    job.addResult(QImage{});
+    job.finish();
+    now+=9s;
+    update({1,2,3,5});
+    Check(captures==3 && !delivered.contains(5));
+    now+=1s;
+    update({1,2,3,5});
+    Check(captures==4);
+    complete(after);
+    update({1,2,3,5});
+    Check(delivered.value(5)==after);
+    now+=1h;
+    update({1,2,3,5});
+    Check(captures==4); // No periodic refresh for a stable room.
+    update({1,2,3,5,6});
+    Check(captures==5 && !delivered.contains(6));
+    complete(before);
+    update({1,2,3,5,6},2); // Source switched before the result was consumed.
+    Check(delivered.isEmpty() && captures==6);
+    complete(after);
+    update({1,2,3,5,6},2);
+    Check(delivered.size()==5 && delivered.value(6)==after);
+}
 static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool hostHandoff) {
+    RoomStillPrivacy();
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     {
         auto gpu=std::make_shared<D3dVideoDevice>();

@@ -144,6 +144,25 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   assert.ok([404,409].includes((await join('Late')).status));
 });
 
+test('a preview addressed before reconnect cannot reach the replacement connection', async t => {
+  const {a,open,join,wait}=await roomFixture(t);
+  const publisher=await open(a);
+  const stream='a'.repeat(32);
+  await open(a,'media/'+a.peerId+'/'+stream+'/1');
+  const b=await (await join('Blair')).json();
+  const first=await open(b);
+  const seat=room=>room.last().members.find(m=>m.id===b.peerId).previewSeat;
+  const previous=seat(first);
+  const replacement=await open(b);
+  const current=seat(replacement);
+  assert.ok(previous && current && previous!==current);
+  const preview={type:'preview',stream,width:1,height:1};
+  publisher.send({...preview,rgb:'/wAA',seats:[previous]});
+  publisher.send({...preview,rgb:'AP8A',seats:[current]});
+  await wait(()=>replacement.events.some(e=>e.type==='preview' && e.rgb==='AP8A'));
+  assert.deepEqual(replacement.events.filter(e=>e.type==='preview').map(e=>e.rgb),['AP8A']);
+});
+
 test('the same invite admits a removed publisher as a fresh member while the other viewer stays connected', async t => {
   const {a,open,join,wait,request,path,auth}=await roomFixture(t);
   const host=await open(a), removed=await (await join('Blair')).json(), oldRoom=await open(removed);

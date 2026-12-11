@@ -166,11 +166,14 @@ under a name means that person is sharing a screen. The list stays open or
 closed as you resize the window or switch streams.
 
 Each tile shows a still of the shared window or display, including shares you
-haven’t watched. Switching the shared source replaces its still. The room service
-relays the small image to connected members, including people who join later.
-Receiving it does not start playback or add you to the viewer count. A monitor
-icon appears until an image is available. Older publishers may only show a
-preview after you watch them.
+haven’t watched. Switching the shared source replaces its still. When you join
+or reconnect, the sharing app captures a fresh preview for you. This protection
+depends on the sharer’s version. A sharer running v1.1.0 can send a preview
+captured before you joined.
+
+The room service relays the image without storing it. Receiving a preview does
+not start playback or add you to the viewer count. A monitor icon appears until
+an image is available. Older publishers may only show a preview after you watch them.
 
 The eye on each stream shows how many room members are watching. Select
 the eye count on **Your screen** to see their names, including while you watch
