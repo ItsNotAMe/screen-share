@@ -252,8 +252,13 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     refreshPlayback_ = new QPushButton("Refresh output devices"); refreshPlayback_->setObjectName("refreshPlaybackDevices"); playbackForm->addRow(refreshPlayback_);
     applyPlayback_ = new QPushButton("Apply playback settings"); applyPlayback_->setObjectName("applyPlayback"); applyPlayback_->setEnabled(false); playbackForm->addRow(applyPlayback_);
     playbackState_ = new QLabel; playbackState_->setWordWrap(true); playbackState_->setObjectName("playbackState"); playbackForm->addRow(playbackState_);
+    playbackForm->setRowVisible(playbackState_,false);
+    auto playbackError=[this,playbackForm](const QString& message){
+        playbackState_->setText(message);
+        playbackForm->setRowVisible(playbackState_,!message.isEmpty());
+    };
     playbackHealth_ = new QLabel; playbackHealth_->setWordWrap(true); playbackHealth_->setObjectName("playbackHealth"); playbackForm->addRow(playbackHealth_);
-    connect(refreshPlayback_, &QPushButton::clicked, this, [this] {
+    connect(refreshPlayback_, &QPushButton::clicked, this, [this,playbackError] {
         try {
             const auto devices = screenshare::WasapiCapture::EnumerateDevices(screenshare::AudioCaptureSource::SystemOutput);
             const QSignalBlocker blocker(playbackDevice_);
@@ -261,20 +266,28 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             for (const auto& device : devices)
                 playbackDevice_->addItem(QString::fromStdWString(device.name), QString::fromStdWString(device.id));
             auto index = playbackDevice_->findData(selected); if(index<0){playbackDevice_->addItem(label,selected);index=playbackDevice_->count()-1;} playbackDevice_->setCurrentIndex(index);
-        } catch (...) { playbackState_->setText("Could not enumerate output devices."); }
+        } catch (...) { playbackError("Could not enumerate output devices."); }
     });
     static_cast<OutputDeviceCombo*>(playbackDevice_)->refresh=[this]{refreshPlayback_->click();};
     playbackForm->setRowVisible(refreshPlayback_,false);
     playbackForm->setRowVisible(applyPlayback_,false);
-    connect(applyPlayback_, &QPushButton::clicked, this, [this] {
-        applyPlayback_->setEnabled(false); playbackState_->setText("Applying playback settings…");
+    auto submitPlayback=[this]{
         session_.updatePlayback({playbackDevice_->currentData().toString().toStdWString(), unsigned(playbackVolume_->value()), playbackMuted_->isChecked()});
+    };
+    connect(applyPlayback_, &QPushButton::clicked, this, [this,submitPlayback] {
+        applyPlayback_->setEnabled(false);submitPlayback();
     });
-    session_.playbackUpdated = [this,profile](const auto& result) {
-        if (result.error == AudioUpdateError::None) {playbackState_->clear();if(profile)profile->savePlayback({playbackVolume_->value(),playbackMuted_->isChecked()});}
-        else if (result.error == AudioUpdateError::Cancelled) playbackState_->setText("Playback change cancelled.");
-        else if (result.error == AudioUpdateError::Unavailable) playbackState_->setText("Playback is not active yet.");
-        else playbackState_->setText("Could not change playback. Previous settings retained while available.");
+    session_.playbackUpdated = [this,profile,playbackError](const auto& result) {
+        if (result.error == AudioUpdateError::None) {
+            playbackError({});
+            if(profile){
+                const auto applied=session_.status().playback.selected;
+                profile->savePlayback({int(applied.volume),applied.muted});
+            }
+        }
+        else if (result.error == AudioUpdateError::Cancelled) playbackError("Playback change cancelled.");
+        else if (result.error == AudioUpdateError::Unavailable) playbackError("Playback is not active yet.");
+        else playbackError("Could not change playback. Previous settings retained while available.");
     };
     auto* formWidget = new QWidget(this); auto* form = new QFormLayout(formWidget); formWidget->setVisible(config.room.host);
     form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -427,13 +440,13 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         }
         members_->setText("Members: " + members.join(", "));
         apply_->setEnabled(host && value.phase == RoomPhase::Active);
-        const bool playbackEditable = !host && value.phase == RoomPhase::Active && !session_.playbackPending();
+        const bool playbackEditable = !host && value.phase == RoomPhase::Active;
         const bool playbackFailed = value.playback.health.state == AudioEndpointState::Failed;
         playbackHealth_->setText(playbackFailed ? "Audio output failed. Retrying automatically while video continues. You can retry now or select another output." :
             value.playback.health.state == AudioEndpointState::Running ? "Audio output active." : "Audio output inactive.");
         applyPlayback_->setText(playbackFailed ? "Retry playback" : "Apply playback settings");
         if (playbackForm->isRowVisible(applyPlayback_) != playbackFailed) playbackForm->setRowVisible(applyPlayback_, playbackFailed);
-        applyPlayback_->setEnabled(playbackEditable); refreshPlayback_->setEnabled(playbackEditable);
+        applyPlayback_->setEnabled(playbackEditable && !session_.playbackPending()); refreshPlayback_->setEnabled(playbackEditable);
         playbackDevice_->setEnabled(playbackEditable); playbackVolume_->setEnabled(playbackEditable); playbackMuted_->setEnabled(playbackEditable);
         switchCapture_->setEnabled(host && value.phase == RoomPhase::Active && !session_.capturePending());
         const bool audioEditable = host && value.phase == RoomPhase::Active && !session_.audioPending();
@@ -915,22 +928,20 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         footer->addWidget(mute);
         auto* volume=new SessionVolumeSlider; volume->setObjectName("sessionVolume"); volume->setRange(0,100);volume->setValue(playbackVolume_->value());volume->setMinimumWidth(90);volume->setMaximumWidth(160);footer->addWidget(volume);
         auto* volumeText=new QLabel(QString("%1%").arg(volume->value()));volumeText->setObjectName("sessionVolumePercent");volumeText->setMinimumWidth(36);footer->addWidget(volumeText);footer->addStretch();
-        auto* volumeDelay=new QTimer(this); volumeDelay->setSingleShot(true); volumeDelay->setInterval(100);
-        connect(volume,&QSlider::valueChanged,this,[this,volumeDelay,volumeText](int value){playbackVolume_->setValue(value);volumeText->setText(QString("%1%").arg(value));volumeDelay->start();});
-        connect(volumeDelay,&QTimer::timeout,this,[this,volumeDelay,volume,mute]{
-            if(session_.playbackPending())volumeDelay->start();
-            else if(session_.status().phase==RoomPhase::Active) {
-                playbackState_->setText("Applying playback settings…");
-                session_.updatePlayback({playbackDevice_->currentData().toString().toStdWString(),unsigned(volume->value()),mute->isChecked()});
-            }
+        auto* volumeDelay=new QTimer(this); volumeDelay->setSingleShot(true);
+        auto queuePlayback=[volumeDelay]{volumeDelay->start(100);};
+        connect(volume,&QSlider::valueChanged,this,[this,queuePlayback,volumeText](int value){playbackVolume_->setValue(value);volumeText->setText(QString("%1%").arg(value));queuePlayback();});
+        connect(volumeDelay,&QTimer::timeout,this,[this,queuePlayback,submitPlayback]{
+            if(session_.playbackPending())queuePlayback();
+            else if(session_.status().phase==RoomPhase::Active)submitPlayback();
         });
         connect(mute,&QPushButton::toggled,this,[this,volumeDelay,syncMute](bool checked){syncMute(checked);playbackMuted_->setChecked(checked);volumeDelay->start(0);});
         connect(playbackMuted_,&QCheckBox::toggled,mute,[mute,syncMute](bool checked){const QSignalBlocker block(mute);mute->setChecked(checked);syncMute(checked);});
         connect(playbackVolume_,&QSpinBox::valueChanged,volume,[volume,volumeText](int value){const QSignalBlocker block(volume);volume->setValue(value);volumeText->setText(QString("%1%").arg(value));});
         connect(applyPlayback_,&QPushButton::clicked,volumeDelay,&QTimer::stop);
-        connect(playbackDevice_,&QComboBox::activated,this,[volumeDelay]{volumeDelay->start();});
-        connect(playbackVolume_,&QSpinBox::valueChanged,this,[this,volumeDelay]{if(playbackVolume_->hasFocus())volumeDelay->start();});
-        connect(playbackMuted_,&QCheckBox::clicked,this,[volumeDelay]{volumeDelay->start();});
+        connect(playbackDevice_,&QComboBox::activated,this,queuePlayback);
+        connect(playbackVolume_,&QSpinBox::valueChanged,this,[this,queuePlayback]{if(playbackVolume_->hasFocus())queuePlayback();});
+        connect(playbackMuted_,&QCheckBox::clicked,this,queuePlayback);
         auto* fullscreen=new QPushButton("Fullscreen"); fullscreen->setObjectName("sessionFullscreen");fullscreen->setIcon(uiIcon("fullscreen"));fullscreen->setFixedHeight(42);fullscreen->setIconSize(QSize(20,20));footer->addWidget(fullscreen);
         fullscreenButton_=fullscreen;fullscreen->setToolTip("Toggle fullscreen: Ctrl+Alt+Shift+F.");
         auto* cinema=new QWidget;cinema->setObjectName("StreamFullscreen");auto* cinemaLayout=new QVBoxLayout(cinema);cinemaLayout->setContentsMargins(0,0,0,0);cinemaLayout->setSpacing(0);pages->addWidget(cinema);

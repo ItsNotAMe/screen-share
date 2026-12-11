@@ -3349,6 +3349,31 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Check(combined->isVisible() && details->isVisible() && !drilldown->isVisible() && combined->currentWidget()==page);
     }
     auto* playback=combined->currentWidget()->findChild<QCheckBox*>("playbackMuted");Check(playback && playback->isVisible());
+    {
+        auto* page=combined->currentWidget();
+        auto* spin=page->findChild<QSpinBox*>("playbackVolume");
+        auto* slider=media(*alice,false)->sharedActions()->findChild<QSlider*>("sessionVolume");
+        auto* message=page->findChild<QLabel*>("playbackState");
+        auto* health=page->findChild<QLabel*>("playbackHealth");
+        Check(spin && slider && message && health && !message->isVisible());
+        alice->window().activateWindow();spin->setFocus(Qt::MouseFocusReason);Wait([&]{return spin->hasFocus();});
+        struct Changes final:QObject{
+            bool flashed=false;
+            bool eventFilter(QObject*,QEvent* e)override{
+                if(e->type()==QEvent::Show || e->type()==QEvent::EnabledChange)flashed=true;
+                return false;
+            }
+        } changes;
+        message->installEventFilter(&changes);spin->installEventFilter(&changes);playback->installEventFilter(&changes);
+        const auto top=health->y();
+        for(bool toolbar:{false,true}){
+            for(int value:{41,76,toolbar?55:62}){if(toolbar)slider->setValue(value);else spin->setValue(value);}
+            Wait([&]{return media(*alice,false)->session().status().playback.selected.volume==unsigned(toolbar?55:62)
+                && !media(*alice,false)->session().playbackPending();});
+            Check(!changes.flashed && message->text().isEmpty() && health->y()==top && spin->value()==slider->value());
+            Check(RoomProfile(profiles.filePath("Alice.ini")).playback().volume==spin->value());
+        }
+    }
     const auto muted=playback->isChecked();playback->click();
     Wait([&]{return media(*alice,false)->session().status().playback.selected.muted!=muted;});
     playback->click();Wait([&]{return media(*alice,false)->session().status().playback.selected.muted==muted;});
