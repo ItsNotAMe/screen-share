@@ -291,7 +291,7 @@ QSlider#sessionVolume::groove:horizontal { height: 4px; background: #40534a; bor
 QSlider#sessionVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
 QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
-QWidget#roomLocalShareTile { background: #172b24; border: 1px dashed #508672; border-radius: 7px; }
+QWidget#roomLocalShareTile { background: #172b24; border: 1px solid #416c5b; border-radius: 7px; }
 QWidget#roomLocalShareTile[liveShare="true"] { background: #18332b; border: 1px solid #427865; }
 
 QWidget#shareTileDivider { background: #497263; border: none; }
@@ -345,6 +345,7 @@ QMenu#PeerRequestMenu { border-radius: 8px; background: #191e1c; color: #edf5f2;
 QMenu#PeerRequestMenu::item { padding: 9px 14px; border-radius: 4px; }
 QMenu#PeerRequestMenu::item:selected { background: #25584b; color: #c7fff2; }
 QMenu[roomMenu="true"] { background: #151d1a; color: #edf5f2; border: 1px solid #3c4b45; border-radius: 8px; padding: 4px; }
+QMenu#roomMemberMenu { padding: 4px 10px; }
 QMenu[roomMenu="true"]::item { padding: 7px 14px; border-radius: 4px; }
 QMenu[roomMenu="true"]::item:selected { background: #254438; }
 QMenu[roomInputPopup="true"] { padding: 1px; }

@@ -3022,6 +3022,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     savePolicy->click();Wait([&]{return !idleSettings->isVisible() && casey->window().findChild<QLabel*>("SessionTitle")->text()=="Friday screens";});
     openSettings(*alice,{"Room"},"Room");nameField->setText(originalName);savePolicy->click();
     Wait([&]{return !idleSettings->isVisible() && casey->window().findChild<QLabel*>("SessionTitle")->text()==originalName;});
+    const auto previews=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
+    if(!previews.isEmpty())QDir().mkpath(previews);
     auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
         QPushButton* options=nullptr;
         for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
@@ -3029,12 +3031,13 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Check(options && options->menu());
         auto* menu=options->menu(); menu->popup(options->mapToGlobal(QPoint(0,options->height())));
         Check(menu->isVisible()); auto* remove=menu->findChild<QAction*>("removeMember"); Check(remove && remove->isEnabled());
+        Check(menu->actionGeometry(remove).left()>=10);
+        if(!previews.isEmpty())Check(menu->grab().save(QDir(previews).filePath("shared-room-remove-menu.png")));
         menu->hide(); remove->trigger();
         auto* dialog=app.window().findChild<QDialog*>("roomRemoveConfirmation"); Check(dialog && dialog->isVisible());
         if (confirm) dialog->findChild<QPushButton*>("confirmViewerRemoval")->click(); else dialog->reject();
     };
     confirmRemoval(*alice,"Casey",false); Check(casey->browser()->inRoom());
-    const auto previews=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
     if (!previews.isEmpty()) {
         Wait([&]{return alice->window().findChildren<QPushButton*>("memberOptions").size()==3;});
         alice->window().resize(1024,720); QApplication::processEvents(); QDir().mkpath(previews);

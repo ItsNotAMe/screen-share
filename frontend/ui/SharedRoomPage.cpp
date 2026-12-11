@@ -75,7 +75,7 @@ public:
         status->setObjectName("memberActivity"); labels->addWidget(status);
         for (auto* item : {static_cast<QLabel*>(name),avatar,status}) item->setTextFormat(Qt::PlainText);
         options->setObjectName("memberOptions"); options->setIcon(uiIcon("more")); options->setFixedSize(32,32);
-        auto* menu=new RoomMenu(options); remove=menu->addAction(uiIcon("user-minus"),"Remove from room…");
+        auto* menu=new RoomMenu(options);menu->setObjectName("roomMemberMenu"); remove=menu->addAction(uiIcon("user-minus"),"Remove from room…");
         remove->setObjectName("removeMember"); options->setMenu(menu); card->addWidget(options);
     }
 };
