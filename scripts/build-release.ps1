@@ -77,10 +77,9 @@ try {
         -ZipPath build/release/ScreenShare-release-windows-x64.zip `
         -InstallerPath "build/release/ScreenShare-Setup-$version-windows-x64.exe" `
         -OutputPath $manifest -Notes @(
-            'Improve the sharpness and frame rate of the host preview and smooth scrolling in the source chooser.',
-            'Reduce capture work at lower streaming frame rates and keep direct GPU encoding after changing sources.',
-            'Start video while audio devices open and preserve short bursts of captured audio.',
-            'Keep rooms available through initial capture failures and give signaling reconnects one recovery window.'
+            'Create a room where multiple people can share at once. Switch streams from the preview tiles.',
+            'See who is watching your screen and manage mouse, keyboard and controller access for each viewer.',
+            'Keep watching when the room creator leaves. Change your shared window without leaving the room.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
