@@ -27,6 +27,7 @@
 #include "shared/RoomLaunch.h"
 #include "shared/RoomEndNotice.h"
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QStackedWidget>
@@ -3522,6 +3523,33 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{auto state=stateFor(input,c);return state && state->ready;});
     Check(input->Grant(c,screenshare::input::Gamepad));
     Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});
+    auto drop=[&](const std::string& peer,const QString& mode){
+        QUrl url=origin;url.setPath("/test/shared-drop/"+id+"/"+QString::fromStdString(peer)+"/"+mode);
+        QNetworkAccessManager network;
+        auto* reply=network.post(QNetworkRequest(url),QByteArray{});
+        Wait([&]{return reply->isFinished();});Check(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==204);
+    };
+    auto grantCasey=[&]{
+        Wait([&]{auto state=stateFor(input,c);return state && state->ready && !state->granted;});
+        Check(input->Grant(c,screenshare::input::Gamepad));
+        Wait([&]{auto state=stateFor(media(*casey,false)->session().input(),a.toStdString());
+            return state && state->granted==screenshare::input::Gamepad;});
+    };
+    auto* caseyVideo=media(*casey,false);auto* aliceVideo=media(*alice,false);
+    drop(c,"watch");
+    audience(*alice,{"Blair"});tileCount(*blair,a,1);
+    audience(*alice,{"Blair","Casey"});tileCount(*blair,a,2);
+    auto frames=caseyVideo->session().frameStatistics().received;
+    Wait([&]{return caseyVideo->session().frameStatistics().received>=frames+5;});
+    grantCasey();
+    drop(a.toStdString(),"all"); // Alice is both sharing and watching. Delay her old publication's close callback.
+    audience(*blair,{});tileCount(*casey,b,0);
+    audience(*blair,{"Alice"});tileCount(*casey,b,1);
+    audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    frames=caseyVideo->session().frameStatistics().received;
+    const auto watched=aliceVideo->session().frameStatistics().received;
+    Wait([&]{return caseyVideo->session().frameStatistics().received>=frames+5 && aliceVideo->session().frameStatistics().received>=watched+5;});
+    grantCasey();
     {
         auto* originalViewer=media(*casey,false);QPointer<RoomSessionWindow> retiring=originalViewer;
         auto* stage=qobject_cast<QStackedWidget*>(originalViewer->parentWidget());Check(stage);
@@ -3796,6 +3824,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto* surviving=media(*casey,false); Check(surviving);
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
+    auto remainingInput=media(*blair,true)->session().input();
+    Wait([&]{auto state=stateFor(remainingInput,c);return state && state->ready;});
+    Check(remainingInput->Grant(c,screenshare::input::Gamepad));
+    Wait([&]{auto state=stateFor(surviving->session().input(),b.toStdString());return state && state->granted==screenshare::input::Gamepad;});
+    button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
+    audience(*blair,{});tileCount(*blair,b,0);
+    casey->browser()->OpenJoin(id);button(*casey,"joinV2Room")->click();
+    Wait([&]{auto* v=media(*casey,false);return v && v->session().frameStatistics().received>=3;});
+    const auto rejoined=media(*casey,false)->session().status().peerId;
+    Check(rejoined!=c);audience(*blair,{"Casey"});tileCount(*casey,b,1);
+    Wait([&]{auto state=stateFor(remainingInput,rejoined);return !stateFor(remainingInput,c) && state && state->ready && !state->granted;});
     openSettings(*casey,{"Playback"},"Playback");
     button(*blair,"stopSharedScreen")->click();
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});

@@ -14,6 +14,7 @@ const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const executable = resolve(process.argv[2] ?? '');
 const fault = process.argv[5] ?? '';
 const preview = fault === 'shared-room-preview';
+const testSharedRecovery = fault === 'shared-rooms' || fault === 'shared-rooms-capture';
 const previewLauncher = preview ? await openPreviewLauncher(executable) : null;
 if (preview && !previewLauncher) process.exit(0);
 const impairment = process.argv[4] === 'network-impairment';
@@ -33,7 +34,36 @@ try {
   const bundle = await build({ stdin: { resolveDir: workerRoot, contents: `
     import worker from './src/v2/worker.ts';
     import { V2Room as BaseRoom } from './src/v2/worker.ts';
-    export { V2Control, V2Directory, SharedRoom } from './src/v2/worker.ts';
+    export { V2Control, V2Directory } from './src/v2/worker.ts';
+    ${testSharedRecovery ? `
+    import { SharedRoom as BaseSharedRoom } from './src/shared/room.ts';
+    export class SharedRoom extends BaseSharedRoom {
+      delayed = new Map();
+      async fetch(request) {
+        const [,test,peer,mode] = new URL(request.url).pathname.split('/');
+        if (test === 'drop') {
+          const lanes = mode === 'watch' ? ['watch'] : ['room','publish','watch'];
+          const sockets = lanes.map(lane=>[lane,this.ctx.getWebSockets(lane+':'+peer).find(s=>s.readyState===1)]);
+          if (sockets.some(([,ws])=>!ws)) return new Response(null,{status:404});
+          for (const [lane,ws] of sockets) {
+            if (lane === 'publish') this.delayed.set(peer,ws);
+            ws.close(1001,'simulated_link_loss');
+          }
+          return new Response(null,{status:204});
+        }
+        const result = await super.fetch(request);
+        const previous = this.delayed.get(peer);
+        if (test === 'media' && previous && result.status === 101 &&
+            this.ctx.getWebSockets('publish:' + peer).some(s=>s.readyState===1 && s!==previous)) {
+          this.delayed.delete(peer);
+          await super.webSocketClose(previous);
+        }
+        return result;
+      }
+      async webSocketClose(ws) {
+        if (this.delayed.get(ws.deserializeAttachment().id) !== ws) await super.webSocketClose(ws);
+      }
+    }` : "export { SharedRoom } from './src/v2/worker.ts';"}
     ${fault === 'mutation-ack-delay' ? `
     // Test-only override: persist normally and push all state/media immediately,
     // but deliver the first acknowledgement after the client's real 10s deadline.
@@ -70,6 +100,11 @@ try {
     export default { fetch(request, env, ctx) {
       const url = new URL(request.url);
       if (url.hostname !== '127.0.0.1') return new Response(null, { status: 403 });
+      ${testSharedRecovery ? `
+      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(watch|all)$/);
+      if(drop && request.method==='POST')return env.SHARED_ROOMS.get(env.SHARED_ROOMS.idFromName(drop[1]))
+        .fetch('https://internal/drop/'+drop[2]+'/'+drop[3]);
+      ` : ''}
       ${fault === 'socket-reconnect' ? `
       const reconnect = url.pathname.match(/^\\/test\\/reconnect\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)$/);
       if (reconnect) {

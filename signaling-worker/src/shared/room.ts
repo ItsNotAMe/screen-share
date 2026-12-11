@@ -208,10 +208,13 @@ export class SharedRoom {
       }
       // Expose the disconnect before replacing a media socket. This retires old
       // transports and grants even when the previous close callback arrives late.
-      if (lane === 'publish' && this.socket(m, lane)) {
-        const previous = this.socket(m, lane)!;
-        m.publish!.serial = ++s.revision;
-        close(previous, 'replaced'); this.media(s, m.id);
+      if (lane === 'publish' && m.publish && m.resumeUntil === undefined) {
+        // A closed socket can disappear from getWebSockets before its close
+        // callback publishes the outage. Retire that generation in either case.
+        const previous = this.socket(m, lane);
+        m.publish.serial = ++s.revision;
+        if (previous) close(previous, 'replaced');
+        this.media(s, m.id);
       }
       const old = this.socket(m, lane);
       const pair = new WebSocketPair();
