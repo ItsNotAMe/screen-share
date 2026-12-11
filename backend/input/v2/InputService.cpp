@@ -189,6 +189,12 @@ struct Service::Impl {
             if(closed)continue;
             if(host && p.withdraw)Withdraw(p,lock);
             if(host && p.grant) {
+                // Revocation is visible immediately, but held keys, buttons and
+                // virtual devices belong to the driver until Release returns.
+                // Finish pending releases irrespective of peer iteration order.
+                if(std::any_of(peers.begin(),peers.end(),[](const auto& entry){return entry.second.release;})){
+                    work=true;continue;
+                }
                 const auto caps=*p.grant;
                 std::array<bool,3> occupied{};
                 for(const auto& [other,q]:peers) if(other!=id) {

@@ -426,6 +426,60 @@ void CompetingRequests() {
     host.Revoke("second");Check(host.Grant("first",Mouse|Keyboard|Gamepad));
     Wait([&]{pump();return Read(first,"host").granted==7 && !Read(second,"host").granted;});
 }
+void HeldInputHandoff() {
+    class Devices final : public Sink {
+    public:
+        std::atomic<unsigned> oldHeld{0},newHeld{0},otherHeld{0};
+        std::atomic<bool> block{false},overlap{false};
+        std::promise<void> entered,resume;
+        bool Grant(const std::string& id,uint8_t,int) override {
+            if(id=="a-new" && oldHeld){overlap=true;return false;}return true;
+        }
+        bool Healthy(const std::string& id) override {
+            if(id=="0-other" && block.exchange(false)){entered.set_value();resume.get_future().wait();}return true;
+        }
+        bool Apply(const std::string& id,const Event& e) override {
+            auto& held=id=="z-old"?oldHeld:id=="a-new"?newHeld:otherHeld;
+            const unsigned cap=e.kind==Kind::Key?Keyboard:e.kind==Kind::Pad?Gamepad:Mouse;
+            if(e.kind==Kind::Pad?bool(e.buttons):e.down)held.fetch_or(cap);else held.fetch_and(~cap);
+            return true;
+        }
+        void Release(const std::string& id) noexcept override {
+            (id=="z-old"?oldHeld:id=="a-new"?newHeld:otherHeld)=0;
+        }
+    };
+    auto devices=std::make_shared<Devices>();Service host(true,devices),old(false),next(false),other(false);
+    auto pump=[&]{
+        for(auto [id,viewer]:{std::pair{"0-other",&other},std::pair{"a-new",&next},std::pair{"z-old",&old}}){
+            for(auto& p:host.Drain(id,true,true))viewer->Receive("host",p.reliable,p.bytes);
+            for(auto& p:viewer->Drain("host",true,true))host.Receive(id,p.reliable,p.bytes);
+        }
+    };
+    for(auto [id,viewer]:{std::pair{"0-other",&other},std::pair{"a-new",&next},std::pair{"z-old",&old}}){
+        host.Bind(id,id,true);viewer->Bind("host",id,true);
+    }
+    Check(host.Grant("z-old",7) && host.Grant("0-other",Gamepad));
+    Wait([&]{pump();return Read(old,"host").granted==7 && Read(other,"host").granted==Gamepad;});
+    Event key;key.kind=Kind::Key;key.key=65;key.down=true;
+    Event mouse;mouse.kind=Kind::Button;mouse.down=true;
+    Event pad;pad.kind=Kind::Pad;pad.buttons=1;
+    auto press=[&](Service& viewer){return viewer.Submit("host",key) && viewer.Submit("host",mouse) && viewer.Submit("host",pad);};
+    Check(press(old) && other.Submit("host",pad));
+    Wait([&]{pump();return devices->oldHeld==7 && devices->otherHeld==Gamepad;});
+    Check(press(old));auto delayed=old.Drain("host",true,true);Check(delayed.size()>=2);
+    auto entered=devices->entered.get_future();devices->block=true;
+    const bool started=entered.wait_for(1s)==std::future_status::ready;
+    host.Revoke("z-old");const bool accepted=host.Grant("a-new",7);devices->resume.set_value();
+    Check(started && accepted);
+    Wait([&]{pump();return devices->overlap || Read(next,"host").granted==7;});
+    Check(!devices->overlap && !devices->oldHeld && !devices->newHeld && devices->otherHeld==Gamepad);
+    Check(!Read(old,"host").granted && !old.Submit("host",key) && press(next));
+    for(auto& p:delayed)host.Receive("z-old",p.reliable,p.bytes);
+    Wait([&]{pump();return devices->newHeld==7;});
+    Check(!devices->oldHeld && devices->otherHeld==Gamepad);
+    host.Revoke("a-new");Wait([&]{pump();return !devices->newHeld && !Read(next,"host").granted;});
+    Check(devices->otherHeld==Gamepad && Read(other,"host").granted==Gamepad);
+}
 void DelayedDriverGrant() {
     class Delayed final : public Sink {
     public:
@@ -592,6 +646,6 @@ void WithdrawalCrossesNewGrant() {
     Check(state->active==Keyboard && Read(host).granted==Keyboard);
 }
 int main() {
-    try {Protocol();CompetingRequests();SelectiveRelease();WithdrawalCrossesNewGrant();WatchdogKeepsGrant();WatchdogRevalidation();WithdrawalDuringRenewal();DelayedOwnerKeepsFreshInput();RelativeMotion();Safety();Allocation();Congestion();DelayedDriverGrant();RepeatedRevoke();AdditiveRequests();RequestDuringGrant();Observations();StalePollingOwner();std::cout<<"{\"passed\":true,\"physical_input\":false}\n";}
+    try {Protocol();CompetingRequests();HeldInputHandoff();SelectiveRelease();WithdrawalCrossesNewGrant();WatchdogKeepsGrant();WatchdogRevalidation();WithdrawalDuringRenewal();DelayedOwnerKeepsFreshInput();RelativeMotion();Safety();Allocation();Congestion();DelayedDriverGrant();RepeatedRevoke();AdditiveRequests();RequestDuringGrant();Observations();StalePollingOwner();std::cout<<"{\"passed\":true,\"physical_input\":false}\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }
