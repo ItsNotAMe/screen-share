@@ -561,7 +561,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto* dashboardLayout = new QVBoxLayout(dashboard); UiSpacing::applyPage(dashboardLayout);
     pages->addWidget(dashboard);
     auto* settingsPage=config.room.sharedStream?nullptr:new SessionSettingsDrawer(dashboard,config.room.host?"Room settings":"Playback settings");
-    if(settingsPage && !config.room.host)settingsPage->panelChanged=[this](QWidget* panel){setSettingsOverlay(panel);};
+    if(settingsPage && !config.room.host)settingsPage->panelChanged=[this](QWidget* panel){setVideoOverlay(panel);};
     auto move = [layout](QWidget* widget,QBoxLayout* destination,int stretch=0) { layout->removeWidget(widget); destination->addWidget(widget,stretch); };
     auto* sessionHeader = new QHBoxLayout;
     room_->setObjectName("SessionTitle"); room_->setWordWrap(true); move(room_,sessionHeader,1); move(phase_,sessionHeader);
@@ -1091,6 +1091,9 @@ void RoomSessionWindow::ConfirmViewerRemoval(const QString& peerId) {
 }
 bool RoomSessionWindow::eventFilter(QObject* watched,QEvent* event) {
     auto* widget=qobject_cast<QWidget*>(watched);
+    if(videoOverlay_ && widget && (event->type()==QEvent::Move || event->type()==QEvent::Resize) &&
+       (widget==video_ || widget==videoOverlay_ || widget->isAncestorOf(video_) || widget->isAncestorOf(videoOverlay_)))
+        setVideoOverlay(videoOverlay_);
     if(widget && (widget==this || isAncestorOf(widget)) && (event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress || event->type()==QEvent::KeyRelease)) {
         auto* key=static_cast<QKeyEvent*>(event);
         if(key->key()==Qt::Key_F && fullscreenButton_) {
@@ -1147,7 +1150,8 @@ bool RoomSessionWindow::leaveSharedDetails(bool restoreFocus) {
     if(restoreFocus)sharedDetailsButton_->setFocus();
     return true;
 }
-void RoomSessionWindow::setSettingsOverlay(QWidget* panel) {
+void RoomSessionWindow::setVideoOverlay(QWidget* panel) {
+    videoOverlay_=panel;
     video_->setOverlayExclusion(panel?QRect(video_->mapFromGlobal(panel->mapToGlobal(QPoint())),panel->size()):QRect{});
 }
 void RoomSessionWindow::setCompactSharedActions(bool compact) {

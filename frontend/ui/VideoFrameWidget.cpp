@@ -959,6 +959,7 @@ void VideoFrameWidget::setCornerRadius(int radius)
 
 void VideoFrameWidget::setOverlayExclusion(const QRect& rect)
 {
+    if (overlayExclusion_ == rect) return;
     overlayExclusion_ = rect;
     updateCornerMask();
 }

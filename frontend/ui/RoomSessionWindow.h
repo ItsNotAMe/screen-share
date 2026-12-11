@@ -34,7 +34,7 @@ public:
     QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
     RoomGamepadControl* inputControls() const { return gamepad_; }
     bool leaveSharedDetails(bool restoreFocus);
-    void setSettingsOverlay(QWidget* panel);
+    void setVideoOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
     void revokeControl();
@@ -76,6 +76,7 @@ private:
     QCheckBox* bitrateLimit_;
     QPushButton *apply_, *stop_;
     VideoFrameWidget* video_;
+    QPointer<QWidget> videoOverlay_;
     QLineEdit *nickname_, *name_;
     QLineEdit* roomLink_;
     QPushButton* copyLink_;

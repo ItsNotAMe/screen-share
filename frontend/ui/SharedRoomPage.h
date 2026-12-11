@@ -27,6 +27,7 @@ private:
     class RemovalDialog;
     QPointer<RemovalDialog> removal_;
     void ConfirmRemoval(const QString& peer);
+    void SyncVideoOverlay();
     void Refresh();
     void LayoutPeople();
     void LayoutScreens();

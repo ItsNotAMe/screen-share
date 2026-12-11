@@ -276,12 +276,18 @@ void SharedRoomPage::ConfirmRemoval(const QString& id) {
     if(ending_ || !connection_.Ready() || !CanManageRoom() || id==connection_.self() || !Member(id))return;
     if(removal_ && removal_->isVisible()){removal_->raise();return;}
     auto* dialog=new RemovalDialog(id,this);removal_=dialog;
-    connect(dialog,&QDialog::finished,this,[this,dialog]{if(removal_==dialog)removal_.clear();});
+    connect(dialog,&QDialog::finished,this,[this,dialog]{
+        if(removal_==dialog){removal_.clear();SyncVideoOverlay();}
+    });
     connect(dialog->confirm,&QPushButton::clicked,dialog,[this,dialog,id]{
         if(ending_ || !connection_.Ready() || !CanManageRoom() || !Member(id))return;
         connection_.Remove(id);dialog->accept();
     });
-    Refresh();dialog->open();
+    Refresh();dialog->open();SyncVideoOverlay();
+}
+
+void SharedRoomPage::SyncVideoOverlay() {
+    if(viewer_)viewer_->setVideoOverlay(removal_ && removal_->isVisible()?removal_->visiblePanel():settingsDrawer_->visiblePanel());
 }
 
 SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory factory, bool loopback, bool enumerate, RoomProfile* profile)
@@ -349,7 +355,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     invite_->setAccessibleName("Copy invite link"); invite_->setToolTip("Copy invite link"); dock->addWidget(invite_);
     settingsDrawer_=new SessionSettingsDrawer(this,"Session settings");settingsDrawer_->tabs->setTabBarAutoHide(true);
     settingsDrawer_->panelChanged=[this](QWidget* panel){
-        if(viewer_)viewer_->setSettingsOverlay(panel);
+        SyncVideoOverlay();
         if(!panel)for(auto* stream:{viewer_.get(),publisher_.get()})if(stream)stream->leaveSharedDetails(false);
     };
     settingsDrawer_->backInPage=[this]{
@@ -803,7 +809,7 @@ void SharedRoomPage::SyncSettings() {
     if(!count){settingsDrawer_->dismiss(false);return;}
     const QString title=count==1?tabs->tabText(0)+" settings":QStringLiteral("Session settings");
     settingsDrawer_->setTitle(title);settings_->setAccessibleName(title);settings_->setToolTip(title);
-    if(viewer_ && settingsDrawer_->isVisible())viewer_->setSettingsOverlay(settingsDrawer_->visiblePanel());
+    SyncVideoOverlay();
 }
 void SharedRoomPage::LayoutPeople() {
     const bool narrow=width()<900;

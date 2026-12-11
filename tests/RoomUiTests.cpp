@@ -3961,6 +3961,19 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{return granted(removedPort) && granted(otherPort);});
     const auto removedGrant=stateFor(removedPort,peer)->permission,otherGrant=stateFor(otherPort,peer)->permission;
     const auto releases=blairPad->released.load();
+    {
+        auto* native=media(*blair,false)->findChild<QWidget*>("D3DVideoSurface");Check(native);
+        const auto size=blair->window().size();
+        auto* dialog=openRemoval(*blair,"Casey");
+        auto* panel=dialog->findChild<QWidget*>("SessionPopupPanel");
+        auto overlap=[&]{return native->rect().intersected(QRect(native->mapFromGlobal(panel->mapToGlobal(QPoint())),panel->size()));};
+        for(auto delta:{QSize(0,0),QSize(-80,-60),QSize(0,0)}){
+            blair->window().resize(size+delta);QApplication::processEvents();
+            Check(!overlap().isEmpty() && !native->mask().isEmpty() && !native->mask().intersects(overlap()));
+        }
+        const auto covered=overlap().center();dialog->reject();
+        Wait([&]{return native->mask().isEmpty() || native->mask().contains(covered);});
+    }
     auto* confirmation=openRemoval(*blair,"Casey");
     button(*casey,"TitleProfile")->click();
     auto* nickname=casey->window().findChild<QLineEdit*>("profileNickname");Check(nickname && nickname->isVisible());

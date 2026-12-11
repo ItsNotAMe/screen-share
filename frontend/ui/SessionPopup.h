@@ -27,6 +27,7 @@ public:
     }
     void open() override { previousFocus_=parentWidget()->window()->focusWidget();Fit();show();raise();focusNextPrevChild(true); }
     void setPanelSize(QSize size){panelSize_=size;Fit();}
+    QWidget* visiblePanel() const {return isVisible()?panel_:nullptr;}
     QVBoxLayout* body;
     QHBoxLayout* heading;
 protected:
