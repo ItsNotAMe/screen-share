@@ -64,6 +64,9 @@ releases held input without cancelling permissions. Keyboard grants support disp
 and window capture. When a shared window loses focus, the host releases held keys
 and mouse buttons and sends a neutral controller state. Viewers keep their permissions.
 Returning focus resumes new input without replaying discarded events.
+After minimizing a shared window, controller buttons held across restore must be
+released before they can press again. Triggers and sticks rearm independently
+when they return to their dead zones.
 Temporary capture-geometry staleness also releases held desktop input and blocks
 injection until fresh geometry returns, keeping ownership of the same source.
 Source invalidation or identity changes still cancel control. The CLI keeps its explicit focused-preview consent

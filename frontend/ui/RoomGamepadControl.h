@@ -1,6 +1,7 @@
 #pragma once
 #include "api/RoomSession.h"
 #include "input/ViewerGamepad.h"
+#include "input/StreamGamepadReader.h"
 #include "input/v2/GamepadPoller.h"
 #include <QWidget>
 #include <QHash>
@@ -57,6 +58,8 @@ private:
     QString actionError_, lastNotice_;
     std::function<std::shared_ptr<screenshare::input::Port>()> port_;
     std::function<screenshare::v2::RoomStatus()> room_;
+    screenshare::StreamGamepadReader windowPad_;
+    bool windowUnavailable_=false;
     Read read_;
     QComboBox* peers_;
     QComboBox* devices_;

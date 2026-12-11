@@ -773,7 +773,8 @@ void ControllerLagKeepsPermission() {
     RoomStatus room;room.phase=RoomPhase::Active;room.stream.capture.state=HostMediaState::Running;
     room.members={{"host","Host",true},{"viewer","Controller viewer",false}};
     const auto devices=[] {return std::vector<screenshare::ViewerGamepadDevice>{{"test-pad","Recording controller"}};};
-    const auto read=[](std::string_view)->std::optional<screenshare::RemoteGamepadState>{screenshare::RemoteGamepadState pad;pad.buttons=1;return pad;};
+    std::atomic<uint16_t> buttons{1};
+    const auto read=[&](std::string_view)->std::optional<screenshare::RemoteGamepadState>{screenshare::RemoteGamepadState pad;pad.buttons=buttons.load();return pad;};
     RoomGamepadControl hostControls(true,[host]{return host;},[&]{return room;},nullptr,devices,read);
     hostControls.setObjectName("SessionCard");hostControls.setAttribute(Qt::WA_StyledBackground);
     hostControls.setStyleSheet(uiStyleSheet());hostControls.layout()->setContentsMargins(16,16,16,16);
@@ -812,6 +813,13 @@ void ControllerLagKeepsPermission() {
             grant->isChecked() && selected->isChecked();});
         Check(sink->grants==1 && !sink->released); // No host click, regrant or device allocation.
     }
+    room.stream.remoteShare.state=HostShareState::SourceMinimized;controls->SetVideoAvailable(false);
+    Wait([&]{return !sink->buttons;});
+    const auto epoch=viewer->Read().front().permission;
+    room.stream.remoteShare.state=HostShareState::Live;buttons=3;controls->SetVideoAvailable(true);
+    Wait([&]{return sink->buttons==2;}); // The old button is still physically held, the new one works.
+    buttons=0;Wait([&]{return !sink->buttons;});buttons=1;Wait([&]{return sink->buttons==1;});
+    Check(viewer->Read().front().permission==epoch && sink->grants==1);
     host->Revoke();Wait([&]{return !viewer->Read().front().granted && !grant->isChecked() && sink->released>0;});
 }
 void ViewerRemovalScenario(const std::string& origin) {

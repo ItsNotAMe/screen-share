@@ -255,7 +255,9 @@ void WindowControllerFocus() {
         const auto pauses=pads->paused.load();
         evidence->focused=false;Check(sink.Healthy("viewer") && !pads->buttons);
         Check(sink.Apply("viewer",pad) && !pads->buttons && pads->paused==pauses+1);
-        evidence->focused=true;Check(sink.Apply("viewer",pad) && pads->buttons==pad.buttons);
+        Event neutral;neutral.kind=Kind::Pad;Check(sink.Apply("viewer",neutral));
+        evidence->focused=true;Check(sink.Apply("viewer",pad) && !pads->buttons);
+        Check(sink.Apply("viewer",neutral) && sink.Apply("viewer",pad) && pads->buttons==pad.buttons);
         state->Publish({13,456,42,0,0,640,360});Check(!sink.Apply("viewer",pad));
         sink.Release("viewer");Check(!pads->buttons);
     }
@@ -268,12 +270,18 @@ void RestoredWindowWaitsForPixels() {
     const auto generation=state->Publish(window);
     Check(sink.Grant("viewer",7,0));
     Event key;key.kind=Kind::Key;key.key='W';key.sourceGeneration=generation;key.down=true;
-    Event pad;pad.kind=Kind::Pad;pad.buttons=1;
+    Event pad;pad.kind=Kind::Pad;pad.buttons=1;pad.leftTrigger=128;pad.axes[0]=-30000;
     Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad));
     state->Minimized(window);Check(sink.Healthy("viewer") && !evidence->held && !pads->buttons);
     state->Touch(window); // Windows has restored focus and bounds, but WGC has no new frame yet.
     Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad) && !evidence->held && !pads->buttons);
     Check(state->Publish(window)==generation && sink.Apply("viewer",key) && evidence->held);
+    pad.buttons|=2;pad.rightTrigger=140;pad.axes[3]=22000;
+    Check(sink.Apply("viewer",pad) && pads->buttons==2 && !pads->leftTrigger && !pads->leftX &&
+        pads->rightTrigger==140 && pads->rightY==22000);
+    Event released;released.kind=Kind::Pad;released.leftTrigger=20;released.axes[0]=100;
+    Check(sink.Apply("viewer",released) && sink.Apply("viewer",pad) && pads->buttons==3 &&
+        pads->leftTrigger==128 && pads->leftX==-30000);
     state->Invalidate(window.source);Check(!sink.Apply("viewer",key));sink.Release("viewer");
 }
 int main() {try {

@@ -32,6 +32,7 @@ private:
         uint64_t generation, source;
         bool window, padPaused;
         std::unique_ptr<DesktopDevice> device;
+        uint32_t lastPadControls = 0, blockedPadControls = 0;
     };
     std::shared_ptr<DesktopTargetState> target_;
     std::shared_ptr<Sink> pads_;

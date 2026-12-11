@@ -23,14 +23,22 @@ class StreamGamepadReader {
     static bool displaced(int64_t x,int64_t y,int radius) {return x*x+y*y>int64_t(radius)*radius;}
 public:
     using Read=std::function<std::optional<RemoteGamepadState>(std::string_view)>;
-    Read Next(Read read=ViewerGamepad::ReadState) {
-        std::lock_guard lock(state_->mutex);
-        auto& s=*state_;
+private:
+    static void RememberHeld(State& s) {
         s.heldDevice=s.lastDevice;
         s.buttons=s.last.buttons;
         s.leftTrigger=s.last.leftTrigger>TriggerThreshold;s.rightTrigger=s.last.rightTrigger>TriggerThreshold;
         s.leftStick=displaced(s.last.thumbLX,s.last.thumbLY,LeftDeadZone);
         s.rightStick=displaced(s.last.thumbRX,s.last.thumbRY,RightDeadZone);
+    }
+public:
+    void SuppressHeld() {
+        std::lock_guard lock(state_->mutex);
+        RememberHeld(*state_);
+    }
+    Read Next(Read read=ViewerGamepad::ReadState) {
+        std::lock_guard lock(state_->mutex);
+        auto& s=*state_;RememberHeld(s);
         return [state=state_,generation=++s.generation,read=std::move(read)](std::string_view device)->std::optional<RemoteGamepadState>{
             auto v=read(device); // Never hold the room lock across a device read.
             std::lock_guard guard(state->mutex);

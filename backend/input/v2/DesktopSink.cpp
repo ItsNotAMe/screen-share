@@ -6,6 +6,16 @@
 #include <stdexcept>
 
 namespace screenshare::input {
+namespace {
+// An XInput report repeats the whole state, even without a new press.
+// Use the standard XInput trigger and thumbstick dead zones for rearming.
+enum : uint32_t { LeftTrigger=1u<<16, RightTrigger=1u<<17, LeftStick=1u<<18, RightStick=1u<<19 };
+uint32_t ActivePadControls(const Event& e) {
+    auto displaced=[](int64_t x,int64_t y,int radius){return x*x+y*y>int64_t(radius)*radius;};
+    return e.buttons | (e.leftTrigger>30?LeftTrigger:0) | (e.rightTrigger>30?RightTrigger:0) |
+        (displaced(e.axes[0],e.axes[1],7849)?LeftStick:0) | (displaced(e.axes[2],e.axes[3],8689)?RightStick:0);
+}
+}
 DesktopSink::DesktopSink(std::shared_ptr<DesktopTargetState> target,std::shared_ptr<Sink> pads,Factory factory)
     :target_(std::move(target)),pads_(std::move(pads)),factory_(std::move(factory)) {
     if(!target_ || !factory_)throw std::invalid_argument("Desktop input requires explicit dependencies");
@@ -38,7 +48,10 @@ bool DesktopSink::Healthy(const std::string& peer) {
         if(!focused || ((owner.capabilities&(Mouse|Keyboard)) && target_->Read().generation!=owner.generation))
             owner.device->ReleaseHeldInput();
         if(owner.window && (owner.capabilities&Gamepad)) {
-            if(!focused && !owner.padPaused && !pads_->Pause(peer))return false;
+            if(!focused && !owner.padPaused) {
+                owner.blockedPadControls |= owner.lastPadControls;
+                if(!pads_->Pause(peer))return false;
+            }
             owner.padPaused=!focused;
         }
     }
@@ -47,7 +60,27 @@ bool DesktopSink::Healthy(const std::string& peer) {
 bool DesktopSink::Apply(const std::string& peer,const Event& event) {
     const auto it=owners_.find(peer);if(it==owners_.end() || !Valid(event) || !Healthy(peer))return false;
     auto& owner=it->second;
-    if(event.kind==Kind::Pad)return (owner.capabilities&Gamepad) && (owner.padPaused || pads_->Apply(peer,event));
+    if(event.kind==Kind::Pad) {
+        if(!(owner.capabilities&Gamepad))return false;
+        if(!owner.window)return pads_->Apply(peer,event);
+        owner.lastPadControls=ActivePadControls(event);
+        if(owner.padPaused) {
+            // A viewer can also send synthetic neutral reports while video is
+            // paused. They do not prove the player released a physical button.
+            owner.blockedPadControls |= owner.lastPadControls;
+            return true;
+        }
+        const auto blocked=owner.blockedPadControls;
+        owner.blockedPadControls &= owner.lastPadControls;
+        if(!blocked)return pads_->Apply(peer,event);
+        auto fresh=event;
+        fresh.buttons &= ~blocked;
+        if(blocked&LeftTrigger)fresh.leftTrigger=0;
+        if(blocked&RightTrigger)fresh.rightTrigger=0;
+        if(blocked&LeftStick)fresh.axes[0]=fresh.axes[1]=0;
+        if(blocked&RightStick)fresh.axes[2]=fresh.axes[3]=0;
+        return pads_->Apply(peer,fresh);
+    }
     const uint8_t required=event.kind==Kind::Key?Keyboard:Mouse;
     if(!owner.device || !(owner.capabilities&required) || event.sourceGeneration!=owner.generation)return false;
     const auto mapping=target_->Read();

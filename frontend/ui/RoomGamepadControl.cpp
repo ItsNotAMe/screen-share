@@ -45,7 +45,7 @@ void addShortcut(QHBoxLayout* row,const ViewerShortcut& shortcut,const char* key
 }
 RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<input::Port>()> port,
     std::function<v2::RoomStatus()> room, QWidget* parent, Devices devices, Read read, bool sharedViewer)
-    : QWidget(parent), host_(host), port_(std::move(port)), room_(std::move(room)), read_(std::move(read)) {
+    : QWidget(parent), host_(host), port_(std::move(port)), room_(std::move(room)), read_(windowPad_.Next(std::move(read))) {
     setObjectName("roomGamepadControl");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0); layout->setSpacing(12);
@@ -438,6 +438,12 @@ void RoomGamepadControl::Tick() {
     }
     const auto port = port_(); const auto states = port ? port->Read() : std::vector<input::Status>{};
     const auto room = room_(); const auto selected = peers_->currentData().toString();
+    if(!host_) {
+        const auto state=room.stream.remoteShare.state;
+        const bool unavailable=state==media::HostShareState::SourceMinimized || state==media::HostShareState::SourceUnavailable;
+        if(unavailable && !windowUnavailable_)windowPad_.SuppressHeld();
+        windowUnavailable_=unavailable;
+    }
     const bool sourceAvailable = room.stream.capture.state != media::HostMediaState::SourceUnavailable;
     if(host_) {
         const auto removing = removingViewer ? removingViewer() : QString{};
