@@ -907,7 +907,7 @@ void SharedRoomPage::UpdateInputRequest(){
                 const auto message=name+" requested "+kind+" access";
                 static_cast<MemberName*>(requestLabel_)->setName(message);requestLabel_->setToolTip(message.toHtmlEscaped());
                 allowRequest_->setAccessibleName("Allow: "+message);denyRequest_->setAccessibleName("Deny: "+message);
-                const bool busy=cap!=input::Gamepad && std::any_of(states.begin(),states.end(),[&](const auto& p){return p.peer!=s.peer&&(p.granted&cap);});
+                const bool busy=input::ExclusiveControlInUse(states,s.peer,cap);
                 allowRequest_->setEnabled(s.hostInputEnabled && !busy && publisher_->session().status().stream.capture.state!=media::HostMediaState::SourceUnavailable);
                 allowRequest_->setToolTip(s.hostInputEnabled ? QString{} : QStringLiteral("Remote input is off on this host"));
                 requestBar_->show();return;

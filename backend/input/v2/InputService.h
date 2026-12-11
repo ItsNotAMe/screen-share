@@ -22,7 +22,12 @@ struct Status {
     unsigned reliableQueued = 0, stateQueued = 0;
     bool transportBlocked = false;
     bool hostInputEnabled = false; // Local host has a backend for applying granted input.
+    uint8_t pendingCapabilities = 0; // Reserved while the host applies a grant.
 };
+inline bool ExclusiveControlInUse(const std::vector<Status>& states,const std::string& peer,uint8_t caps) {
+    for(const auto& s:states)if(s.peer!=peer && (caps & (Mouse|Keyboard) & (s.granted|s.pendingCapabilities)))return true;
+    return false;
+}
 // Invoked exclusively on the service's owned input thread, outside the public
 // mailbox mutex. Driver operations must return promptly; hung native calls cannot
 // be preempted. Late grant completion is revalidated against the permission epoch.

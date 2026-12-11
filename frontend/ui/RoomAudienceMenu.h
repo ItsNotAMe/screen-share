@@ -86,7 +86,7 @@ private:
         int denyIndex=-1;
         for(int i=0;i<3;++i){
             auto* b=buttons_[i];const auto cap=caps_[i];const bool active=ready&&(it->granted&cap),pending=ready&&(it->requested&cap);
-            const bool busy=!active && cap!=screenshare::input::Gamepad && std::any_of(states.begin(),states.end(),[&](const auto& s){return s.peer!=id.toStdString()&&(s.granted&cap);});
+            const bool busy=!active && screenshare::input::ExclusiveControlInUse(states,id.toStdString(),cap);
             verbs_[i]=active?Action::Revoke:pending?Action::Allow:Action::Give;
             const QString verb=active?"Revoke":noBackend?"Off":busy?"In use":pending?"Allow":"Give";
             b->setStatus(verb);b->setEnabled(ready && !noBackend && !it->grantPending && !it->revokePending && !busy && (active||source));

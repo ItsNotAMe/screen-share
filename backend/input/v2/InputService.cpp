@@ -189,19 +189,16 @@ struct Service::Impl {
             if(closed)continue;
             if(host && p.withdraw)Withdraw(p,lock);
             if(host && p.grant) {
-                const auto caps=*p.grant; p.grant.reset();
-                bool busy=false; unsigned pads=0;
+                const auto caps=*p.grant;
                 std::array<bool,3> occupied{};
                 for(const auto& [other,q]:peers) if(other!=id) {
-                    busy|=(caps & q.status.granted & (Mouse|Keyboard))!=0;
-                    if(q.status.granted & Gamepad) { ++pads; if(q.padSlot>=0) occupied[q.padSlot]=true; }
+                    if((q.status.granted & Gamepad) && q.padSlot>=0)occupied[q.padSlot]=true;
                 }
-                if((caps&Gamepad) && pads>=std::min(3u,4-std::min(4u,localPads)))busy=true;
                 int slot=-1;
                 if(caps&Gamepad) for(int i=0;i<3;++i)if(!occupied[i]) {slot=i;break;}
                 bool granted=false;
                 const auto permission = p.status.permission;
-                if(!busy && sink && p.status.ready && (caps & allowed)==caps) {
+                if(sink && p.status.ready && (caps & allowed)==caps) {
                     try { granted=External(lock,[&] {return sink->Grant(id,caps,slot);}); } catch(...) {}
                 }
                 if (p.status.permission != permission || closed || !p.status.ready) {
@@ -212,11 +209,11 @@ struct Service::Impl {
                     // A partially successful backend grant must also be released.
                     if(sink)External(lock,[&] {sink->Release(id);});
                     if (p.status.permission != permission || closed) continue;
-                    Revoke(p,busy?Reason::Ownership:Reason::Backend); continue;
+                    Revoke(p,Reason::Backend); continue;
                 }
                 uint8_t denied=0;
                 for(const auto& queued:p.outgoing)if(queued.event.kind==Kind::RequestDenied)denied|=queued.event.capabilities;
-                Clear(p,true); p.status.granted=caps; p.status.requested&=~caps; p.status.grantPending=false;
+                Clear(p,true); p.grant.reset(); p.status.granted=caps; p.status.requested&=~caps; p.status.grantPending=false;
                 p.status.permission=++nextPermission; p.status.reason=Reason::None;
                 p.padSlot=slot; p.lastInput=Clock::now();
                 Event e; e.kind=Kind::Permission; e.capabilities=caps; Queue(p,e);
@@ -310,6 +307,19 @@ bool Service::Request(const std::string& id,uint8_t caps) {
 bool Service::Grant(const std::string& id,uint8_t caps) {
     std::lock_guard lock(impl_->mutex); auto it=impl_->peers.find(id);
     if(impl_->closed || !impl_->host || !impl_->sink || it==impl_->peers.end() || !it->second.status.ready || !caps || (caps&~impl_->allowed))return false;
+    // Reserve ownership with the host's decision, including while the driver is
+    // applying it. A conflict must leave the other grants and requests intact.
+    unsigned pads=0;uint8_t occupied=0;
+    for(const auto& [other,q]:impl_->peers)if(other!=id){
+        const auto reserved=q.grant.value_or(q.status.granted);
+        occupied|=reserved;
+        if(reserved&Gamepad)++pads;
+    }
+    if((caps & occupied & (Mouse|Keyboard)) ||
+       ((caps&Gamepad) && pads>=std::min(3u,4-impl_->localPads))){
+        if(!it->second.status.granted && !it->second.grant)it->second.status.reason=Reason::Ownership;
+        return false;
+    }
     // A pending release acknowledgement must reach the viewer before a newer
     // explicit grant; otherwise it is indistinguishable from watchdog renewal.
     impl_->SetGrant(it->second,caps); return true;
@@ -474,6 +484,7 @@ std::vector<Status> Service::Read() const {
     const auto now = Clock::now();
     for(const auto& [id,p]:impl_->peers) {
         auto status = p.status;
+        status.pendingCapabilities=p.grant.value_or(0);
         status.hostInputEnabled = impl_->host && bool(impl_->sink);
         status.reliableQueued = unsigned(p.incoming.size() + p.outgoing.size());
         status.stateQueued = unsigned(std::count_if(p.incomingState.begin(), p.incomingState.end(), [](const auto& value) { return bool(value); }) +

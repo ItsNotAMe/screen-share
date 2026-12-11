@@ -376,12 +376,12 @@ void Allocation() {
     auto sink=std::make_shared<RecordingSink>(); Service host(true,sink);
     for(unsigned i=0;i<4;++i)host.Bind(std::to_string(i),"connection",true);
     Check(host.Grant("0",Mouse|Keyboard|Gamepad)); Wait([&] {return Read(host,"0").granted==7;});
-    Check(host.Grant("1",Mouse)); Wait([&] {return Read(host,"1").reason==Reason::Ownership;});
+    Check(!host.Grant("1",Mouse)); Check(Read(host,"1").reason==Reason::Ownership);
     Check(host.Grant("1",Gamepad)); Check(host.Grant("2",Gamepad));
     Wait([&] {return Read(host,"1").granted==Gamepad && Read(host,"2").granted==Gamepad;});
-    Check(host.Grant("3",Gamepad)); Wait([&] {return Read(host,"3").reason==Reason::Ownership;});
+    Check(!host.Grant("3",Gamepad)); Check(Read(host,"3").reason==Reason::Ownership);
     host.Configure(7,3); Check(host.Grant("0",Gamepad)); Wait([&] {return Read(host,"0").granted==Gamepad;});
-    Check(host.Grant("1",Gamepad)); Wait([&] {return Read(host,"1").reason==Reason::Ownership;});
+    Check(!host.Grant("1",Gamepad)); Check(Read(host,"1").reason==Reason::Ownership);
     host.Remove("0"); Wait([&] {return !Read(host,"0").ready;});
     Check(host.Grant("1",Gamepad)); Wait([&] {return Read(host,"1").granted==Gamepad;});
     // Removal must not exhaust the lifetime peer bound after many rejoins.
@@ -390,6 +390,41 @@ void Allocation() {
         host.Remove(id); Wait([&] {return Read(host,id).peer.empty();});
     }
     Service disabled(true); disabled.Bind("viewer","connection",true); Check(!disabled.Grant("viewer",7));
+}
+void CompetingRequests() {
+    class Delayed final : public Sink {
+    public:
+        std::promise<void> entered, resume;
+        bool Grant(const std::string& peer,uint8_t,int) override {
+            if(peer=="second"){entered.set_value();resume.get_future().wait();}return true;
+        }
+        bool Apply(const std::string&,const Event&) override {return true;}
+        void Release(const std::string&) noexcept override {}
+    };
+    auto sink=std::make_shared<Delayed>();Service host(true,sink),first(false),second(false);
+    host.Bind("first","one",true);first.Bind("host","one",true);
+    host.Bind("second","two",true);second.Bind("host","two",true);
+    auto pump=[&]{
+        for(auto [name,viewer]:{std::pair{"first",&first},std::pair{"second",&second}}){
+            for(auto& p:host.Drain(name,true,true))viewer->Receive("host",p.reliable,p.bytes);
+            for(auto& p:viewer->Drain("host",true,true))host.Receive(name,p.reliable,p.bytes);
+        }
+    };
+    Check(host.Grant("first",Gamepad));Wait([&]{pump();return Read(first,"host").granted==Gamepad;});
+    const auto firstEpoch=Read(first,"host").permission;
+    Check(first.Request("host",Mouse|Keyboard) && second.Request("host",Mouse|Keyboard));pump();
+    Check(Read(host,"first").requested==(Mouse|Keyboard) && Read(host,"second").requested==(Mouse|Keyboard));
+    auto applying=sink->entered.get_future();Check(host.Grant("second",Mouse|Keyboard));
+    const bool started=applying.wait_for(1s)==std::future_status::ready;
+    const bool pending=ExclusiveControlInUse(host.Read(),"first",Mouse|Keyboard);
+    const bool conflict=host.Grant("first",Mouse|Keyboard|Gamepad);sink->resume.set_value();
+    Check(started && pending && !conflict);
+    Wait([&]{pump();return Read(second,"host").granted==(Mouse|Keyboard);});
+    Check(!host.Grant("first",Mouse|Keyboard|Gamepad));
+    for(auto s:{Read(host,"first"),Read(first,"host")})
+        Check(s.permission==firstEpoch && s.granted==Gamepad && s.requested==(Mouse|Keyboard));
+    host.Revoke("second");Check(host.Grant("first",Mouse|Keyboard|Gamepad));
+    Wait([&]{pump();return Read(first,"host").granted==7 && !Read(second,"host").granted;});
 }
 void DelayedDriverGrant() {
     class Delayed final : public Sink {
@@ -557,6 +592,6 @@ void WithdrawalCrossesNewGrant() {
     Check(state->active==Keyboard && Read(host).granted==Keyboard);
 }
 int main() {
-    try {Protocol();SelectiveRelease();WithdrawalCrossesNewGrant();WatchdogKeepsGrant();WatchdogRevalidation();WithdrawalDuringRenewal();DelayedOwnerKeepsFreshInput();RelativeMotion();Safety();Allocation();Congestion();DelayedDriverGrant();RepeatedRevoke();AdditiveRequests();RequestDuringGrant();Observations();StalePollingOwner();std::cout<<"{\"passed\":true,\"physical_input\":false}\n";}
+    try {Protocol();CompetingRequests();SelectiveRelease();WithdrawalCrossesNewGrant();WatchdogKeepsGrant();WatchdogRevalidation();WithdrawalDuringRenewal();DelayedOwnerKeepsFreshInput();RelativeMotion();Safety();Allocation();Congestion();DelayedDriverGrant();RepeatedRevoke();AdditiveRequests();RequestDuringGrant();Observations();StalePollingOwner();std::cout<<"{\"passed\":true,\"physical_input\":false}\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

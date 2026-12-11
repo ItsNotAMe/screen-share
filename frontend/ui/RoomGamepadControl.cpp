@@ -234,7 +234,7 @@ bool RoomGamepadControl::changePeerAccess(const QString& id,uint8_t cap,PeerActi
         const bool removing=action==PeerAction::Revoke;
         if(removing!=bool(state.granted&cap) || (!removing && (action==PeerAction::Allow)!=bool(state.requested&cap)))return false;
         if(!removing && (room.stream.capture.state==media::HostMediaState::SourceUnavailable ||
-           ((cap&(input::Mouse|input::Keyboard)) && std::any_of(states.begin(),states.end(),[&](const auto& s){return s.peer!=peer && (s.granted&cap); }))))return false;
+           input::ExclusiveControlInUse(states,peer,cap)))return false;
         const auto next=uint8_t(removing?(state.granted&~cap):(state.granted|cap));
         if(!next){port->Revoke(peer);return true;}
         if((!removing && prepareGrant && !prepareGrant(next)) || !port->Grant(peer,next)){
@@ -450,11 +450,13 @@ void RoomGamepadControl::Tick() {
                     button->setIcon(uiIcon(entry.first));button->setIconSize(QSize(18,18));button->setFixedSize(32,32);buttons->addWidget(button);
                     connect(button,&QPushButton::clicked,this,[this,id,button,cap=uint8_t(entry.second)] {
                         auto port=port_();if(!port)return;
-                        for(const auto& state:port->Read()) if(state.peer==id.toStdString()) {
+                        const auto states=port->Read();
+                        for(const auto& state:states) if(state.peer==id.toStdString()) {
                             if(state.requested&cap) {
                                 auto* menu=new RoomMenu(button);menu->setObjectName("PeerRequestMenu");
                                 const auto control=cap==input::Mouse?"mouse":cap==input::Keyboard?"keyboard":"controller";
                                 auto* allow=menu->addAction(QString("Allow %1").arg(control));allow->setObjectName("allowRequestedControl");
+                                allow->setEnabled(!input::ExclusiveControlInUse(states,state.peer,cap));
                                 auto* deny=menu->addAction(QString("Deny %1").arg(control));deny->setObjectName("denyRequestedControl");
                                 connect(allow,&QAction::triggered,this,[this,id,cap]{RespondToRequest(id,cap,true);});
                                 connect(deny,&QAction::triggered,this,[this,id,cap]{RespondToRequest(id,cap,false);});
@@ -509,13 +511,15 @@ void RoomGamepadControl::Tick() {
                     button->setProperty("pendingRequest",waiting);button->setProperty("requestPulse",false);
                     button->style()->unpolish(button);button->style()->polish(button);button->update();
                 }
-                button->setChecked(on);button->setEnabled(ready&&sourceAvailable&&!state->grantPending&&!state->revokePending && removing!=id);
+                const bool busy=input::ExclusiveControlInUse(states,member.peerId,uint8_t(cap));
+                button->setChecked(on);button->setEnabled(ready&&sourceAvailable&&!state->grantPending&&!state->revokePending && removing!=id && (!busy||waiting));
                 const auto control=cap==input::Mouse?"mouse":cap==input::Keyboard?"keyboard":"controller";
                 const auto label=waiting?QString("%1 requested %2. Click to allow or deny %2.").arg(name,control):
                     QString("%1 %2 %3 %4").arg(on?"Revoke":"Grant",control,on?"from":"to",name);
                 const auto focusHint=room.capture.selected.kind==media::CaptureKind::Window && (cap&(input::Mouse|input::Keyboard))?
                     QString(" Input pauses while the shared window is not focused."):QString{};
-                const auto availabilityHint=!sourceAvailable?QString(" Choose a share source before granting control."):
+                const auto availabilityHint=busy?QString(" This control is in use by another viewer."):
+                    !sourceAvailable?QString(" Choose a share source before granting control."):
                     ready && state->paused?QString(" Input paused; permission is kept. Fresh input resumes automatically."):QString{};
                 button->setToolTip(label+focusHint+availabilityHint);button->setAccessibleName(label+focusHint+availabilityHint);
             }
