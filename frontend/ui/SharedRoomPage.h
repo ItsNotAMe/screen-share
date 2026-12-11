@@ -24,6 +24,9 @@ protected:
     void closeEvent(QCloseEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    class RemovalDialog;
+    QPointer<RemovalDialog> removal_;
+    void ConfirmRemoval(const QString& peer);
     void Refresh();
     void LayoutPeople();
     void LayoutScreens();

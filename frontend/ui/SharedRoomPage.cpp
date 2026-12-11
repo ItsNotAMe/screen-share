@@ -252,6 +252,38 @@ protected:
 };
 }
 
+class SharedRoomPage::RemovalDialog final : public SessionPopup {
+public:
+    const QString peer;
+    QLabel* prompt=new QLabel;
+    QPushButton* confirm=new QPushButton("Remove");
+    RemovalDialog(const QString& id,QWidget* parent):SessionPopup("Remove from room",parent),peer(id){
+        setObjectName("roomRemoveConfirmation");setAttribute(Qt::WA_DeleteOnClose);
+        prompt->setTextFormat(Qt::PlainText);prompt->setWordWrap(true);body->addWidget(prompt);
+        auto* actions=new QHBoxLayout;auto* cancel=new QPushButton("Cancel");
+        cancel->setDefault(true);confirm->setAutoDefault(false);confirm->setObjectName("confirmViewerRemoval");
+        actions->addStretch();actions->addWidget(cancel);actions->addWidget(confirm);body->addLayout(actions);
+        connect(cancel,&QPushButton::clicked,this,&QDialog::reject);
+    }
+    void sync(const QString& display,bool ready){
+        prompt->setText(QString("Remove %1 from this room? Their share and remote control will stop. They can rejoin with the invite link.").arg(display));
+        confirm->setEnabled(ready);
+        confirm->setToolTip(ready?QString{}:QStringLiteral("Wait for the room to reconnect."));
+    }
+};
+
+void SharedRoomPage::ConfirmRemoval(const QString& id) {
+    if(ending_ || !connection_.Ready() || !CanManageRoom() || id==connection_.self() || !Member(id))return;
+    if(removal_ && removal_->isVisible()){removal_->raise();return;}
+    auto* dialog=new RemovalDialog(id,this);removal_=dialog;
+    connect(dialog,&QDialog::finished,this,[this,dialog]{if(removal_==dialog)removal_.clear();});
+    connect(dialog->confirm,&QPushButton::clicked,dialog,[this,dialog,id]{
+        if(ending_ || !connection_.Ready() || !CanManageRoom() || !Member(id))return;
+        connection_.Remove(id);dialog->accept();
+    });
+    Refresh();dialog->open();
+}
+
 SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory factory, bool loopback, bool enumerate, RoomProfile* profile)
     : defaults_(std::move(config)), factory_(std::move(factory)), loopback_(loopback), enumerate_(enumerate),
       profile_(profile), connection_(loopback) {
@@ -400,6 +432,7 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 }
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
+    if(removal_ && (!Member(removal_->peer) || !CanManageRoom()))removal_->reject();
     invite_->setEnabled(ready); share_->setEnabled(publisher_ ? CanEditShare() : ready);
     SyncSettings();
     share_->setText(publisher_ ? "Your screen" : "Share screen");
@@ -421,27 +454,14 @@ void SharedRoomPage::Refresh() {
         auto* row = static_cast<MemberRow*>(memberRows_.value(m.id));
         if (!row) {
             row = new MemberRow; row->setProperty("peer",m.id);
-            connect(row->remove,&QAction::triggered,this,[this,id=m.id]{
-                const auto* target = Member(id); if (!target || roster_.moderator != connection_.self()) return;
-                auto* dialog = new SessionPopup("Remove from room",this); dialog->setObjectName("roomRemoveConfirmation"); dialog->setAttribute(Qt::WA_DeleteOnClose);
-                auto* prompt = new QLabel(QString("Remove %1 from this room? Their connection and screen share will stop. They can rejoin with the invite link.").arg(target->name));
-                prompt->setTextFormat(Qt::PlainText); prompt->setWordWrap(true); dialog->body->addWidget(prompt);
-                auto* actions = new QHBoxLayout; auto* cancel = new QPushButton("Cancel"); auto* confirm = new QPushButton("Remove");
-                confirm->setObjectName("confirmViewerRemoval"); cancel->setDefault(true); confirm->setAutoDefault(false);
-                actions->addStretch(); actions->addWidget(cancel); actions->addWidget(confirm); dialog->body->addLayout(actions);
-                connect(cancel,&QPushButton::clicked,dialog,&QDialog::reject);
-                connect(confirm,&QPushButton::clicked,dialog,[this,dialog,id]{
-                    if (roster_.moderator == connection_.self() && Member(id)) connection_.Remove(id);
-                    dialog->accept();
-                });
-                dialog->open();
-            });
+            connect(row->remove,&QAction::triggered,this,[this,id=m.id]{ConfirmRemoval(id);});
             memberRows_.insert(m.id,row); rows_->insertWidget(rows_->count()-1,row);
         }
         QString display = m.name;
         if (std::count_if(roster_.members.begin(), roster_.members.end(), [&](const auto& other){return other.name == m.name;}) > 1)
             display += " · " + m.id.left(5);
         if (self) display += " (you)";
+        if(removal_ && removal_->peer==m.id)removal_->sync(display,ready);
         const bool current = self ? publisher_ && stage_->currentWidget()==publisher_.get() :
             viewer_ && viewer_->isEnabled() && watching_ == m.id && watchStream_==m.stream && stage_->currentWidget() == viewer_.get();
         const bool switching=!self && viewer_ && !viewer_->isEnabled() && pendingPeer_==m.id && pendingStream_==m.stream;

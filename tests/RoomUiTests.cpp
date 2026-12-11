@@ -3067,7 +3067,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
             }
         }
     };
-    auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
+    auto openRemoval=[&](RoomApplication& app,const QString& name) {
         QPushButton* options=nullptr;
         for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
             if (opt->isVisible() && opt->accessibleName().endsWith(name)) options=opt;
@@ -3078,7 +3078,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         checkRoundedMenu(menu);
         if(!previews.isEmpty())Check(menu->grab().save(QDir(previews).filePath("shared-room-remove-menu.png")));
         menu->hide(); remove->trigger();
-        auto* dialog=app.window().findChild<QDialog*>("roomRemoveConfirmation"); Check(dialog && dialog->isVisible());
+        for(auto* dialog:app.window().findChildren<QDialog*>("roomRemoveConfirmation"))if(dialog->isVisible())return dialog;
+        throw std::runtime_error("Missing member removal confirmation");
+    };
+    auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
+        auto* dialog=openRemoval(app,name);
         if (confirm) dialog->findChild<QPushButton*>("confirmViewerRemoval")->click(); else dialog->reject();
     };
     confirmRemoval(*alice,"Casey",false); Check(casey->browser()->inRoom());
@@ -3911,7 +3915,12 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     audience(*casey,{"Blair"});watch(*blair,QString::fromStdString(c));
     Wait([&]{auto state=stateFor(remainingInput,c);return state && state->ready;});
     Wait([&]{auto state=stateFor(surviving->session().input(),b.toStdString());return state && state->granted==screenshare::input::Gamepad;});
+    QPointer<QDialog> obsolete=openRemoval(*blair,"Casey");
+    drop(peer,"room");
+    Wait([&]{return !obsolete->findChild<QPushButton*>("confirmViewerRemoval")->isEnabled();});
+    Wait([&]{return obsolete->findChild<QPushButton*>("confirmViewerRemoval")->isEnabled();});
     button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
+    Wait([&]{return !obsolete || !obsolete->isVisible();});
     audience(*blair,{});tileCount(*blair,b,0);
     Wait([&]{return !media(*blair,false);});
     casey->browser()->OpenJoin(id);button(*casey,"joinV2Room")->click();
@@ -3952,10 +3961,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{return granted(removedPort) && granted(otherPort);});
     const auto removedGrant=stateFor(removedPort,peer)->permission,otherGrant=stateFor(otherPort,peer)->permission;
     const auto releases=blairPad->released.load();
+    auto* confirmation=openRemoval(*blair,"Casey");
+    button(*casey,"TitleProfile")->click();
+    auto* nickname=casey->window().findChild<QLineEdit*>("profileNickname");Check(nickname && nickname->isVisible());
+    nickname->setText("Alice");
+    Wait([&]{for(auto* label:confirmation->findChildren<QLabel*>())
+        if(label->text().contains("Alice · "+QString::fromStdString(rejoined).left(5)))return true;return false;});
+    nickname->setText("Casey");button(*casey,"preferencesBack")->click();
+    audience(*blair,{"Alice","Casey"});
     drop(rejoined,"outage"); // Only the room roster is offline. Both media sessions are still active.
     Wait([&]{return button(*blair,"toggleSharedRoomPeople")->text()=="2 online";});
     audience(*blair,{"Alice","Casey"});
-    confirmRemoval(*blair,"Casey",true);
+    confirmation->findChild<QPushButton*>("confirmViewerRemoval")->click();
     audience(*blair,{"Alice"});tileCount(*alice,b,1);
     Wait([&]{return !media(*blair,false) && !stateFor(hostInput,rejoined) && blairPad->released>releases;});
     for(auto* app:{blair.get(),alice.get()})
@@ -3969,7 +3986,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Check(!media(*casey,true) && !media(*casey,false) && !removedPort->SubmitIfCurrent(peer,removedGrant,press));
     Wait([&]{for(auto* label:casey->window().findChildren<QLabel*>("ToastText"))
         if(label->isVisible() && label->text()=="You were removed from the room.")return true;return false;});
-    button(*alice,"leaveSharedRoom")->click();Wait([&]{return !alice->browser()->inRoom();});
+    confirmRemoval(*blair,"Alice",true);Wait([&]{return !alice->browser()->inRoom();});
+    audience(*blair,{});tileCount(*blair,b,0);
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     replacementWindow.closeWriteChannel();Check(replacementWindow.waitForFinished(5000));
