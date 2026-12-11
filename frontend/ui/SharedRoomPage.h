@@ -60,7 +60,7 @@ private:
     QWidget *shareTile_, *shareDivider_;
     QHBoxLayout* screens_;
     QLabel *title_, *empty_, *notice_;
-    QPushButton *share_, *shareOptions_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
+    QPushButton *share_, *stopShare_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
     QPushButton *inputChevron_,*allowRequest_,*denyRequest_;
     QWidget* requestBar_;QLabel* requestLabel_;
     QString requestedPeer_;uint8_t requestedInput_=0;

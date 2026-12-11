@@ -3347,11 +3347,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(incoming->isVisible() && !outgoing->isVisible());
     const auto original=outgoing->session().status();
     auto openReplacement=[&] {
-        auto* split=button(*blair,"roomShareOptions");Check(split && split->isVisible());
-        auto* menu=split->menu();menu->popup(split->mapToGlobal(QPoint()));
-        Check(menu->actions().size()==1 && menu->actions().front()->objectName()=="stopSharedScreen");
-        if(!previews.isEmpty())Check(menu->grab().save(QDir(previews).filePath("shared-room-stop-menu.png")));
-        menu->hide();Wait([&]{return button(*blair,"shareRoomScreen")->isEnabled();});button(*blair,"shareRoomScreen")->click();
+        auto* stop=button(*blair,"stopSharedScreen");Check(stop && stop->isVisible() && !stop->menu());
+        Wait([&]{return button(*blair,"shareRoomScreen")->isEnabled();});button(*blair,"shareRoomScreen")->click();
         for(auto* dialog:blair->window().findChildren<QDialog*>("SourcePickerDialog"))
             if(dialog->isVisible()) return static_cast<SourcePickerDialog*>(dialog);
         throw std::runtime_error("Missing room source picker");
@@ -3425,7 +3422,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
     openSettings(*casey,{"Playback"},"Playback");
-    blair->window().findChild<QAction*>("stopSharedScreen")->trigger();
+    button(*blair,"stopSharedScreen")->click();
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});
     Check(!tabsFor(*casey)->isVisible() && !button(*casey,"openSessionSettings")->isVisible());
     openSettings(*blair,{"Room"},"Room");closeSettings(*blair);

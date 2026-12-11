@@ -293,15 +293,15 @@ QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; mar
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
 QWidget#roomLocalShareTile { background: #172b24; border: 1px dashed #508672; border-radius: 7px; }
 QWidget#roomLocalShareTile[liveShare="true"] { background: #18332b; border: 1px solid #427865; }
-QWidget#roomLocalShareTile[selected="true"] { border: 2px solid #70ddc8; }
+
 QWidget#shareTileDivider { background: #497263; border: none; }
-QPushButton#shareRoomScreen, QPushButton#roomShareOptions { color: #b5ead8; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px; }
-QPushButton#roomShareOptions { padding: 0; }
-QPushButton#shareRoomScreen:hover, QPushButton#roomShareOptions:hover { background: #244439; }
-QPushButton#shareRoomScreen:focus, QPushButton#roomShareOptions:focus { border-color: #75c9b6; }
-QPushButton#roomShareOptions::menu-indicator { image: none; width: 0; }
+QPushButton#shareRoomScreen, QPushButton#stopSharedScreen { color: #b5ead8; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px; }
+QPushButton#stopSharedScreen { padding: 0; }
+QPushButton#shareRoomScreen:hover, QPushButton#stopSharedScreen:hover { background: #244439; }
+QPushButton#shareRoomScreen:focus, QPushButton#stopSharedScreen:focus { background: #305346; border-color: transparent; }
+QPushButton#stopSharedScreen:hover { background: #513634; }
 QPushButton#roomAudience { background: transparent; border: 1px solid transparent; color: #bfdfd2; padding: 0 4px; border-radius: 5px; }
-QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #254438; border-color: #508672; }
+QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #305346; border-color: transparent; }
 QPushButton#roomAudience::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
 QPushButton#roomScreenPicker[joinedControls="true"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -341,9 +341,6 @@ QPushButton#PeerCapability:hover { background: #263c34; }
 QPushButton#PeerCapability[pendingRequest="true"] { background: #40351f; border-color: #d6ad59; }
 QPushButton#PeerCapability[pendingRequest="true"][requestPulse="true"] { background: #554423; border-color: #efc977; }
 QPushButton#PeerCapability[pendingRequest="true"]:hover { background: #655027; }
-QMenu#roomShareMenu { background: #19251f; color: #edf5f2; border: 1px solid #40594e; padding: 4px; }
-QMenu#roomShareMenu::item { padding: 7px 14px; border-radius: 4px; }
-QMenu#roomShareMenu::item:selected { background: #32473d; color: white; }
 QMenu#PeerRequestMenu { background: #191e1c; color: #edf5f2; border: 1px solid #3c4b45; padding: 5px; }
 QMenu#PeerRequestMenu::item { padding: 9px 14px; border-radius: 4px; }
 QMenu#PeerRequestMenu::item:selected { background: #25584b; color: #c7fff2; }

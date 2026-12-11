@@ -28,7 +28,7 @@
 using namespace screenshare;
 
 namespace {
-class MemberName final : public QLabel {
+class MemberName : public QLabel {
 public:
     void setName(const QString& name) { if (name_!=name) { name_=name; elide(); updateGeometry(); } }
     QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(name_)+2,QLabel::sizeHint().height()}; }
@@ -38,6 +38,15 @@ protected:
 private:
     QString name_;
     void elide() { setText(fontMetrics().elidedText(name_,Qt::ElideRight,width())); }
+};
+// Center the title’s visible letters using the same ink measurements as the badge.
+class RoomHeading final : public MemberName {
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);const auto ink=QFontMetricsF(font(),this).tightBoundingRect(text());
+        p.setPen(palette().color(QPalette::WindowText));
+        p.drawText(QPointF(contentsRect().left()-ink.left(),qRound(contentsRect().y()+contentsRect().height()/2.0-ink.center().y())),text());
+    }
 };
 void setFlag(QWidget* widget,const char* property,bool enabled) {
     if (widget->property(property).isValid() && widget->property(property).toBool()==enabled) return;
@@ -214,11 +223,11 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     auto* page = new QVBoxLayout(this); UiSpacing::applyPage(page);
     auto* bar = new QWidget; bar->setObjectName("sharedRoomHeader");
     auto* header = new QHBoxLayout(bar); header->setContentsMargins(0,0,0,0); page->addWidget(bar);
-    auto* title=new MemberName; title_=title; title->setName("Joining room…"); title_->setObjectName("SessionTitle"); title_->setTextFormat(Qt::PlainText);
-    header->setSpacing(12); header->addWidget(title_);
+    auto* title=new RoomHeading; title_=title; title->setName("Joining room…"); title_->setObjectName("SessionTitle"); title_->setTextFormat(Qt::PlainText);
+    header->setSpacing(12); header->addWidget(title_,0,Qt::AlignVCenter);
     peopleButton_=new IconLabelButton({},6,9);peopleButton_->setObjectName("toggleSharedRoomPeople");
     peopleButton_->setCheckable(true);peopleButton_->setFixedHeight(30);peopleButton_->setIconSize({14,14});
-    peopleButton_->setLayoutDirection(Qt::RightToLeft);header->addWidget(peopleButton_);header->addStretch(1);peopleButton_->hide();
+    peopleButton_->setLayoutDirection(Qt::RightToLeft);header->addWidget(peopleButton_,0,Qt::AlignVCenter);header->addStretch(1);peopleButton_->hide();
     connect(peopleButton_,&QPushButton::clicked,this,[this](bool checked){peopleExpanded_=checked;LayoutPeople();});
     requestBar_=new QWidget;auto* requestRow=new QHBoxLayout(requestBar_);requestRow->setContentsMargins(0,0,0,0);requestRow->setSpacing(6);
     requestLabel_=new MemberName;requestLabel_->setTextFormat(Qt::PlainText);requestRow->addWidget(requestLabel_,1);
@@ -240,13 +249,13 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     static_cast<AudienceButton*>(audience_)->access->publisher=[this]{return publisher_ && publisher_->isEnabled() && !ending_?publisher_.get():nullptr;};
     shareDivider_=new QWidget;shareDivider_->setObjectName("shareTileDivider");shareDivider_->setFixedSize(1,20);
     own->addWidget(shareDivider_,0,Qt::AlignVCenter);shareDivider_->hide();
-    shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(34,40);
-    shareOptions_->setIcon(uiIcon("chevron-down","#b0d4c8")); shareOptions_->setIconSize({14,14});
-    shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Sharing options");
-    auto* shareMenu=new QMenu(shareOptions_);shareMenu->setObjectName("roomShareMenu");
-    shareOptions_->setMenu(shareMenu); own->addWidget(shareOptions_); shareOptions_->hide();
-    auto* stop=shareMenu->addAction(uiIcon("stop","#efb0a6"),"Stop sharing"); stop->setObjectName("stopSharedScreen");
-    connect(stop,&QAction::triggered,this,[this]{if(publisher_){publisher_->setEnabled(false);shareOptions_->setEnabled(false);publisher_->close();}});
+    stopShare_=new QPushButton;stopShare_->setObjectName("stopSharedScreen");stopShare_->setFixedSize(36,40);
+    stopShare_->setIcon(uiIcon("stop","#efb0a6"));stopShare_->setIconSize({18,18});
+    stopShare_->setAccessibleName("Stop sharing");stopShare_->setToolTip("Stop sharing");
+    own->addWidget(stopShare_);stopShare_->hide();
+    connect(stopShare_,&QPushButton::clicked,this,[this]{
+        if(publisher_ && publisher_->isEnabled()){publisher_->setEnabled(false);stopShare_->setEnabled(false);publisher_->close();}
+    });
     auto* strip=new DockScreens; streamPanel_=strip; strip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     strip->setMinimumWidth(46); strip->setFixedHeight(44); dock->addWidget(strip,1);
     screens_=new QHBoxLayout(strip); screens_->setSizeConstraint(QLayout::SetNoConstraint); screens_->setContentsMargins(0,0,0,0);
@@ -354,9 +363,9 @@ void SharedRoomPage::Refresh() {
     share_->setAccessibleDescription(share_->toolTip());
     share_->setIcon(uiIcon("display","#83e8db"));
     setFlag(shareTile_,"liveShare",bool(publisher_));
-    setFlag(shareTile_,"selected",publisher_ && stage_->currentWidget()==publisher_.get());shareDivider_->setVisible(bool(publisher_));
+    shareDivider_->setVisible(bool(publisher_));
     audience_->setVisible(bool(publisher_));
-    shareOptions_->setVisible(bool(publisher_));shareOptions_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
+    stopShare_->setVisible(bool(publisher_));stopShare_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
     for (const auto& id : streamCards_.keys()) {
         const auto* member=Member(id);
