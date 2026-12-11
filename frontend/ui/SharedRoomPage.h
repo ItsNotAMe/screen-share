@@ -37,6 +37,7 @@ private:
     void ChooseSource(bool replacing = false);
     void StartMedia(bool publishing, const QString& publisher, const QString& stream);
     void Watch(const QString&, const QString&);
+    void RetireViewer();
     void MediaClosed(bool publishing);
     void End(Error, const QString&);
     void MaybeFinish();

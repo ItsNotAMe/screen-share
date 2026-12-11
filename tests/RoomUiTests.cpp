@@ -3519,6 +3519,23 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{auto state=stateFor(input,c);return state && state->ready;});
     Check(input->Grant(c,screenshare::input::Gamepad));
     Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});
+    {
+        auto* originalViewer=media(*casey,false);QPointer<RoomSessionWindow> retiring=originalViewer;
+        auto tile=[&](const QString& id)->QPushButton*{
+            for(auto* t:casey->window().findChildren<QPushButton*>("watchMember"))if(t->property("peer")==id)return t;
+            return nullptr;
+        };
+        auto* first=tile(a);auto* second=tile(b);Check(first && second && first->isChecked());
+        second->click();
+        Check(second->isChecked() && !first->isChecked() && !button(*casey,"screenInputChevron")->isVisible());
+        first->click(); // Both choices arrive before the old viewer finishes closing.
+        Check(first->isChecked() && !second->isChecked());
+        Wait([&]{auto* v=media(*casey,false);return retiring.isNull() && v && first->isChecked() &&
+            v->session().status().roomId==media(*alice,true)->session().status().roomId && v->session().frameStatistics().received>=3;});
+        Wait([&]{auto state=stateFor(input,c);return state && state->ready && !state->granted;});
+        Check(input->Grant(c,screenshare::input::Gamepad));
+        Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});
+    }
     watch(*casey,b);
     audience(*alice,{"Blair"});audience(*blair,{"Alice","Casey"});tileCount(*casey,a,1);tileCount(*casey,b,2);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});

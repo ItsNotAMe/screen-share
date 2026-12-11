@@ -366,7 +366,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         if (notice_->property("reconnecting").toBool()) { notice_->hide(); notice_->setProperty("reconnecting",false); }
         if (viewer_) {
             const auto* member = Member(watching_);
-            if (!member || member->stream != watchStream_) viewer_->close();
+            if (!member || member->stream != watchStream_) RetireViewer();
         }
         Refresh();
         if (!entered_) { entered_ = true; if (admitted) admitted(); }
@@ -443,7 +443,8 @@ void SharedRoomPage::Refresh() {
             display += " · " + m.id.left(5);
         if (self) display += " (you)";
         const bool current = self ? publisher_ && stage_->currentWidget()==publisher_.get() :
-            viewer_ && watching_ == m.id && stage_->currentWidget() == viewer_.get();
+            viewer_ && viewer_->isEnabled() && watching_ == m.id && watchStream_==m.stream && stage_->currentWidget() == viewer_.get();
+        const bool switching=!self && viewer_ && !viewer_->isEnabled() && pendingPeer_==m.id && pendingStream_==m.stream;
         const bool host=m.id==roster_.moderator;
         const bool away=!m.connected || (!m.live && !m.stream.isEmpty());
         row->name->setName(display); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
@@ -466,11 +467,11 @@ void SharedRoomPage::Refresh() {
             connect(card,&QPushButton::clicked,this,[this,id=m.id,card]{SelectScreen(id,card->stream);});
         }
         if (card->stream!=m.stream || (away && (card->hasRoomStill || card->sampled.isValid() || card->gpuPending))) { card->stream=m.stream; card->clearPreview(); }
-        const auto action=self ? QStringLiteral("Preview your screen") : (current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
-        card->setText(self ? QStringLiteral("You") : display);card->setChecked(current);
+        const auto action=self ? QStringLiteral("Preview your screen") : (switching ? QStringLiteral("Switching to ") : current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
+        card->setText(self ? QStringLiteral("You") : display);card->setChecked(current || switching);
         if(card->viewers!=m.viewers) {card->viewers=m.viewers;card->update();}
         const QString audience=m.viewers<0?QString{}:" · "+viewerCountText(m.viewers);
-        card->setAccessibleName(action); card->setAccessibleDescription(QString(away?"Reconnecting":current?"Watching":"Live")+audience);
+        card->setAccessibleName(action); card->setAccessibleDescription(QString(away?"Reconnecting":switching?"Switching":current?"Watching":"Live")+audience);
         card->setToolTip(((away?display+" is reconnecting":action)+audience).toHtmlEscaped());
         card->setEnabled(self?publisher_->isEnabled() && !ending_:current || (ready && m.live));
     }
@@ -546,7 +547,7 @@ void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
         stage_->setCurrentWidget(publisher_.get());Refresh();return;
     }
     ownPreviewSelected_=false;
-    if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) {
+    if (peer==watching_ && stream==watchStream_ && viewer_ && viewer_->isEnabled() && stage_->currentWidget()==viewer_.get()) {
         // A deliberate stop also suppresses automatic switching to another already-listed share.
         for(const auto& m:roster_.members)if(!m.stream.isEmpty())skippedStreams_.insert(m.stream);
         Watch({},{});
@@ -570,13 +571,17 @@ void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
         stage_->setCurrentWidget(viewer_.get()); Refresh(); return;
     }
     pendingPeer_ = peer; pendingStream_ = stream;
-    if (viewer_) { viewer_->revokeControl(); viewer_->setEnabled(false); viewer_->sharedActions()->setEnabled(false); viewer_->close(); return; }
+    if (viewer_) {RetireViewer();Refresh();return;}
     const auto* member = Member(peer);
     if (member && member->live && member->stream == stream) {
         skippedStreams_.insert(stream); // A failed subscription may be retried manually.
         StartMedia(false,peer,stream);
     }
     pendingPeer_.clear(); pendingStream_.clear();
+}
+void SharedRoomPage::RetireViewer(){
+    if(!viewer_ || !viewer_->isEnabled())return;
+    viewer_->revokeControl();viewer_->setEnabled(false);viewer_->sharedActions()->setEnabled(false);viewer_->close();
 }
 void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QString& stream) {
     auto config = defaults_;
