@@ -26,17 +26,25 @@ inline DesktopTarget CapturedInputTarget(DesktopTarget target, int width, int he
 // may refresh liveness; a moved/resized source requires another captured frame.
 class DesktopTargetState {
 public:
-    struct Snapshot { DesktopTarget target; uint64_t generation = 0; };
+    struct Snapshot { DesktopTarget target; uint64_t generation = 0; bool awaitingFrame = false; };
     uint64_t Publish(DesktopTarget target) {
         std::lock_guard lock(mutex_);
         if(!target.Valid())return 0;
         if(!current_.generation || target!=current_.target)current_={target,++next_};
+        current_.awaitingFrame=false;
         seen_=std::chrono::steady_clock::now();return current_.generation;
     }
     void Touch(DesktopTarget target) {
         std::lock_guard lock(mutex_);
         if(target==current_.target)seen_=std::chrono::steady_clock::now();
         else if(target.source==current_.target.source)current_.generation=0;
+    }
+    void Minimized(DesktopTarget target) {
+        std::lock_guard lock(mutex_);
+        if(target==current_.target && current_.generation) {
+            current_.awaitingFrame=true;
+            seen_=std::chrono::steady_clock::now();
+        }
     }
     void Invalidate(uint64_t source=0) {
         std::lock_guard lock(mutex_);

@@ -66,7 +66,7 @@ public:
                     DWORD process = 0; GetWindowThreadProcessId(window, &process);
                     if (inputTarget_ && process == inputTarget_->process && IsWindowVisible(window) &&
                         GetPropW(window, property_.c_str()) == reinterpret_cast<HANDLE>(sourceId_))
-                        target_->Touch(*inputTarget_);
+                        target_->Minimized(*inputTarget_);
                     else target_->Invalidate(sourceId_);
                 }
                 return std::nullopt;

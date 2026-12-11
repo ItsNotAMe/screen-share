@@ -260,6 +260,22 @@ void WindowControllerFocus() {
         sink.Release("viewer");Check(!pads->buttons);
     }
 }
+void RestoredWindowWaitsForPixels() {
+    auto state=std::make_shared<DesktopTargetState>();auto evidence=std::make_shared<Evidence>();
+    auto pads=std::make_shared<RecordingGamepadSink>();
+    DesktopSink sink(state,pads,[&](auto,uint8_t){return std::make_unique<Device>(evidence);});
+    DesktopTarget window{24,120,42,0,0,640,360};
+    const auto generation=state->Publish(window);
+    Check(sink.Grant("viewer",7,0));
+    Event key;key.kind=Kind::Key;key.key='W';key.sourceGeneration=generation;key.down=true;
+    Event pad;pad.kind=Kind::Pad;pad.buttons=1;
+    Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad));
+    state->Minimized(window);Check(sink.Healthy("viewer") && !evidence->held && !pads->buttons);
+    state->Touch(window); // Windows has restored focus and bounds, but WGC has no new frame yet.
+    Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad) && !evidence->held && !pads->buttons);
+    Check(state->Publish(window)==generation && sink.Apply("viewer",key) && evidence->held);
+    state->Invalidate(window.source);Check(!sink.Apply("viewer",key));sink.Release("viewer");
+}
 int main() {try {
     MouseMonitorDelayedStartup();
     MouseMonitorFullQueue();
@@ -273,6 +289,7 @@ int main() {try {
     WindowKeyboardWithoutMouseGeometry();
     StaleCaptureKeepsOwnership();
     WindowControllerFocus();
+    RestoredWindowWaitsForPixels();
     // Inspect Windows payloads without calling SendInput or changing local keys.
     for (const auto [key, scan] : {std::pair{VK_LEFT, 0x14b}, {VK_UP, 0x148},
             {VK_RIGHT, 0x14d}, {VK_DOWN, 0x150}, {VK_RCONTROL, 0x11d},

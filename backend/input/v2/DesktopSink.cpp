@@ -34,7 +34,7 @@ bool DesktopSink::Healthy(const std::string& peer) {
     // Release held input on focus loss or stale geometry, retaining identity and
     // ownership. Actual invalidation/generation changes still fail health.
     if(healthy && owner.device) {
-        const bool focused=owner.device->Focused();
+        const bool focused=!current.awaitingFrame && owner.device->Focused();
         if(!focused || ((owner.capabilities&(Mouse|Keyboard)) && target_->Read().generation!=owner.generation))
             owner.device->ReleaseHeldInput();
         if(owner.window && (owner.capabilities&Gamepad)) {
@@ -50,7 +50,8 @@ bool DesktopSink::Apply(const std::string& peer,const Event& event) {
     if(event.kind==Kind::Pad)return (owner.capabilities&Gamepad) && (owner.padPaused || pads_->Apply(peer,event));
     const uint8_t required=event.kind==Kind::Key?Keyboard:Mouse;
     if(!owner.device || !(owner.capabilities&required) || event.sourceGeneration!=owner.generation)return false;
-    if(!owner.device->Focused() || target_->Read().generation!=owner.generation) {
+    const auto mapping=target_->Read();
+    if(!owner.device->Focused() || mapping.awaitingFrame || mapping.generation!=owner.generation) {
         owner.device->ReleaseHeldInput();
         return true; // Consume and discard; never replay input after focus returns.
     }
