@@ -1,3 +1,4 @@
+#include "QuietTestDesktop.h"
 #include "ui/AppShellWindow.h"
 #include "WindowPlacementChecks.h"
 #include <QApplication>
@@ -14,6 +15,7 @@ void Pump() {
     while(timer.elapsed()<150){QApplication::processEvents();QThread::msleep(1);}
 }
 int main(int argc,char** argv) {
+    if(auto result=quiet_test::RunOnPrivateDesktop())return *result;
     QApplication application(argc,argv);
     application.setQuitOnLastWindowClosed(false);
     try {

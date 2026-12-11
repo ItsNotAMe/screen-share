@@ -1,3 +1,4 @@
+#include "QuietTestDesktop.h"
 #include "ui/VideoFrameWidget.h"
 
 #include <QtGui/QKeyEvent>
@@ -451,6 +452,8 @@ bool Check(bool condition, const char* message)
 
 int main(int argc, char** argv)
 {
+    if(auto result=quiet_test::RunOnPrivateDesktop())return *result;
+    if(qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))qputenv("QT_QPA_PLATFORM","offscreen");
     QApplication application(argc, argv);
     try {
         ExpiredQueuedFrameIsNotPresented();

@@ -404,6 +404,21 @@ No fixed historical test count represents current coverage. Node.js/local Worker
 dependencies are required for room integration tests. UI tests launch their own
 isolated local service through `signaling-worker/tests/run-native-service.mjs`.
 
+Room UI and native window tests run on a private Windows desktop by default.
+They never switch the displayed desktop. The regular Qt room tests also default
+to offscreen rendering. This applies when running the test executables directly.
+If Windows cannot create the private desktop, the test exits before opening
+any windows. The manual shared-room preview still opens normally.
+
+Some native presentation and input checks require an active display. Use a
+dedicated Windows session for those checks and set `SCREENSHARE_VISIBLE_TESTS=1`
+in the test process environment only when visible windows are intentional.
+The regression runner's explicit `--desktop` option enables those visible
+hardware checks. Leave that option off on a desktop being used for other work.
+The offscreen `RoomUiTests.exe` `source-switch` scenario uses generated frames
+and recorded input to check held keys and buttons through minimize, restore and
+close. The native version additionally checks Windows Graphics Capture pixels.
+
 Focused examples from the repository root:
 
 ```powershell
@@ -415,7 +430,7 @@ node signaling-worker/tests/run-native-service.mjs build/release/RoomUiWindowsTe
 node signaling-worker/tests/run-native-service.mjs build/release/RoomUiWindowsTests.exe build/shared-rooms-evidence windows-media shared-rooms
 ```
 
-The shared-room scenario opens three app windows. Two participants share,
+The shared-room scenario creates three app windows on the test desktop. Two participants share,
 a viewer switches between them, and the second stream continues after the
 creator leaves. It verifies that a controller grant does not follow the viewer.
 On Windows, a fourth participant joins after both shares have started and

@@ -1,3 +1,4 @@
+#include "QuietTestDesktop.h"
 #include "input/v2/DesktopSink.h"
 #include "codec/InputMappingSei.h"
 #include "input/WindowsKeyInput.h"
@@ -126,6 +127,16 @@ void MinimizedKeyboardGrant() {
     Check(window.handle != nullptr);
     ShowWindow(window.handle, SW_SHOWMINNOACTIVE);
     Check(IsWindowVisible(window.handle) && IsIconic(window.handle));
+    if(GetEnvironmentVariableW(L"SCREENSHARE_PRIVATE_TEST_DESKTOP",nullptr,0)) {
+        // The window must be visible to native APIs on the test desktop only.
+        if(auto active=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS|DESKTOP_ENUMERATE)) {
+            struct Probe {HWND target;bool found=false;} probe{window.handle};
+            const auto enumerated=EnumDesktopWindows(active,[](HWND hwnd,LPARAM value)->BOOL {
+                auto& probe=*reinterpret_cast<Probe*>(value);if(hwnd==probe.target)probe.found=true;return TRUE;
+            },reinterpret_cast<LPARAM>(&probe));
+            CloseDesktop(active);Check(enumerated && !probe.found);
+        }
+    }
     const auto source = (uint64_t(GetCurrentProcessId()) << 32) | 1;
     const auto property = WindowIdentityProperty(source);
     Check(SetPropW(window.handle, property.c_str(), reinterpret_cast<HANDLE>(source)));
@@ -293,6 +304,7 @@ void RestoredWindowWaitsForPixels() {
     state->Invalidate(window.source);Check(!sink.Apply("viewer",key));sink.Release("viewer");
 }
 int main() {try {
+    if(auto result=quiet_test::RunOnPrivateDesktop())return *result;
     MouseMonitorDelayedStartup();
     MouseMonitorFullQueue();
     MouseMonitorImmediateStop();

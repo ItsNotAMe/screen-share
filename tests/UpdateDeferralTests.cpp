@@ -132,6 +132,7 @@ struct UpdateManagerTestAccess {
     }
 };
 int main(int argc,char** argv) {
+    if(qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))qputenv("QT_QPA_PLATFORM","offscreen");
     QApplication application(argc,argv);
     QApplication::setStyle("Fusion");
     try { UpdateManagerTestAccess::Layout(); UpdateManagerTestAccess::Run(); std::cout<<"Update layout, scrolling and session deferral passed\n"; }

@@ -81,9 +81,11 @@ class RunnerTests(unittest.TestCase):
         output = self.root / "evidence"
         actual_run = runner.run_process
         def fail_process(command, log, environment):
+            self.assertEqual(environment["SCREENSHARE_VISIBLE_TESTS"], "0")
             return actual_run([sys.executable, "-c", "import sys; print('expected failure'); sys.exit(7)"], log, environment)
         selected = [("first", sys.executable, None, None), ("must-not-run", sys.executable, None, None)]
-        with mock.patch.object(runner, "ROOT", self.root), mock.patch.object(runner, "cases", return_value=selected), \
+        with mock.patch.dict(os.environ, {"SCREENSHARE_VISIBLE_TESTS": "1"}), \
+             mock.patch.object(runner, "ROOT", self.root), mock.patch.object(runner, "cases", return_value=selected), \
              mock.patch.object(runner.shutil, "which", return_value=sys.executable), \
              mock.patch.object(runner, "run_process", side_effect=fail_process) as execute:
             self.assertEqual(runner.main([str(self.root), str(output), "--repeat", "2"]), 1)

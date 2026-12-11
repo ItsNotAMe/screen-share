@@ -1,3 +1,4 @@
+#include "QuietTestDesktop.h"
 #include "cli/RoomCli.h"
 #include "shared/LatestRoomVideoFrame.h"
 #include "shared/FrameQueueDiagnostics.h"
@@ -413,6 +414,9 @@ void CommandScenario() {
     Reject([&] { ParseRoomCommand(join + QStringList{"--volume", "101"}); });
 }
 int main(int argc, char** argv) {
+#ifdef SCREENSHARE_WINDOWS_CLI_PROOF
+    if(auto result=quiet_test::RunOnPrivateDesktop())return *result;
+#endif
     QCoreApplication application(argc, argv);
     webrtc::LoggingConfig logging; logging.set_min_severity(webrtc::LS_NONE); logging.set_debug_severity(webrtc::LS_NONE); logging.set_log_to_stderr(false);
     webrtc::InitializeLogging(std::move(logging));

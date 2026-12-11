@@ -1,3 +1,4 @@
+#include "QuietTestDesktop.h"
 #include "ui/RoomSessionWindow.h"
 #include "ui/SourcePickerDialog.h"
 #include "ui/SourcePreviewLabel.h"
@@ -337,11 +338,11 @@ public:
     std::optional<CaptureSample> Poll() override {
         if(closed_ && closed_->load())throw std::runtime_error("Selected test window closed");
         if(failed_ && failed_->load())throw std::runtime_error("Injected source read failure");
-        if(Minimized())return {};
+        if(minimized_ && minimized_->load())return {};
         return source_->Poll();
     }
     bool Closed() const override {return closed_ && closed_->load();}
-    bool Minimized() const override {return minimized_ && minimized_->load();}
+    bool Minimized() const override {return (minimized_ && minimized_->load()) || source_->Minimized();}
     void Retire() noexcept override {source_->Retire();}
     void Rebuild() override {source_->Rebuild();}
 };
@@ -382,8 +383,12 @@ QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSiz
                     return std::make_unique<ClosingCapture>(std::make_unique<SyntheticCaptureSource>(640, 360, selection.fps),closed,minimized,failed);
                 };
             };
-            if(windows.inputTarget)options.captureForSelection=[target=windows.inputTarget](auto selection)->CaptureSession::Factory {
-                return [target,selection] {return std::make_unique<MappedSyntheticCapture>(640,360,selection.fps,target);};
+            if(windows.inputTarget)options.captureForSelection=[target=windows.inputTarget,closed,minimized,failed](auto selection)->CaptureSession::Factory {
+                return [=]() -> std::unique_ptr<ICaptureSource> {
+                    if(selection.display==63 || selection.window==1)throw std::runtime_error("Injected capture startup failure");
+                    return std::make_unique<ClosingCapture>(std::make_unique<MappedSyntheticCapture>(640,360,selection.fps,target,minimized),
+                        closed,nullptr,failed);
+                };
             };
             options.deliver = [](auto& source, const auto& sample) { source.Push(*std::static_pointer_cast<SyntheticCaptureResource>(sample.resource), sample.capturedAt,sample.resource->inputGeneration); };
             if (example) options.deliver=[example](auto& source,const auto& sample) {
@@ -2071,16 +2076,13 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     QJsonArray steadySamples;
     RoomSessionConfig config; config.room.origin = origin; config.room.host = true;
     config.room.nickname = "Source host"; config.room.name = "Source switch";
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
-    // Keep the real Windows capture identity and input service; record the
-    // final driver calls instead of moving the user's mouse or typing.
+    // Both media fixtures publish input mappings. Record the final driver calls.
     auto target=std::make_shared<screenshare::input::DesktopTargetState>();
     auto desktop=std::make_shared<DesktopInputEvidence>();
     auto pad=std::make_shared<RecordingGamepadSink>();
     config.media.inputTarget=target;
     config.media.inputSink=std::make_shared<screenshare::input::DesktopSink>(target,pad,
         [desktop](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(desktop);});
-#endif
     config.media.audio.source = screenshare::AudioCaptureSource::SystemOutput;
     config.media.preferences.resolution = ResolutionMode::Native;
     auto hostAudio = std::make_shared<proof::AudioEvidence>(); hostAudio->captureUnavailable = true;
@@ -2284,7 +2286,6 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
         }
     }
     const auto beforeClose=host.session().status();
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     using namespace screenshare::input;
     const auto participant=viewer.session().status().peerId,publisher=beforeClose.peerId;
     const auto hostPort=host.session().input(),viewerPort=viewer.session().input();
@@ -2300,17 +2301,16 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
         return epoch;
     };
     const auto retired=hold();
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     replacement.Close();
 #else
     *closedSource=true;
 #endif
     Wait([&]{return host.session().status().stream.capture.state==HostMediaState::SourceUnavailable;});
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     Wait([&]{return !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons && !viewerPort->Read().front().granted;});
     Event late;late.kind=Kind::Pad;late.buttons=0x1000;
     Check(!hostPort->Grant(participant,Gamepad) && !viewerPort->SubmitIfCurrent(publisher,retired,late));
     const auto oldDesktopEvents=desktop->applied.load();
-#endif
     Check(host.session().status().phase==RoomPhase::Active && host.session().status().activePeers==2);
     Wait([&]{return viewer.session().status().stream.remoteShare.state==HostShareState::SourceUnavailable &&
         secondViewer.session()->session().status().stream.remoteShare.state==HostShareState::SourceUnavailable;});
@@ -2341,11 +2341,11 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
         Check(found!=resumed.stream.connections.end() && found->generation==peer.generation);
     }
     // The same status path must distinguish a temporary minimized-window pause.
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     Check(!viewerPort->Read().front().granted && !viewerPort->SubmitIfCurrent(publisher,retired,late) && desktop->applied==oldDesktopEvents);
     hold();
     const auto allocations=pad->grants.load();
     const auto beforeMinimize=target->Identity();
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     ShowWindow(captureWindow,SW_MINIMIZE);
 #else
     *minimizedSource=true;
@@ -2357,17 +2357,16 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     if(const auto output=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");!output.isEmpty())
         Check(viewer.grab().save(QDir(output).filePath("viewer-source-minimized.png")));
     const auto beforeRestore=frames;
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     Check(target->Identity().awaitingFrame);
     Wait([&]{return !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons;});
     Check(viewerPort->Read().front().granted==7 && pad->grants==allocations);
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     ShowWindow(captureWindow,SW_RESTORE);
 #else
     *minimizedSource=false;
 #endif
     Wait([&]{return frames>beforeRestore+10 && viewer.session().status().stream.remoteShare.state==HostShareState::Live &&
         viewer.findChild<QWidget*>("roomVideo")->accessibleDescription().isEmpty();});
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
     Check(!target->Identity().awaitingFrame && !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons);
     const auto postRestore=viewerPort->Read().front();
     if(postRestore.granted!=7 || pad->grants!=allocations){
@@ -2382,7 +2381,6 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     Check(viewerPort->SubmitIfCurrent(publisher,postRestore.permission,fresh));Wait([&]{return desktop->keyHeld.load();});
     fresh.down=false;Check(viewerPort->SubmitIfCurrent(publisher,postRestore.permission,fresh));Wait([&]{return !desktop->keyHeld;});
     hostPort->Revoke(participant);
-#endif
 #ifndef SCREENSHARE_WINDOWS_UI_PROOF
     const auto beforeFailure=host.session().status();
     *failedSource=true;
@@ -4220,7 +4218,16 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
 #endif
 }
 int main(int argc, char** argv) {
+    if(auto result=quiet_test::RunOnPrivateDesktop())return *result;
+#ifndef SCREENSHARE_WINDOWS_UI_PROOF
+    if(qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))qputenv("QT_QPA_PLATFORM","offscreen");
+#endif
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    if(argc>=2 && std::string_view(argv[1]).starts_with("http") && qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP")) {
+        std::cerr<<"Native capture requires a composited display. For quiet coverage, use RoomUiTests.exe with the same scenario and media mode. "
+            <<"For native pixels, run on a dedicated desktop with SCREENSHARE_VISIBLE_TESTS=1. No test windows were opened.\n";
+        return 2;
+    }
     if(argc==2 && std::string(argv[1])=="--room-source-fixture") {
         proof::TestWindow window;const auto title=L"ScreenShare chooser test "+std::to_wstring(GetCurrentProcessId());
         SetWindowTextW(window.handle(),title.c_str());window.Resize();
@@ -4254,6 +4261,18 @@ int main(int argc, char** argv) {
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
     int result = 0;
     try {
+        if(argc==3 && std::string(argv[2])=="source-switch") {
+            CapturePreviewOwnership();
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+            screenshare::WindowsMediaRuntime mediaRuntime; Check(SUCCEEDED(mediaRuntime.result()));
+            proof::TestWindow capture;captureWindow=capture.handle();
+#endif
+            const auto samples=SourceSwitchScenario(argv[1]);
+            const QJsonObject metrics{{"passed",true},{"source_close_two_viewers",true},{"preview_ownership",true},{"steadyShare",samples},
+                {"privateDesktop",qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP")}};
+            std::cout<<QJsonDocument(metrics).toJson(QJsonDocument::Compact).constData()<<'\n';
+            webrtc::CleanupSSL();return 0;
+        }
         const bool hostHandoff=argc==3 && std::string(argv[2])=="shared-host-handoff";
         if (argc == 3 && (hostHandoff || std::string(argv[2]) == "shared-rooms" || std::string(argv[2]) == "shared-rooms-capture")) {
             bool verifyPresentation = false;
@@ -4285,11 +4304,6 @@ int main(int argc, char** argv) {
         if(argc==3 && std::string(argv[2])=="admission-feedback") {std::cout<<"{\"passed\":true,\"admission_feedback\":true}\n";}
         else if(argc==3 && std::string(argv[2])=="viewer-removal") {ViewerRemovalScenario(argv[1]);MutationLifecycle(argv[1]);std::cout<<"{\"passed\":true,\"viewer_removal\":true,\"input_retired\":true,\"other_viewer_continues\":true}\n";}
         else if(argc==3 && std::string(argv[2])=="native-resolution") {NativeResolutionScenario(argv[1]);std::cout<<"{\"passed\":true,\"native_resolution\":true}\n";}
-        else if(argc==3 && std::string(argv[2])=="source-switch") {
-            const auto samples=SourceSwitchScenario(argv[1]);
-            const QJsonObject metrics{{"passed",true},{"source_close_two_viewers",true},{"preview_ownership",true},{"steadyShare",samples}};
-            std::cout<<QJsonDocument(metrics).toJson(QJsonDocument::Compact).constData()<<'\n';
-        }
         else if(argc==3 && std::string(argv[2])=="fullscreen-escape") {
             DesktopInputScenario(argv[1],true);std::cout<<"{\"passed\":true,\"fullscreen_escape\":true}\n";
         }

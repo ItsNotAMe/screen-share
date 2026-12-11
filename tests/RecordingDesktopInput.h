@@ -38,16 +38,22 @@ class MappedSyntheticCapture final:public screenshare::media::ICaptureSource {
     screenshare::media::SyntheticCaptureSource source_;
     std::shared_ptr<screenshare::input::DesktopTargetState> target_;
     screenshare::input::DesktopTarget geometry_;
+    std::shared_ptr<std::atomic_bool> minimized_;
     inline static std::atomic<uint64_t> next_{0};
 public:
-    MappedSyntheticCapture(int width,int height,int fps,std::shared_ptr<screenshare::input::DesktopTargetState> target)
-        :source_(width,height,fps),target_(std::move(target)),geometry_{++next_,0,0,0,0,width,height}{}
+    MappedSyntheticCapture(int width,int height,int fps,std::shared_ptr<screenshare::input::DesktopTargetState> target,
+        std::shared_ptr<std::atomic_bool> minimized={})
+        :source_(width,height,fps),target_(std::move(target)),geometry_{++next_,0,0,0,0,width,height},minimized_(std::move(minimized)){
+        if(minimized_)geometry_.window=geometry_.source;
+    }
     ~MappedSyntheticCapture() override {target_->Invalidate(geometry_.source);}
     void Start() override {source_.Start();}
     std::optional<screenshare::media::CaptureSample> Poll() override {
+        if(Minimized()){target_->Minimized(geometry_);return {};}
         auto sample=source_.Poll();if(sample)sample->resource->inputGeneration=target_->Publish(geometry_);return sample;
     }
     bool Closed() const override {return false;}
+    bool Minimized() const override {return minimized_ && minimized_->load();}
     void Retire() noexcept override {target_->Invalidate(geometry_.source);}
     void Rebuild() override {target_->Invalidate(geometry_.source);source_.Rebuild();}
 };

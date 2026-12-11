@@ -1,4 +1,4 @@
-"""Run production room/UI/CLI scenarios silently, with bounded logs and process-tree cleanup."""
+"""Run room/UI/CLI scenarios offscreen by default, with bounded logs and process-tree cleanup."""
 import argparse
 import ctypes
 from ctypes import wintypes
@@ -175,7 +175,7 @@ def main(argv=None):
     parser.add_argument("build_directory", type=Path)
     parser.add_argument("output_directory", type=Path)
     parser.add_argument("--repeat", type=int, default=1, help="Complete scenario rounds (1..100); stops at first failure")
-    parser.add_argument("--desktop", action="store_true", help="Also test generated Windows capture/GPU windows; still silent, no physical input")
+    parser.add_argument("--desktop", action="store_true", help="Also run visible Windows capture/GPU tests on a dedicated display")
     args = parser.parse_args(argv)
     if not 1 <= args.repeat <= 100:
         parser.error("--repeat must be 1..100")
@@ -219,6 +219,7 @@ def main(argv=None):
                 case_root.mkdir()
                 environment = dict(os.environ)
                 environment["QT_QPA_PLATFORM"] = "windows" if mode == "windows-media" else "offscreen"
+                environment["SCREENSHARE_VISIBLE_TESTS"] = "1" if args.desktop and mode == "windows-media" else "0"
                 command = [build / program] if mode is None else [node, fixture, build / program, case_root / "service", mode]
                 if fault:
                     command.append(fault)
