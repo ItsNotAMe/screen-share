@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { validateServerEvent } from '../src/v2/protocol.ts';
 
-for (const departure of ['leave','disconnect']) test('streams survive creator '+departure, {timeout:45000}, async t => {
+async function roomFixture(t) {
   // A private fixture can advance disconnected membership expiry without
   // sleeping for 90 seconds. No test route is exposed by the public worker.
   const bundle = await build({ stdin:{resolveDir:process.cwd(),contents:`
@@ -47,6 +47,11 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
     return { events, last:()=>events.at(-1), send:message=>socket.send(JSON.stringify(message)), socket };
   };
   const join = (nickname,password='friends') => request(path+'/join',{v:2,nickname,password});
+  return {mf,request,create,a,path,auth,wait,open,join};
+}
+
+for (const departure of ['leave','disconnect']) test('streams survive creator '+departure, {timeout:45000}, async t => {
+  const {mf,request,create,a,path,auth,wait,open,join}=await roomFixture(t);
   const ar = await open(a);
   if (departure==='leave') {
     const admission=await request('/v2/rooms',{v:2,nickname:'Host',password:'',policy:{name:'Classic',visibility:'public',viewerLimit:2}});
@@ -137,4 +142,33 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   rebound.send({type:'leave'});
   await wait(()=>bp.events.some(m=>m.type==='room.closed'));
   assert.ok([404,409].includes((await join('Late')).status));
+});
+
+test('when no successor is online, the first member back can manage the room', async t => {
+  const {a,open,join,wait}=await roomFixture(t);
+  const host=await open(a);
+  // A pending admission is not a participant. Its ID is absent from every client roster.
+  const pending=await (await join('Pending')).json();
+  const member=await (await join('Blair')).json(), blair=await open(member);
+  blair.socket.close();
+  await wait(()=>host.last().members.some(m=>m.id===member.peerId && !m.connected));
+  host.send({type:'leave'});await wait(()=>host.last().type==='closed');
+  const back=await open(member);
+  assert.equal(back.last().moderator,member.peerId);
+  const late=await open(pending);
+  assert.equal(late.last().moderator,member.peerId);
+  back.send({type:'settings',name:'Still open',public:true,limit:3,revision:1});
+  await wait(()=>late.last().name==='Still open');
+});
+
+test('host succession skips an earlier offline member who returns later', async t => {
+  const {a,open,join,wait}=await roomFixture(t);
+  const host=await open(a);
+  const b=await (await join('Blair')).json(), blair=await open(b);
+  const c=await (await join('Casey')).json(), casey=await open(c);
+  blair.socket.close();await wait(()=>casey.last().members.some(m=>m.id===b.peerId && !m.connected));
+  host.send({type:'leave'});await wait(()=>casey.last().moderator===c.peerId);
+  const back=await open(b);
+  assert.equal(back.last().moderator,c.peerId);
+  casey.send({type:'leave'});await wait(()=>back.last().moderator===b.peerId);
 });

@@ -159,7 +159,7 @@ export class SharedRoom {
     this.detach(m, 'room', reason);
     s.members = s.members.filter(other => other !== m);
     if (m.entered && !s.members.some(other => other.entered)) s.members = [];
-    if (m.id === s.moderator) s.moderator = (s.members.find(other => this.socket(other, 'room')) ?? s.members[0])?.id ?? '';
+    if (m.id === s.moderator) s.moderator = s.members.find(other => this.socket(other, 'room'))?.id ?? '';
   }
   async fetch(request: Request): Promise<Response> {
     try { return await this.run(async () => { try {
@@ -223,7 +223,11 @@ export class SharedRoom {
       this.ctx.acceptWebSocket(pair[1], [lane + ':' + m.id]);
       pair[1].serializeAttachment({ id: m.id, lane, serial: s.revision, opened: Date.now() } satisfies Attachment);
       if (old) close(old, 'replaced');
-      if (lane === 'room') { m.entered = true; m.expires = Date.now() + GRACE; }
+      if (lane === 'room') {
+        m.entered = true; m.expires = Date.now() + GRACE;
+        // Only a departure vacates the role. A temporary disconnect keeps it reserved.
+        if (!s.moderator) s.moderator = m.id;
+      }
       if (lane === 'publish') delete m.resumeUntil;
       await this.save(s);
       this.roster(s);

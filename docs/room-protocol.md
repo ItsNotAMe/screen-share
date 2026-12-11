@@ -8,7 +8,8 @@ shared-room service. Implementation and contract tests live in `backend/room`,
 
 A shared room has one Durable Object for membership, moderation, and signaling.
 The creator initially moderates. Leaving or expiring transfers moderation to a
-remaining connected member, with admission order breaking ties. The final
+remaining connected member, with admission order breaking ties. If all remaining
+members are offline, the next participant to connect takes over. The final
 departure closes the room and retires its directory entry and capacity lease.
 Classic and shared rooms count against the same service cap. The updated
 directory also receives classic room publications. Older clients continue to
