@@ -41,7 +41,6 @@ public:
     void showAudience(QWidget* anchor){
         if(!isVisible() && known_ && !viewers_.isEmpty() && list_->currentRow()<0)list_->setCurrentRow(0);
         refreshActions();openAbove(anchor);
-        if(isVisible())list_->setFocus(Qt::PopupFocusReason);
     }
     void setViewers(Viewers viewers,bool known){
         if(list_->count() && viewers_==viewers && known_==known)return;

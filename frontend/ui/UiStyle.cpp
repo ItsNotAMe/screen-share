@@ -353,7 +353,7 @@ QWidget#roomInputMenuBody { background: transparent; color: #edf5f2; }
 QListWidget#roomAudienceNames { background: #151d1a; color: #edf5f2; border: none; }
 QListWidget#roomAudienceNames::item { padding: 2px 7px; border-radius: 4px; }
 QListWidget#roomAudienceNames::item:selected { background: #23463a; color: #b9f4dc; }
-QWidget#roomInputMenuBody QToolButton:focus { border: 1px solid #83d8c4; }
+QWidget#roomInputMenuBody QToolButton[popupTabFocus="true"]:focus { border: 1px solid #83d8c4; }
 QToolButton[inputChoice="true"] { background: #151d1b; color: #a3b5af; border: 1px solid transparent; border-radius: 8px; padding: 10px 3px; outline: 0; }
 QToolButton[inputChoice="true"]:hover { background: #20312c; }
 QToolButton[inputChoice="true"][controlState="requested"] { background: #40351f; }

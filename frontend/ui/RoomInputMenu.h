@@ -25,7 +25,7 @@ public:
         if(!anchor || !anchor->isVisible())return;
         anchor_=anchor;updatePopupSize();popup(anchor->mapToGlobal(QPoint(0,-sizeHint().height()-4)));
         updatePopupSize();
-        if(auto* first=findChild<QToolButton*>();first && first->isEnabled())first->setFocus(Qt::PopupFocusReason);
+        setFocus(Qt::PopupFocusReason);
     }
 protected:
     void updatePopupSize(){
@@ -98,6 +98,16 @@ protected:
         QFont f=font();if(f.pointSizeF()>0)f.setPointSizeF(qMax(8.,f.pointSizeF()-1));p.setFont(f);
         p.drawText(QRect(29,y+h,width()-31,h),Qt::AlignLeft|Qt::AlignVCenter,status_);
     }
+    void focusInEvent(QFocusEvent* event) override{
+        QToolButton::focusInEvent(event);
+        setTabFocus(event->reason()==Qt::TabFocusReason || event->reason()==Qt::BacktabFocusReason);
+    }
+    void focusOutEvent(QFocusEvent* event) override{QToolButton::focusOutEvent(event);setTabFocus(false);}
+    void mousePressEvent(QMouseEvent* event) override{setTabFocus(false);QToolButton::mousePressEvent(event);}
 private:
+    void setTabFocus(bool enabled){
+        if(property("popupTabFocus").toBool()==enabled)return;
+        setProperty("popupTabFocus",enabled);style()->unpolish(this);style()->polish(this);update();
+    }
     QString name_,status_;
 };

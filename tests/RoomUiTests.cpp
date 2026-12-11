@@ -3271,6 +3271,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto* viewerMenu=casey->window().findChild<QMenu*>("sharedViewerInputMenu");
     auto* canvas=media(*casey,false)->findChild<QWidget*>("roomVideo");const auto originalSize=canvas->size();
     controls->click();Check(viewerMenu->isVisible() && canvas->size()==originalSize);
+    Check(QApplication::focusWidget()==viewerMenu);
+    QKeyEvent firstTab(QEvent::KeyPress,Qt::Key_Tab,Qt::NoModifier);QApplication::sendEvent(viewerMenu,&firstTab);
+    auto* firstChoice=viewerMenu->findChild<QToolButton*>("selectMouseInput");
+    Check(firstChoice && firstChoice->hasFocus() && firstChoice->property("popupTabFocus").toBool());
     auto* gameMouse=viewerMenu->findChild<QCheckBox*>("gameMouseMode");Check(gameMouse && gameMouse->isVisible() && gameMouse->isEnabled());
     // The exit chord must be readable before a first-time viewer enables Game mouse or has any input grant.
     Check(!gameMouse->isChecked());
