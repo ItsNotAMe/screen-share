@@ -3536,11 +3536,32 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             return state && state->granted==screenshare::input::Gamepad;});
     };
     auto* caseyVideo=media(*casey,false);auto* aliceVideo=media(*alice,false);
+    auto* surface=dynamic_cast<VideoFrameWidget*>(caseyVideo->findChild<QWidget*>("roomVideo"));Check(surface);
+    const auto beforeRosterDrop=caseyVideo->session().frameStatistics().received;
+    drop(c,"room"); // The room roster reconnects independently of healthy video and input.
+    auto* online=button(*alice,"toggleSharedRoomPeople");
+    Wait([&]{return online->text()=="2 online";});Wait([&]{return online->text()=="3 online";});
+    Wait([&]{return caseyVideo->session().frameStatistics().received>=beforeRosterDrop+5;});
+    audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    Check(stateFor(input,c).value().granted==screenshare::input::Gamepad);
+    auto checkOutage=[&]{
+        Wait([&]{return surface->accessibleDescription()=="Reconnecting to stream…";});
+        Check(!surface->hasFreshFrame() && !surface->gameMouseCaptured());
+    };
     drop(c,"watch");
+    checkOutage();
     audience(*alice,{"Blair"});tileCount(*blair,a,1);
     audience(*alice,{"Blair","Casey"});tileCount(*blair,a,2);
     auto frames=caseyVideo->session().frameStatistics().received;
     Wait([&]{return caseyVideo->session().frameStatistics().received>=frames+5;});
+    grantCasey();
+    drop(a.toStdString(),"publish");
+    checkOutage(); // Casey's own subscription socket stays connected.
+    audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    watch(*casey,a);
+    frames=caseyVideo->session().frameStatistics().received;
+    Wait([&]{return caseyVideo->session().frameStatistics().received>=frames+5 && surface->accessibleDescription()!="Reconnecting to stream…";});
+    if(verifyPresentation)Wait([&]{return surface->hasFreshFrame() && surface->accessibleDescription().isEmpty();});
     grantCasey();
     drop(a.toStdString(),"all"); // Alice is both sharing and watching. Delay her old publication's close callback.
     audience(*blair,{});tileCount(*casey,b,0);

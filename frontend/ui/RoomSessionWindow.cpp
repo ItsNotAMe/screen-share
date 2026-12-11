@@ -1017,7 +1017,8 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
 void RoomSessionWindow::UpdateViewerShareState(const RoomStatus& status) {
     if(status.phase==RoomPhase::Stopping || status.phase==RoomPhase::Stopped || status.phase==RoomPhase::Failed)return;
     QString message;
-    if(status.stream.remoteShare.state) switch(*status.stream.remoteShare.state) {
+    if(status.phase==RoomPhase::Reconnecting || status.hostReconnecting) message="Reconnecting to stream…";
+    else if(status.stream.remoteShare.state) switch(*status.stream.remoteShare.state) {
     case HostShareState::VideoPaused: message="Host paused video\nAudio may continue.";break;
     case HostShareState::SourceUnavailable: message="Waiting for the host\nto choose a share source.";break;
     case HostShareState::SourceMinimized: message="Shared window is minimized\nWaiting for the host to restore it.";break;

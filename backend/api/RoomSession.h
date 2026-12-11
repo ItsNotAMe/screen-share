@@ -95,6 +95,7 @@ struct RoomStatus {
     bool removedByHost = false; // Explicit authenticated room.closed reason; retained after Stop.
     media::DiagnosticHistorySnapshot sessionEvents;
     std::optional<RoomCloseReason> closeReason; // Authenticated room.closed only; retained after Stop.
+    bool hostReconnecting = false; // Latest media roster, independent of our own socket phase.
 };
 // Private media implementations are injected without leaking Qt/WebRTC types
 // into the public control API. All runtime methods execute on owned signaling.

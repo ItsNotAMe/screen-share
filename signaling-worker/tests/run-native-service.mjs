@@ -42,11 +42,11 @@ try {
       async fetch(request) {
         const [,test,peer,mode] = new URL(request.url).pathname.split('/');
         if (test === 'drop') {
-          const lanes = mode === 'watch' ? ['watch'] : ['room','publish','watch'];
+          const lanes = mode === 'all' ? ['room','publish','watch'] : [mode];
           const sockets = lanes.map(lane=>[lane,this.ctx.getWebSockets(lane+':'+peer).find(s=>s.readyState===1)]);
           if (sockets.some(([,ws])=>!ws)) return new Response(null,{status:404});
           for (const [lane,ws] of sockets) {
-            if (lane === 'publish') this.delayed.set(peer,ws);
+            if (mode === 'all' && lane === 'publish') this.delayed.set(peer,ws);
             ws.close(1001,'simulated_link_loss');
           }
           return new Response(null,{status:204});
@@ -101,7 +101,7 @@ try {
       const url = new URL(request.url);
       if (url.hostname !== '127.0.0.1') return new Response(null, { status: 403 });
       ${testSharedRecovery ? `
-      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(watch|all)$/);
+      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(room|watch|publish|all)$/);
       if(drop && request.method==='POST')return env.SHARED_ROOMS.get(env.SHARED_ROOMS.idFromName(drop[1]))
         .fetch('https://internal/drop/'+drop[2]+'/'+drop[3]);
       ` : ''}

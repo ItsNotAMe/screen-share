@@ -162,6 +162,7 @@ struct RoomSession::Impl {
                 const auto policy = payload["policy"].toObject();
                 std::lock_guard lock(mutex);
                 status.revision = event.revision.value_or(0);
+                status.hostReconnecting = payload["status"] == "reconnecting";
                 status.policy = {policy["name"].toString().toStdString(), policy["visibility"] == "public", policy["viewerLimit"].toInt()};
                 status.members.clear();
                 for (const auto& item : payload["members"].toArray()) {
