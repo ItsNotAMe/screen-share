@@ -3036,6 +3036,22 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{return !idleSettings->isVisible() && casey->window().findChild<QLabel*>("SessionTitle")->text()==originalName;});
     const auto previews=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
     if(!previews.isEmpty())QDir().mkpath(previews);
+    auto checkRoundedMenu=[](QMenu* menu){
+        Check(menu->mask().isEmpty());
+        const auto shot=menu->grab();const auto image=shot.toImage();
+        const int radius=qCeil(8*shot.devicePixelRatio());
+        for(bool right:{false,true})for(bool bottom:{false,true}){
+            auto pixel=[&](int x,int y){return image.pixelColor(right?image.width()-1-x:x,bottom?image.height()-1-y:y);};
+            Check(pixel(0,0).alpha()==0);
+            bool softened=false,stroke=false;
+            for(int y=0;y<radius;++y)for(int x=0;x<radius;++x){
+                const auto color=pixel(x,y);
+                softened|=color.alpha()>0 && color.alpha()<255;
+                stroke|=color.alpha()>=180 && color.green()>55;
+            }
+            Check(softened && stroke);
+        }
+    };
     auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
         QPushButton* options=nullptr;
         for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
@@ -3044,6 +3060,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         auto* menu=options->menu(); menu->popup(options->mapToGlobal(QPoint(0,options->height())));
         Check(menu->isVisible()); auto* remove=menu->findChild<QAction*>("removeMember"); Check(remove && remove->isEnabled());
         Check(menu->actionGeometry(remove).left()>=10);
+        checkRoundedMenu(menu);
         if(!previews.isEmpty())Check(menu->grab().save(QDir(previews).filePath("shared-room-remove-menu.png")));
         menu->hide(); remove->trigger();
         auto* dialog=app.window().findChild<QDialog*>("roomRemoveConfirmation"); Check(dialog && dialog->isVisible());
@@ -3183,7 +3200,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         auto* access=menu->findChild<QToolButton*>("audienceCapability");Check(access && access->isVisible());
         auto box=[&](QWidget* w){return QRect(w->mapTo(menu,QPoint()),w->size());};
         Check(box(names).bottom()<box(access).top() && menu->rect().contains(box(access)));
-        Check(menu->mask().isEmpty()==false && !menu->mask().contains(QPoint(0,0)));
+        checkRoundedMenu(menu);
     };
     verifyAudienceLayout(audienceMenu,audienceList);
     // A deliberate stop must survive the server's updated roster and media teardown.
