@@ -65,7 +65,10 @@ protected:
         if(parentWidget()->isAncestorOf(target) && target!=this && !isAncestorOf(target)) {
             switch(type) {
             case QEvent::MouseButtonPress:
-                if(static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton)dismiss();
+                // A native video child can receive the event even under the
+                // drawer. Classify the click by its position on screen.
+                if(auto* mouse=static_cast<QMouseEvent*>(event);mouse->button()==Qt::LeftButton &&
+                   !panel_->rect().contains(panel_->mapFromGlobal(mouse->globalPosition().toPoint())))dismiss();
                 return true;
             case QEvent::MouseButtonRelease:case QEvent::MouseButtonDblClick:case QEvent::MouseMove:
             case QEvent::Wheel:case QEvent::KeyPress:case QEvent::KeyRelease:return true;
@@ -77,7 +80,9 @@ protected:
     void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);positionPanel();}
     void mousePressEvent(QMouseEvent* e) override {
         if(e->button()==Qt::LeftButton && !panel_->geometry().contains(e->position().toPoint())){dismiss();e->accept();return;}
-        QWidget::mousePressEvent(e);
+        // Blank space in a panel or its tabs may propagate the press here.
+        // Keep it inside this overlay instead of passing it to the room.
+        e->accept();
     }
     bool focusNextPrevChild(bool next) override {
         auto* start=focusWidget();if(!start || !isAncestorOf(start))start=close_;

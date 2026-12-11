@@ -3295,6 +3295,29 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     watcherDetails->click();Check(watcherSettings->findChild<QWidget*>("SharedStreamDetails")->isVisible());
     closeSettings(*casey);openSettings(*casey,{"Playback"},"Playback");Check(watcherDetails->isVisible());closeSettings(*casey);
     auto* combined=openSettings(*alice,{"Playback","Sharing","Room"},"Playback");
+    {
+        auto* panel=alice->window().findChild<QWidget*>("SessionSettings");
+        auto press=[](QWidget* target,QPoint global){
+            for(auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}){
+                QMouseEvent e(type,QPointF(target->mapFromGlobal(global)),QPointF(global),Qt::LeftButton,
+                    type==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton,Qt::NoModifier);
+                QApplication::sendEvent(target,&e);
+            }
+        };
+        const auto margin=panel->mapToGlobal(QPoint(5,5));
+        auto* video=media(*alice,false)->findChild<QWidget*>("roomVideo");Check(video && video->isVisible());
+        for(int i=0;i<combined->count();++i){
+            combined->setCurrentIndex(i);press(panel,margin);
+            press(video,margin); // A native video surface receiving a click under the panel.
+            const auto settled=std::chrono::steady_clock::now()+220ms;
+            Wait([&]{return std::chrono::steady_clock::now()>=settled;});
+            Check(panel->isVisible() && combined->currentIndex()==i);
+        }
+        auto* overlay=panel->parentWidget();
+        press(overlay,overlay->mapToGlobal(QPoint(3,overlay->height()/2)));
+        Wait([&]{return !overlay->isVisible();});
+        openSettings(*alice,{"Playback","Sharing","Room"},"Playback");
+    }
     // Inspect both streams while the remote one stays on stage. The settings
     // drawer and its current tab stay in place through reporting and Back/Esc.
     for(const bool publishing:{true,false}){
