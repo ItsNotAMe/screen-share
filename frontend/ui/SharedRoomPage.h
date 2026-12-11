@@ -54,7 +54,7 @@ private:
     Connection::Roster roster_;
     QSet<qint64> previewSeats_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
-    QSet<QString> skippedStreams_;
+    QSet<QString> skippedStreams_, stoppedStreams_;
     std::optional<screenshare::media::CaptureSelection> captureAfterMute_;
     bool enableAudioAfterCapture_=false;
     bool ownPreviewSelected_=false;

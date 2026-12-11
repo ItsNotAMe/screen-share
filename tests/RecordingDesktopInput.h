@@ -7,6 +7,7 @@ struct DesktopInputEvidence {
     std::atomic<unsigned> escapeDowns{0},escapeUps{0};
     std::atomic<unsigned> relativeButtonDowns{0};
     std::atomic<bool> healthy{true};
+    std::atomic<bool> keyHeld{false},buttonHeld{false};
     std::atomic<float> x{0},y{0};
 };
 class RecordingDesktopDevice final:public screenshare::input::DesktopDevice {
@@ -15,9 +16,11 @@ public:
     explicit RecordingDesktopDevice(std::shared_ptr<DesktopInputEvidence> state):state_(std::move(state)){}
     bool Healthy() override {return state_->healthy;}
     bool Focused() override {return true;}
-    void ReleaseHeldInput() noexcept override {}
+    void ReleaseHeldInput() noexcept override {state_->keyHeld=false;state_->buttonHeld=false;}
     bool Apply(const screenshare::input::Event& event) override {
         state_->x=event.x;state_->y=event.y;
+        if(event.kind==screenshare::input::Kind::Key)state_->keyHeld=event.down;
+        if(event.kind==screenshare::input::Kind::Button || event.kind==screenshare::input::Kind::RelativeButton)state_->buttonHeld=event.down;
         if(event.kind==screenshare::input::Kind::Key)++state_->keys;
         if(event.kind==screenshare::input::Kind::Key && !event.down)++state_->keyUps;
         if(event.kind==screenshare::input::Kind::RelativeButton && event.down)++state_->relativeButtonDowns;
@@ -27,7 +30,7 @@ public:
         if(event.kind==screenshare::input::Kind::Wheel)++state_->wheels;
         ++state_->applied;return true;
     }
-    void Release() noexcept override {++state_->released;}
+    void Release() noexcept override {ReleaseHeldInput();++state_->released;}
 };
 // Synthetic source with the same capture-publication contract as Windows, never
 // a fake receiver-side mapping. The metadata crosses the real H.264 bitstream.

@@ -2968,6 +2968,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     QTemporaryDir profiles;
     Check(profiles.isValid());
     auto blairPad=std::make_shared<RecordingGamepadSink>();
+    auto blairDesktop=std::make_shared<DesktopInputEvidence>();
     auto blairTarget=std::make_shared<screenshare::input::DesktopTargetState>();
     auto app = [&](const QString& name) {
         const auto path = profiles.filePath(name + ".ini");
@@ -2975,9 +2976,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         const auto art=qEnvironmentVariable(name=="Alice"?"SCREENSHARE_ROOM_DEMO_GAME":"SCREENSHARE_ROOM_DEMO_EDITOR");
         auto sample=art.isEmpty()?nullptr:roomPreview::source(art);
         Check(art.isEmpty() || sample);
-        auto createRuntime = [name,blairPad,blairTarget,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
+        auto createRuntime = [name,blairPad,blairTarget,blairDesktop,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
             if(name=="Blair")options.inputSink=std::make_shared<screenshare::input::DesktopSink>(blairTarget,blairPad,
-                [](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(std::make_shared<DesktopInputEvidence>());});
+                [blairDesktop](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(blairDesktop);});
             else if(name!="Casey")options.inputSink=std::make_shared<RecordingGamepadSink>();
             options.useDefaultStun=false;
             return factory(std::move(options));
@@ -3746,8 +3747,41 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     }
     // Crowded bars use a single picker. It still switches streams and resizing restores the selected tile.
     auto* switcher=button(*casey,"roomScreenPicker");auto* tileArea=switcher->parentWidget();
-    tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});watch(*casey,a);
-    Check(switcher->accessibleName().contains("Alice"));watch(*casey,b);
+    tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
+    for(bool stop:{false,true}){
+        using namespace screenshare::input;
+        const auto old=media(*casey,false)->session().input();
+        const DesktopTarget geometry{1,0,0,0,0,320,180};
+        const auto generation=blairTarget->Publish(geometry);
+        Check(blairInput->Grant(c,Mouse|Keyboard|Gamepad));
+        Wait([&]{auto s=stateFor(old,b.toStdString());return s && s->granted==7;});
+        const auto epoch=stateFor(old,b.toStdString())->permission;
+        Event key;key.kind=Kind::Key;key.key='W';key.scan=0x11;key.down=true;key.sourceGeneration=generation;
+        Event mouse;mouse.kind=Kind::Button;mouse.down=true;mouse.sourceGeneration=generation;
+        Event pad;pad.kind=Kind::Pad;pad.buttons=0x1000;
+        Check(old->SubmitIfCurrent(b.toStdString(),epoch,key) && old->SubmitIfCurrent(b.toStdString(),epoch,mouse));
+        Wait([&]{blairTarget->Touch(geometry);Check(old->SubmitIfCurrent(b.toStdString(),epoch,pad));
+            return blairDesktop->keyHeld && blairDesktop->buttonHeld && blairPad->buttons==pad.buttons;});
+        auto* staying=media(*alice,false);const auto frames=staying->session().frameStatistics().received;
+        const auto releases=blairDesktop->released.load();
+        if(stop){
+            auto* choices=switcher->menu();choices->popup(switcher->mapToGlobal(QPoint()));
+            QAction* current=nullptr;for(auto* choice:choices->actions())if(choice->isChecked())current=choice;
+            Check(current && current->data()==b);choices->hide();current->trigger();
+            Wait([&]{return !media(*casey,false);});
+        }else{
+            watch(*casey,a);Check(switcher->accessibleName().contains("Alice"));
+            Wait([&]{auto s=stateFor(input,c);return s && s->ready && !s->granted && !s->requested;});
+            Check(!media(*casey,false)->session().input()->Submit(a.toStdString(),key));
+        }
+        audience(*blair,{"Alice"});tileCount(*alice,b,1);
+        Wait([&]{return !stateFor(blairInput,c) && blairDesktop->released>releases && !blairDesktop->keyHeld &&
+            !blairDesktop->buttonHeld && !blairPad->buttons;});
+        Check(!old->SubmitIfCurrent(b.toStdString(),epoch,key) && media(*alice,false)==staying);
+        Wait([&]{return staying->session().frameStatistics().received>=frames+3;});
+        watch(*casey,b);audience(*blair,{"Alice","Casey"});
+        Wait([&]{auto s=stateFor(blairInput,c);return s && s->ready && !s->granted && !s->requested;});
+    }
     auto* choices=switcher->menu();
     auto choiceFor=[&](const QString& peer)->QAction*{for(auto* choice:choices->actions())if(choice->data()==peer)return choice;return nullptr;};
     alice->window().resize(1320,850);QApplication::processEvents();

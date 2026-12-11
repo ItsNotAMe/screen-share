@@ -411,6 +411,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         QSet<QString> present;
         for(const auto& m:roster_.members)if(!m.stream.isEmpty())present.insert(m.stream);
         skippedStreams_.intersect(present);
+        stoppedStreams_.intersect(present);
         WatchOnlyScreen();
     };
     connection_.reconnecting = [this] {
@@ -575,7 +576,7 @@ void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     ownPreviewSelected_=false;
     if (peer==watching_ && stream==watchStream_ && viewer_ && viewer_->isEnabled() && stage_->currentWidget()==viewer_.get()) {
         // A deliberate stop also suppresses automatic switching to another already-listed share.
-        for(const auto& m:roster_.members)if(!m.stream.isEmpty())skippedStreams_.insert(m.stream);
+        for(const auto& m:roster_.members)if(!m.stream.isEmpty())stoppedStreams_.insert(m.stream);
         Watch({},{});
     } else if (member->live) Watch(peer,stream);
 }
@@ -589,7 +590,7 @@ void SharedRoomPage::WatchOnlyScreen() {
         if(only)return;
         only=&m;
     }
-    if(only && !skippedStreams_.contains(only->stream)) Watch(only->id,only->stream);
+    if(only && !skippedStreams_.contains(only->stream) && !stoppedStreams_.contains(only->stream)) Watch(only->id,only->stream);
 }
 void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     if ((!peer.isEmpty() && !connection_.Ready()) || ending_) return;
@@ -600,6 +601,7 @@ void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     if (viewer_) {RetireViewer();Refresh();return;}
     const auto* member = Member(peer);
     if (member && member->live && member->stream == stream) {
+        stoppedStreams_.clear(); // Watching again restores normal single-stream selection.
         skippedStreams_.remove(stream); // An explicit choice can retry a previously skipped share.
         StartMedia(false,peer,stream);
     }
