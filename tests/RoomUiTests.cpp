@@ -3846,14 +3846,20 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     const auto before=surviving->session().frameStatistics().received;
     Wait([&]{return surviving->session().frameStatistics().received>=before+5;});
     auto remainingInput=media(*blair,true)->session().input();
+    // Casey is publishing to Blair, watching Blair, and controlling Blair's game when leaving.
+    Check(publish(*casey)==QString::fromStdString(c));
+    const auto departedStream=media(*casey,true)->session().status().roomId;
+    audience(*casey,{"Blair"});watch(*blair,QString::fromStdString(c));
     Wait([&]{auto state=stateFor(remainingInput,c);return state && state->ready;});
     Check(remainingInput->Grant(c,screenshare::input::Gamepad));
     Wait([&]{auto state=stateFor(surviving->session().input(),b.toStdString());return state && state->granted==screenshare::input::Gamepad;});
     button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
     audience(*blair,{});tileCount(*blair,b,0);
+    Wait([&]{return !media(*blair,false);});
     casey->browser()->OpenJoin(id);button(*casey,"joinV2Room")->click();
     Wait([&]{auto* v=media(*casey,false);return v && v->session().frameStatistics().received>=3;});
     const auto rejoined=media(*casey,false)->session().status().peerId;
+    Check(!media(*casey,true)); // Rejoining with the same nickname must not restart screen capture.
     Check(rejoined!=c);audience(*blair,{"Casey"});tileCount(*casey,b,1);
     Wait([&]{auto state=stateFor(remainingInput,rejoined);return !stateFor(remainingInput,c) && state && state->ready && !state->granted;});
     openSettings(*casey,{"Playback"},"Playback");
@@ -3863,7 +3869,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     openSettings(*blair,{"Room"},"Room");closeSettings(*blair);
     Check(casey->browser()->inRoom() && blair->browser()->inRoom());
     checkHost(*blair,"Blair",true,1); checkHost(*casey,"Blair",false,1);
-    publish(*casey);audience(*casey,{"Blair"});
+    Check(publish(*casey)==QString::fromStdString(rejoined));
+    Check(media(*casey,true)->session().status().roomId!=departedStream);
+    audience(*casey,{"Blair"});tileCount(*blair,QString::fromStdString(rejoined),1);
     auto* previewAudience=button(*casey,"roomAudience");
     previewAudience->click();
     Wait([&]{auto* choice=previewAudience->findChild<QToolButton*>("audienceCapability");
