@@ -3524,6 +3524,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});
     {
         auto* originalViewer=media(*casey,false);QPointer<RoomSessionWindow> retiring=originalViewer;
+        auto* stage=qobject_cast<QStackedWidget*>(originalViewer->parentWidget());Check(stage);
+        auto* empty=casey->window().findChild<QLabel*>("roomEmptyTitle")->parentWidget();
+        bool showedEmpty=false;QObject monitor;
+        QObject::connect(stage,&QStackedWidget::currentChanged,&monitor,[&]{if(stage->currentWidget()==empty)showedEmpty=true;});
         auto tile=[&](const QString& id)->QPushButton*{
             for(auto* t:casey->window().findChildren<QPushButton*>("watchMember"))if(t->property("peer")==id)return t;
             return nullptr;
@@ -3535,6 +3539,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Check(first->isChecked() && !second->isChecked());
         Wait([&]{auto* v=media(*casey,false);return retiring.isNull() && v && first->isChecked() &&
             v->session().status().roomId==media(*alice,true)->session().status().roomId && v->session().frameStatistics().received>=3;});
+        Check(!showedEmpty);
         Wait([&]{auto state=stateFor(input,c);return state && state->ready && !state->granted;});
         Check(input->Grant(c,screenshare::input::Gamepad));
         Wait([&]{auto state=stateFor(input,c);return state && state->granted==screenshare::input::Gamepad;});

@@ -1226,7 +1226,12 @@ void RoomSessionWindow::closeEvent(QCloseEvent* event) {
     if(reportDialog_)reportDialog_->reject();
     if(exitFullscreen_)exitFullscreen_();
     if (session_.running()) { closing_ = true; session_.stop(); event->ignore(); }
-    else { event->accept(); if (closed) closed(); }
+    else {
+        // The shared room replaces its embedded page on the next event. Keep
+        // the current surface visible until the room selects its successor.
+        if(sharedActions_ && closed)event->ignore();else event->accept();
+        if (closed) closed();
+    }
 }
 int RunRoomSessionWindow(const QString& path) {
     try {

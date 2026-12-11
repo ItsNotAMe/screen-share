@@ -726,15 +726,20 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     else static_cast<AudienceButton*>(audience_)->access->hide();
     auto* tabs=settingsDrawer_->tabs;
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
-    stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
+    // Keep the old page mounted until the next view is selected. Removing the
+    // current stack page first briefly shows the lobby or the local preview.
+    auto retired=std::move(panel);
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
     else {ownPreviewSelected_=false;UpdateInputRequest();captureAfterMute_.reset();enableAudioAfterCapture_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
-    if (ending_) { MaybeFinish(); return; }
-    if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
-    if (viewer_) stage_->setCurrentWidget(viewer_.get());
-    else if (publisher_) stage_->setCurrentWidget(publisher_.get());
-    else stage_->setCurrentWidget(emptyPage_);
-    Refresh();WatchOnlyScreen();
+    if (!ending_) {
+        if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
+        WatchOnlyScreen();
+        if (viewer_) stage_->setCurrentWidget(viewer_.get());
+        else if (publisher_) stage_->setCurrentWidget(publisher_.get());
+        else stage_->setCurrentWidget(emptyPage_);
+    }
+    stage_->removeWidget(retired.get()); mediaActions_->removeWidget(retired->sharedActions()); retired.reset();
+    if (ending_) MaybeFinish(); else Refresh();
 }
 void SharedRoomPage::revokeControl() {
     if (publisher_) publisher_->revokeControl();
