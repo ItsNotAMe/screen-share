@@ -35,6 +35,7 @@ public:
     }
     QTabWidget* tabs;
     std::function<void(QWidget*)> panelChanged;
+    std::function<bool()> backInPage;
     QWidget* visiblePanel() const {return isVisible()?panel_:nullptr;}
     void setTitle(const QString& text){title_->setText(text);}
     void open() {
@@ -54,11 +55,11 @@ protected:
     bool eventFilter(QObject* watched,QEvent* event) override {
         if(watched==parentWidget() && event->type()==QEvent::Resize)setGeometry(parentWidget()->rect());
         auto* target=qobject_cast<QWidget*>(watched);
-        if(!target || !isVisible())return false;
+        if(!target || !isVisible() || target->window()!=window())return false;
         const auto type=event->type();
         if((target==this || isAncestorOf(target)) && !QApplication::activePopupWidget() &&
            (type==QEvent::ShortcutOverride || type==QEvent::KeyPress) && static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape) {
-            if(type==QEvent::KeyPress)dismiss();
+            if(type==QEvent::KeyPress && !(backInPage && backInPage()))dismiss();
             event->accept();return true;
         }
         if(parentWidget()->isAncestorOf(target) && target!=this && !isAncestorOf(target)) {

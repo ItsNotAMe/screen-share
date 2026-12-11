@@ -9,6 +9,7 @@ class QLabel;
 class QLineEdit;
 class QSpinBox;
 class QComboBox;
+class QFileDialog;
 class QCheckBox;
 class QPushButton;
 class VideoFrameWidget;
@@ -32,7 +33,7 @@ public:
     QWidget* sharedActions() const { return sharedActions_; }
     QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
     RoomGamepadControl* inputControls() const { return gamepad_; }
-    std::function<void()> openingDetails;
+    bool leaveSharedDetails(bool restoreFocus);
     void setSettingsOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
@@ -48,6 +49,7 @@ protected:
 private:
     QWidget* sharedActions_ = nullptr;
     QWidget* sharedSettingsPage_ = nullptr;
+    QPushButton* sharedDetailsButton_ = nullptr;
     screenshare::media::StreamPreferences ReadPreferences() const;
     QtRoomSession session_;
     RoomGamepadControl* gamepad_ = nullptr;
@@ -87,6 +89,7 @@ private:
     bool autoRoomUpdate_ = false;
     QString streamSaveError_;
     QString reportExportPath_;
+    QPointer<QFileDialog> reportDialog_;
     bool roomWasActive_ = false;
     bool closing_ = false, streamFullscreen_ = false, swallowEscapeRelease_ = false;
     bool swallowFullscreenRelease_ = false;

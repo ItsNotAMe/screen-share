@@ -324,7 +324,15 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     invite_=new QPushButton; invite_->setObjectName("copySharedRoomInvite"); invite_->setIcon(uiIcon("link")); invite_->setFixedSize(42,42);
     invite_->setAccessibleName("Copy invite link"); invite_->setToolTip("Copy invite link"); dock->addWidget(invite_);
     settingsDrawer_=new SessionSettingsDrawer(this,"Session settings");settingsDrawer_->tabs->setTabBarAutoHide(true);
-    settingsDrawer_->panelChanged=[this](QWidget* panel){if(viewer_)viewer_->setSettingsOverlay(panel);};
+    settingsDrawer_->panelChanged=[this](QWidget* panel){
+        if(viewer_)viewer_->setSettingsOverlay(panel);
+        if(!panel)for(auto* stream:{viewer_.get(),publisher_.get()})if(stream)stream->leaveSharedDetails(false);
+    };
+    settingsDrawer_->backInPage=[this]{
+        for(auto* stream:{viewer_.get(),publisher_.get()})
+            if(stream && stream->sharedSettingsPage()==settingsDrawer_->tabs->currentWidget())return stream->leaveSharedDetails(true);
+        return false;
+    };
     roomPolicy_=new SharedRoomPolicyEditor(this);
     roomPolicy_->submit=[this](const QString& name,bool listed,int limit,qint64 revision){
         if(ending_ || !connection_.Ready() || !CanManageRoom())return;
@@ -585,7 +593,6 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     auto& panel = publishing ? publisher_ : viewer_;
     panel = std::make_unique<RoomSessionWindow>(std::move(config),factory_,loopback_,profile_);
     if (publishing && enumerate_) panel->enableLocalCapturePreview();
-    panel->openingDetails=[this]{settingsDrawer_->dismiss(false);};
     if (!publishing) {
         watching_ = owner; watchStream_ = stream;
         panel->inputControls()->setGameMouse(gameMouse_);

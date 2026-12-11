@@ -158,7 +158,8 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         QString("screenshare-%1-%2.json").arg(config.room.host ? "host" : "viewer", QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss'Z'"))) :
         ResolveUiReportPath(config.reportFile);
     connect(exportReport, &QPushButton::clicked, this, [this, exportReport, reportResult, reportFeedback, showReport] {
-        auto* dialog = new QFileDialog(this, "Save diagnostic report", reportExportPath_);
+        auto* dialog = new QFileDialog(exportReport->parentWidget(), "Save diagnostic report", reportExportPath_);
+        reportDialog_=dialog;
         dialog->setObjectName("saveRoomReportDialog"); dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setAcceptMode(QFileDialog::AcceptSave); dialog->setFileMode(QFileDialog::AnyFile);
         dialog->setNameFilter("JSON reports (*.json)"); dialog->setDefaultSuffix("json");
@@ -858,14 +859,32 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         connect(switchAudio_,&QPushButton::clicked,audioSave,&QTimer::stop);switchAudio_->hide();
         connect(findChild<QPushButton*>("muteSharedAudio"),&QPushButton::clicked,audioSave,&QTimer::stop);
     }
-    auto* detailsPopup=new SessionPopup("Stream details",this);detailsPopup->setObjectName("SessionDetailsPopup");detailsPopup->setPanelSize({720,700});
+    QVBoxLayout* detailsBody;
+    if(config.room.sharedStream){
+        auto* stack=new QStackedWidget(this);stack->addWidget(sharedSettingsPage_);
+        sharedSettingsPage_->show();sharedSettingsPage_=stack;stack->hide();
+        auto* page=new QWidget;page->setObjectName("SharedStreamDetails");
+        detailsBody=new QVBoxLayout(page);detailsBody->setContentsMargins(0,8,0,0);detailsBody->setSpacing(10);
+        auto* row=new QHBoxLayout;auto* back=new QPushButton(uiIcon("chevron-left"),"Back");back->setObjectName("backFromStreamDetails");
+        back->setAccessibleName(config.room.host?"Back to sharing settings":"Back to playback settings");
+        row->addWidget(back);auto* title=new QLabel("Stream details");title->setObjectName("SectionHeading");row->addWidget(title,1);detailsBody->addLayout(row);
+        stack->addWidget(page);sharedDetailsButton_=detailsButton;
+        detailsButton->setIcon(uiIcon("chevron-right"));
+        connect(detailsButton,&QPushButton::clicked,this,[stack,page,back]{stack->setCurrentWidget(page);back->setFocus();});
+        connect(back,&QPushButton::clicked,this,[this]{leaveSharedDetails(true);});
+    }else{
+        auto* popup=new SessionPopup("Stream details",this);popup->setObjectName("SessionDetailsPopup");popup->setPanelSize({720,700});
+        detailsBody=popup->body;
+        connect(popup,&QDialog::finished,this,[this,showVideo=!config.room.host&&config.preview]{video_->setVisible(showVideo);});
+        connect(detailsButton,&QPushButton::clicked,this,[this,popup]{video_->hide();popup->open();});
+    }
     auto* detailsTabs=new QTabWidget;detailsTabs->setObjectName("SessionDetailsTabs");
     detailsTabs->addTab(sessionDetails,"Overview");detailsTabs->addTab(scroll,"Advanced");
-    detailsPopup->body->addWidget(detailsTabs,1);
+    detailsBody->addWidget(detailsTabs,1);
     // Keep log actions reachable while either details page is scrolled.
     auto* logActions=new QHBoxLayout;logActions->setSpacing(10);
     move(showReport,logActions,1);move(exportReport,logActions,1);
-    detailsPopup->body->addLayout(logActions);move(reportResult,detailsPopup->body);
+    detailsBody->addLayout(logActions);move(reportResult,detailsBody);
     for(auto* button:{showReport,exportReport}) {button->setMinimumHeight(40);button->setIconSize(QSize(18,18));}
     if(config.room.host) {
         auto* table=peerDiagnostics->findChild<QTableWidget*>("peerDiagnostics");
@@ -877,8 +896,6 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if(auto* item=table->item(table->currentRow(),0))sessionDetails->SelectPeer(item->data(Qt::UserRole).toString());
         });
     }
-    connect(detailsPopup,&QDialog::finished,this,[this,showVideo=!config.room.host&&config.preview]{video_->setVisible(showVideo);});
-    connect(detailsButton,&QPushButton::clicked,this,[this,detailsPopup]{if(openingDetails)openingDetails();video_->hide();detailsPopup->open();});
     auto* footer=new QHBoxLayout;
     if (config.room.sharedStream) {
         sharedActions_=new QWidget(this); sharedActions_->setLayout(footer);
@@ -1102,6 +1119,13 @@ RoomSessionWindow::~RoomSessionWindow() {
     delete sharedActions_;
     delete sharedSettingsPage_;
 }
+bool RoomSessionWindow::leaveSharedDetails(bool restoreFocus) {
+    auto* stack=qobject_cast<QStackedWidget*>(sharedSettingsPage_);
+    if(!stack || stack->currentIndex()!=1)return false;
+    stack->setCurrentIndex(0);
+    if(restoreFocus)sharedDetailsButton_->setFocus();
+    return true;
+}
 void RoomSessionWindow::setSettingsOverlay(QWidget* panel) {
     video_->setOverlayExclusion(panel?QRect(video_->mapFromGlobal(panel->mapToGlobal(QPoint())),panel->size()):QRect{});
 }
@@ -1179,7 +1203,7 @@ StreamPreferences RoomSessionWindow::ReadPreferences() const {
     return p;
 }
 void RoomSessionWindow::closeEvent(QCloseEvent* event) {
-    for (auto* dialog : findChildren<QFileDialog*>("saveRoomReportDialog")) dialog->reject();
+    if(reportDialog_)reportDialog_->reject();
     if(exitFullscreen_)exitFullscreen_();
     if (session_.running()) { closing_ = true; session_.stop(); event->ignore(); }
     else { event->accept(); if (closed) closed(); }

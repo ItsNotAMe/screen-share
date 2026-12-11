@@ -41,6 +41,7 @@
 #include "rtc_base/logging.h"
 #include <QApplication>
 #include <QFocusEvent>
+#include <QDialogButtonBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
@@ -3289,8 +3290,40 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     };
     selectOwn(*blair);audience(*alice,{});
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
-    openSettings(*casey,{"Playback"},"Playback");closeSettings(*casey);
+    auto* watcherSettings=openSettings(*casey,{"Playback"},"Playback")->currentWidget();
+    auto* watcherDetails=watcherSettings->findChild<QPushButton*>("sessionDetails");
+    watcherDetails->click();Check(watcherSettings->findChild<QWidget*>("SharedStreamDetails")->isVisible());
+    closeSettings(*casey);openSettings(*casey,{"Playback"},"Playback");Check(watcherDetails->isVisible());closeSettings(*casey);
     auto* combined=openSettings(*alice,{"Playback","Sharing","Room"},"Playback");
+    // Inspect both streams while the remote one stays on stage. The settings
+    // drawer and its current tab stay in place through reporting and Back/Esc.
+    for(const bool publishing:{true,false}){
+        combined->setCurrentIndex(publishing?1:0);
+        auto* page=combined->currentWidget();
+        auto* details=page->findChild<QPushButton*>("sessionDetails");Check(details && details->isVisible());details->click();
+        auto* drilldown=page->findChild<QWidget*>("SharedStreamDetails");Check(drilldown && drilldown->isVisible());
+        auto* back=drilldown->findChild<QPushButton*>("backFromStreamDetails");
+        auto* log=drilldown->findChild<QPushButton*>("showRoomReport");
+        auto* save=drilldown->findChild<QPushButton*>("saveRoomReport");
+        Check(combined->isVisible() && combined->currentWidget()==page && back->isVisible() && log->isVisible() && save->isVisible());
+        Check(media(*alice,false)->isVisible() && !media(*alice,true)->isVisible());
+        if(!previews.isEmpty())Check(combined->grab().save(QDir(previews).filePath(publishing?"settings-sharing-details.png":"settings-playback-details.png")));
+        if(publishing){
+            save->click();auto* file=drilldown->findChild<QFileDialog*>("saveRoomReportDialog");Check(file && file->isVisible());
+            auto* buttons=file->findChild<QDialogButtonBox*>();Check(buttons && buttons->button(QDialogButtonBox::Cancel));
+            clickWithMouse(buttons->button(QDialogButtonBox::Cancel));
+            Wait([&]{return save->isEnabled();});
+            Check(drilldown->isVisible());QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        }
+        save->click();
+        auto* dialog=drilldown->findChild<QFileDialog*>("saveRoomReportDialog");Check(dialog && dialog->isVisible());
+        const auto output=profiles.filePath(publishing?"sharing-report.json":"playback-report.json");
+        dialog->selectFile(output);Check(QMetaObject::invokeMethod(dialog,"accept"));
+        Wait([&]{return QFileInfo::exists(output) && save->isEnabled();});
+        if(publishing)back->click();
+        else{QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(back,&escape);}
+        Check(combined->isVisible() && details->isVisible() && !drilldown->isVisible() && combined->currentWidget()==page);
+    }
     auto* playback=combined->currentWidget()->findChild<QCheckBox*>("playbackMuted");Check(playback && playback->isVisible());
     const auto muted=playback->isChecked();playback->click();
     Wait([&]{return media(*alice,false)->session().status().playback.selected.muted!=muted;});
