@@ -341,6 +341,9 @@ QPushButton#PeerCapability:hover { background: #263c34; }
 QPushButton#PeerCapability[pendingRequest="true"] { background: #40351f; border-color: #d6ad59; }
 QPushButton#PeerCapability[pendingRequest="true"][requestPulse="true"] { background: #554423; border-color: #efc977; }
 QPushButton#PeerCapability[pendingRequest="true"]:hover { background: #655027; }
+QMenu#roomShareMenu { background: #19251f; color: #edf5f2; border: 1px solid #40594e; padding: 4px; }
+QMenu#roomShareMenu::item { padding: 7px 14px; border-radius: 4px; }
+QMenu#roomShareMenu::item:selected { background: #32473d; color: white; }
 QMenu#PeerRequestMenu { background: #191e1c; color: #edf5f2; border: 1px solid #3c4b45; padding: 5px; }
 QMenu#PeerRequestMenu::item { padding: 9px 14px; border-radius: 4px; }
 QMenu#PeerRequestMenu::item:selected { background: #25584b; color: #c7fff2; }

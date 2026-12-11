@@ -609,6 +609,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         });
         auto* muteAudio=new QPushButton("Mute audio");muteAudio->setObjectName("muteSharedAudio");muteAudio->setIcon(uiIcon("volume"));sourceActions->addWidget(muteAudio);
         for(auto* button:{changeSource,pauseVideo,muteAudio}){button->setMinimumHeight(42);button->setIconSize(QSize(22,22));}
+        if(config.room.sharedStream) {pauseVideo->hide();muteAudio->hide();}
         auto previousAudio=std::make_shared<AudioSelection>(AudioSelection{AudioKind::SharedSource});
         connect(muteAudio,&QPushButton::clicked,this,[this,previousAudio,muteAudio] {
             if(session_.audioPending() || session_.status().phase!=RoomPhase::Active)return;

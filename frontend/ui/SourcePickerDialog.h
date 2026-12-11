@@ -7,6 +7,8 @@
 #include "media/CaptureSelection.h"
 #include <QDialog>
 #include <QButtonGroup>
+#include <QCheckBox>
+#include <optional>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QLabel>
@@ -21,10 +23,12 @@
 class SourcePickerDialog final : public SessionPopup {
 public:
     std::function<void(screenshare::media::CaptureSelection)> chosen;
+    bool includesAudio() const { return audio_ && audio_->isChecked(); }
     QString selectedName() const { return cards_->currentItem() ? cards_->currentItem()->text() : QString{}; }
     void open() override { SessionPopup::open();search_->setFocus(); }
     SourcePickerDialog(screenshare::media::CaptureSelection current,bool enumerate,QWidget* parent,
-                       const QString& title="Change source",const QString& action="Share selected source",bool requireDifferent=false)
+                       const QString& title="Change source",const QString& action="Share selected source",bool requireDifferent=false,
+                       std::optional<bool> includeAudio=std::nullopt)
         :SessionPopup(title,parent),current_(current),original_(current),enumerate_(enumerate),requireDifferent_(requireDifferent) {
         setObjectName("SourcePickerDialog");
         setPanelSize({780,620});
@@ -49,7 +53,14 @@ public:
         cards_->setAccessibleName("Available share sources");
         cards_->setGridSize(QSize(320,200));cards_->setIconSize(QSize(320,180));cards_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);body->addWidget(cards_,1);
         auto* actions=new QHBoxLayout;
-        auto* cancel=new QPushButton("Cancel");actions->addWidget(cancel);connect(cancel,&QPushButton::clicked,this,&QDialog::reject);actions->addStretch();
+        if(includeAudio.has_value()) {
+            audio_=new QCheckBox("Share audio");audio_->setObjectName("includeShareAudio");
+            audio_->setChecked(*includeAudio);originalAudio_=*includeAudio;
+            actions->addWidget(audio_);actions->addStretch();
+            connect(audio_,&QCheckBox::toggled,this,[this]{share_->setEnabled(CanConfirm(cards_->currentItem()));});
+        }
+        auto* cancel=new QPushButton("Cancel");actions->addWidget(cancel);connect(cancel,&QPushButton::clicked,this,&QDialog::reject);
+        if(!audio_)actions->addStretch();
         share_=new QPushButton(action);share_->setObjectName("confirmSourceSelection");actions->addWidget(share_);body->addLayout(actions);
         connect(search_,&QLineEdit::textChanged,this,[this]{FilterCards();});
         connect(cards_,&QListWidget::currentItemChanged,this,[this](auto* item){
@@ -58,7 +69,7 @@ public:
         });
         connect(share_,&QPushButton::clicked,this,[this]{
             auto* item=cards_->currentItem();if(!CanConfirm(item))return;
-            const auto selection=sources_.at(item->data(Qt::UserRole).toInt()).selection;
+            const auto selection=CanShare(item)?sources_.at(item->data(Qt::UserRole).toInt()).selection:original_;
             if(chosen)chosen(selection);accept();
         });
         connect(cards_,&QListWidget::itemDoubleClicked,share_,[this](auto*){if(share_->isEnabled())share_->click();});
@@ -83,6 +94,7 @@ private:
     QHash<int,QIcon> previews_;
     screenshare::media::CaptureSelection current_,original_;
     bool enumerate_,requireDifferent_,windows_=false;
+    QCheckBox* audio_=nullptr;bool originalAudio_=false;
     QLineEdit* search_=nullptr;
     QAction* clearSearch_;
     SourceList* cards_;QPushButton *refresh_,*share_;QThread* worker_=nullptr;
@@ -94,9 +106,9 @@ private:
         return a.kind==b.kind && (a.kind==screenshare::media::CaptureKind::Window ? a.window==b.window : a.display==b.display);
     }
     bool CanConfirm(const QListWidgetItem* item) const {
-        if(!CanShare(item))return false;
+        if(!CanShare(item))return requireDifferent_ && audio_ && includesAudio()!=originalAudio_;
         const auto& selected=sources_.at(item->data(Qt::UserRole).toInt()).selection;
-        return !requireDifferent_ || !SameSource(original_,selected);
+        return !requireDifferent_ || !SameSource(original_,selected) || (audio_ && includesAudio()!=originalAudio_);
     }
     void FilterCards() {
         const auto query=search_->text().trimmed();
@@ -108,7 +120,10 @@ private:
             item->setHidden(!match);if(match && !first)first=item;
             if(!preferred && CanShare(item) && SameSource(current_,sources_.at(item->data(Qt::UserRole).toInt()).selection))preferred=item;
         }
-        if(!cards_->currentItem() || cards_->currentItem()->isHidden())cards_->setCurrentItem(preferred?preferred:first);
+        // In a live edit the current window can be missing from enumeration.
+        // An audio-only save must not silently switch to the first available window.
+        if(!cards_->currentItem() || cards_->currentItem()->isHidden())
+            cards_->setCurrentItem(preferred?preferred:(requireDifferent_ && audio_?nullptr:first));
         if(!first)cards_->setCurrentItem(nullptr);
         cards_->setEmptyMessage(first?QString{}:available?(windows_?"No matching windows":"No matching displays"):
             (windows_?"No available windows":"No available displays"));

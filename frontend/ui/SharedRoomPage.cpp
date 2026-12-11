@@ -13,6 +13,7 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QUuid>
+#include <utility>
 #include <QTextBoundaryFinder>
 #include <QStyle>
 #include <QMenu>
@@ -241,15 +242,10 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     own->addWidget(shareDivider_,0,Qt::AlignVCenter);shareDivider_->hide();
     shareOptions_=new QPushButton; shareOptions_->setObjectName("roomShareOptions"); shareOptions_->setFixedSize(34,40);
     shareOptions_->setIcon(uiIcon("chevron-down","#b0d4c8")); shareOptions_->setIconSize({14,14});
-    shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Change shared screen or stop sharing");
-    auto* shareMenu=new QMenu(shareOptions_); shareOptions_->setMenu(shareMenu); own->addWidget(shareOptions_); shareOptions_->hide();
-    auto* change=shareMenu->addAction(uiIcon("display"),"Change shared screen…"); change->setObjectName("changeSharedScreen");
-    connect(change,&QAction::triggered,this,[this]{ChooseSource(true);});
-    auto* stop=shareMenu->addAction(uiIcon("stop"),"Stop sharing"); stop->setObjectName("stopSharedScreen");
-    connect(shareMenu,&QMenu::aboutToShow,this,[this,change]{
-        change->setEnabled(publisher_ && publisher_->isEnabled() && !publisher_->session().capturePending() &&
-            publisher_->session().status().phase==v2::RoomPhase::Active && !ending_);
-    });
+    shareOptions_->setAccessibleName("Sharing options"); shareOptions_->setToolTip("Sharing options");
+    auto* shareMenu=new QMenu(shareOptions_);shareMenu->setObjectName("roomShareMenu");
+    shareOptions_->setMenu(shareMenu); own->addWidget(shareOptions_); shareOptions_->hide();
+    auto* stop=shareMenu->addAction(uiIcon("stop","#efb0a6"),"Stop sharing"); stop->setObjectName("stopSharedScreen");
     connect(stop,&QAction::triggered,this,[this]{if(publisher_){publisher_->setEnabled(false);shareOptions_->setEnabled(false);publisher_->close();}});
     auto* strip=new DockScreens; streamPanel_=strip; strip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     strip->setMinimumWidth(46); strip->setFixedHeight(44); dock->addWidget(strip,1);
@@ -302,13 +298,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     connect(invite_,&QPushButton::clicked,this,[this]{
         QApplication::clipboard()->setText(MakeRoomLink(connection_.room())); Toast::show(window(),"Room invite copied.");
     });
-    connect(share_,&QPushButton::clicked,this,[this]{
-        if (!publisher_) {ChooseSource();return;}
-        if (stage_->currentWidget()==publisher_.get() && viewer_) stage_->setCurrentWidget(viewer_.get());
-        else stage_->setCurrentWidget(publisher_.get());
-        preferOwnPreview_=stage_->currentWidget()==publisher_.get();
-        Refresh();
-    });
+    connect(share_,&QPushButton::clicked,this,[this]{ChooseSource(bool(publisher_));});
     columns_ = new QBoxLayout(QBoxLayout::LeftToRight); columns_->setSpacing(12); page->addLayout(columns_,1);
     people_ = new QScrollArea; people_->setFrameShape(QFrame::NoFrame); people_->setWidgetResizable(true);
     people_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); people_->setObjectName("SessionControlsScroll");
@@ -357,14 +347,14 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 }
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
-    invite_->setEnabled(ready); share_->setEnabled(!ending_ && (publisher_ ? publisher_->isEnabled() : ready));
+    invite_->setEnabled(ready); share_->setEnabled(publisher_ ? CanEditShare() : ready);
     SyncSettings();
     share_->setText(publisher_ ? "Your screen" : "Share screen");
-    share_->setAccessibleName(share_->text());share_->setToolTip(publisher_?"Show your screen":"Share a display or window");
+    share_->setAccessibleName(share_->text());share_->setToolTip(publisher_?"Change shared screen or audio":"Share a display or window");
+    share_->setAccessibleDescription(share_->toolTip());
     share_->setIcon(uiIcon("display","#83e8db"));
-    setFlag(shareTile_,"liveShare",bool(publisher_));share_->setCheckable(bool(publisher_));
-    share_->setChecked(publisher_ && stage_->currentWidget()==publisher_.get());
-    setFlag(shareTile_,"selected",share_->isChecked());shareDivider_->setVisible(bool(publisher_));
+    setFlag(shareTile_,"liveShare",bool(publisher_));
+    setFlag(shareTile_,"selected",publisher_ && stage_->currentWidget()==publisher_.get());shareDivider_->setVisible(bool(publisher_));
     audience_->setVisible(bool(publisher_));
     shareOptions_->setVisible(bool(publisher_));shareOptions_->setEnabled(publisher_ && publisher_->isEnabled() && !ending_);
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
@@ -433,14 +423,20 @@ void SharedRoomPage::Refresh() {
     peopleButton_->setText(QString("%1 online").arg(online));peopleButton_->setVisible(entered_ || ready);
     peopleHeading_->setText(QString("People (%1)").arg(roster_.members.size())); LayoutPeople();
 }
+bool SharedRoomPage::CanEditShare() const {
+    return !ending_ && publisher_ && publisher_->isEnabled() && !publisher_->session().capturePending() &&
+        !publisher_->session().audioPending() && publisher_->session().status().phase==v2::RoomPhase::Active;
+}
 void SharedRoomPage::ChooseSource(bool replacing) {
-    if (ending_ || (replacing ? !publisher_ || !publisher_->isEnabled() || publisher_->session().capturePending() ||
-        publisher_->session().status().phase!=v2::RoomPhase::Active : publisher_ || !connection_.Ready())) return;
+    if (ending_ || (replacing ? !CanEditShare() : publisher_ || !connection_.Ready())) return;
     if (auto* existing=findChild<QDialog*>("SourcePickerDialog");existing && existing->isVisible()) {existing->raise();return;}
     const QPointer<RoomSessionWindow> owner=publisher_.get();
     const auto current=owner?owner->session().status().capture.selected:media::CaptureSelection{};
     const bool different=owner && owner->session().status().stream.capture.state!=media::HostMediaState::SourceUnavailable;
-    auto* picker=new SourcePickerDialog(current,enumerate_,this,replacing?"Change shared screen":"Share screen",replacing?"Switch":"Share",different);
+    const bool audioOn=owner ? owner->session().status().audio.selected.kind!=media::AudioKind::None :
+        defaults_.media.audio.source!=AudioCaptureSource::None;
+    auto* picker=new SourcePickerDialog(current,enumerate_,this,replacing?"Edit your share":"Share screen",
+        replacing?"Save changes":"Share",different,audioOn);
     picker->setAttribute(Qt::WA_DeleteOnClose);
     // A native video surface would otherwise paint over the in-page picker.
     // The viewer session remains subscribed and decoding throughout.
@@ -449,14 +445,33 @@ void SharedRoomPage::ChooseSource(bool replacing) {
     }
     if(owner) connect(owner,&QObject::destroyed,picker,&QDialog::reject);
     connect(picker,&QDialog::finished,this,[this]{QTimer::singleShot(0,this,[this]{WatchOnlyScreen();});});
-    picker->chosen = [this,owner,replacing](media::CaptureSelection source){
+    picker->chosen = [this,owner,replacing,picker](media::CaptureSelection source){
         if (ending_) return;
         if (replacing) {
-            if (owner && owner==publisher_.get() && owner->isEnabled() && owner->session().status().phase==v2::RoomPhase::Active)
-                owner->session().switchCapture(source);
+            if (!owner || owner!=publisher_.get() || !owner->isEnabled()) return;
+            auto& session=owner->session();
+            const auto status=session.status();
+            if(status.phase!=v2::RoomPhase::Active || session.capturePending() || session.audioPending())return;
+            const auto& old=status.capture.selected;
+            const bool change=old.kind!=source.kind || (source.kind==media::CaptureKind::Window ?
+                old.window!=source.window : old.display!=source.display) || status.stream.capture.state==media::HostMediaState::SourceUnavailable;
+            const bool wasOn=status.audio.selected.kind!=media::AudioKind::None;
+            // Mute before switching targets. Enable audio only after switching successfully.
+            if(wasOn && !picker->includesAudio()) {
+                if(change)captureAfterMute_=source;
+                session.switchAudio({media::AudioKind::None});
+            } else if(change) {
+                enableAudioAfterCapture_=!wasOn && picker->includesAudio();
+                session.switchCapture(source);
+            } else if(!wasOn && picker->includesAudio()) session.switchAudio({media::AudioKind::SharedSource});
             return;
         }
         if (!connection_.Ready() || publisher_) return;
+        auto& audio=defaults_.media.audio;
+        if(!picker->includesAudio() || audio.source==AudioCaptureSource::None) {
+            audio.source=picker->includesAudio()?AudioCaptureSource::SharedSource:AudioCaptureSource::None;
+            audio.deviceId.clear();audio.processId=0;
+        }
         auto& capture = defaults_.media.capture;
         capture.sourceType = source.kind == media::CaptureKind::Window ? CaptureSourceType::Window : CaptureSourceType::Display;
         capture.windowHandle = source.window; capture.displayIndex = source.display;
@@ -467,7 +482,6 @@ void SharedRoomPage::ChooseSource(bool replacing) {
 void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     const auto* member=Member(peer);
     if (!member || member->stream!=stream || stream.isEmpty()) return;
-    preferOwnPreview_=false;
     if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) {
         // A deliberate stop also suppresses automatic switching to another already-listed share.
         for(const auto& m:roster_.members)if(!m.stream.isEmpty())skippedStreams_.insert(m.stream);
@@ -475,7 +489,7 @@ void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     } else if (member->live) Watch(peer,stream);
 }
 void SharedRoomPage::WatchOnlyScreen() {
-    if(viewer_ || !pendingPeer_.isEmpty() || preferOwnPreview_ || ending_ || !connection_.Ready())return;
+    if(viewer_ || !pendingPeer_.isEmpty() || ending_ || !connection_.Ready())return;
     // A new native playback surface must not cover an already-open source picker.
     for(auto* picker:findChildren<QDialog*>("SourcePickerDialog",Qt::FindDirectChildrenOnly))
         if(picker->isVisible())return;
@@ -544,9 +558,21 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     auto previous = panel->session().finished;
     auto* instance = panel.get();
     if (publishing) {
+        auto audioUpdated=instance->session().audioUpdated;
+        instance->session().audioUpdated=[this,instance,audioUpdated](const auto& result){
+            if(audioUpdated)audioUpdated(result);
+            auto next=std::exchange(captureAfterMute_,std::nullopt);
+            if(ending_ || !instance->isEnabled())return;
+            if(result.error==media::AudioUpdateError::None) {
+                if(next)instance->session().switchCapture(*next);
+            } else if(result.error!=media::AudioUpdateError::Cancelled)
+                Toast::show(window(),"Could not change shared audio. Check your sharing settings and try again.");
+        };
         auto captureUpdated=instance->session().captureUpdated;
-        instance->session().captureUpdated=[this,captureUpdated](const auto& result){
+        instance->session().captureUpdated=[this,instance,captureUpdated](const auto& result){
             if(captureUpdated)captureUpdated(result);
+            if(std::exchange(enableAudioAfterCapture_,false) && !ending_ && instance->isEnabled() && result.error==media::CaptureUpdateError::None)
+                instance->session().switchAudio({media::AudioKind::SharedSource});
             if(!ending_ && result.error!=media::CaptureUpdateError::Cancelled)
                 Toast::show(window(),result.error==media::CaptureUpdateError::None?"Shared screen changed.":"Could not switch screens. Check your source and try again.");
         };
@@ -554,6 +580,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
         instance->session().statusChanged = [this,instance,update,revision=uint64_t{},known=false](const auto& status) mutable {
             if (update) update(status);
             const bool available=status.phase==v2::RoomPhase::Active;
+            share_->setEnabled(available && !ending_ && instance->isEnabled() && !instance->session().capturePending() && !instance->session().audioPending());
             if(available!=known || (available && revision!=status.revision)) {
                 RoomAudienceMenu::Viewers names;QHash<QString,int> counts;
                 if(available) {
@@ -603,7 +630,7 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
-    else {UpdateInputRequest();preferOwnPreview_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
+    else {UpdateInputRequest();captureAfterMute_.reset();enableAudioAfterCapture_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
     if (ending_) { MaybeFinish(); return; }
     if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
     if (viewer_) stage_->setCurrentWidget(viewer_.get());

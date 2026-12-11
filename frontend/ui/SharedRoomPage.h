@@ -32,6 +32,7 @@ private:
     void SyncSettings();
     void SelectScreen(const QString& peer,const QString& stream);
     void WatchOnlyScreen();
+    bool CanEditShare() const;
     void ChooseSource(bool replacing = false);
     void StartMedia(bool publishing, const QString& publisher, const QString& stream);
     void Watch(const QString&, const QString&);
@@ -47,7 +48,8 @@ private:
     Connection::Roster roster_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
     QSet<QString> skippedStreams_;
-    bool preferOwnPreview_=false;
+    std::optional<screenshare::media::CaptureSelection> captureAfterMute_;
+    bool enableAudioAfterCapture_=false;
     Error endError_ = Error::None;
     QBoxLayout* columns_;
     QScrollArea* people_;
