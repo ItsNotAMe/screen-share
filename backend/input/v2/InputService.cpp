@@ -59,6 +59,8 @@ struct Service::Impl {
     std::shared_ptr<Sink> sink;
     mutable std::mutex mutex;
     std::condition_variable wake;
+    std::condition_variable drained;
+    uint64_t drainRequested = 0, drainCompleted = 0;
     bool work = false;
     std::map<std::string, Peer> peers;
     std::jthread worker;
@@ -254,7 +256,10 @@ Service::Service(bool host,std::shared_ptr<Sink> sink) : impl_(std::make_unique<
     p->worker=std::jthread([p](std::stop_token stop) {
         std::unique_lock lock(p->mutex);
         while(!stop.stop_requested()) {
+            const auto drain=p->drainRequested;
             p->work=false; p->Tick(lock);
+            if(drain!=p->drainCompleted){p->drainCompleted=drain;p->drained.notify_all();}
+            if(drain!=p->drainRequested)continue;
             const bool active=std::any_of(p->peers.begin(),p->peers.end(),[](const auto& entry) {return entry.second.status.granted!=0;});
             if(active)p->wake.wait_for(lock,4ms,[&] {return stop.stop_requested();});
             else p->wake.wait(lock,[&] {return stop.stop_requested() || p->work;});
@@ -300,6 +305,15 @@ void Service::Configure(uint8_t allowed,unsigned localPads) {
     std::lock_guard lock(impl_->mutex);
     impl_->allowed=allowed&7; impl_->localPads=std::min(4u,localPads);
     for(auto& [id,p]:impl_->peers)impl_->Revoke(p,Reason::SourceChanged);
+}
+void Service::SuspendForCaptureSwitch() {
+    std::unique_lock lock(impl_->mutex);
+    if(impl_->closed)return;
+    impl_->allowed=0;
+    for(auto& [id,p]:impl_->peers)impl_->Revoke(p,Reason::SourceChanged);
+    const auto drain=++impl_->drainRequested;
+    impl_->work=true;impl_->wake.notify_one();
+    impl_->drained.wait(lock,[&]{return impl_->drainCompleted>=drain;});
 }
 bool Service::Request(const std::string& id,uint8_t caps) {
     std::lock_guard lock(impl_->mutex); auto it=impl_->peers.find(id);

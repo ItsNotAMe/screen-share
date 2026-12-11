@@ -81,6 +81,9 @@ public:
     void TransportFailed(const std::string& peer);
     // Revoke before changing source/coordinate geometry or controller allocation.
     void Configure(uint8_t allowedCapabilities, unsigned localGamepads);
+    // Runtime owner only. Finish any in-flight driver work and release held
+    // devices before allowing the capture worker to change the target.
+    void SuspendForCaptureSwitch();
     // Runtime-owner only (not concurrent with another Close/destruction).
     // Invalidates immediately; joins the input owner and releases sinks.
     void Close();

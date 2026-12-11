@@ -128,6 +128,7 @@ void WindowKeyboardControlScenario() {
     options.inputSink=sink;
     options.engine=[] {return std::unique_ptr<MediaEngine>{};}; // No media peers in this control fixture.
     options.capture=[] {return std::make_unique<SyntheticCaptureSource>(64,64);};
+    options.captureForSelection=[](auto){return []{return std::make_unique<SyntheticCaptureSource>(64,64);};};
     options.deliver=[](auto&,const auto&) {};
     auto runtime=CreateNativeRoomRuntime({true,"window-input","host"},[](const auto&,auto){return true;},std::move(options));
     auto host=std::dynamic_pointer_cast<Service>(runtime->Input());Check(bool(host));
@@ -170,6 +171,15 @@ void WindowKeyboardControlScenario() {
     if(const auto output=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");!output.isEmpty()) {
         QDir().mkpath(output);Check(controls.grab().save(QDir(output).filePath("window-keyboard-granted.png")));
     }
+    const auto permission=viewer.Read().front().permission;
+    Check(viewer.SubmitIfCurrent("host",permission,key));
+    Wait([&]{pump();return evidence->keyHeld.load();});
+    auto replacement=room.capture.selected;replacement.window=456;
+    auto switched=runtime->SwitchCaptureSource(replacement);
+    Check(!evidence->keyHeld);
+    Check(!host->Grant("viewer",Keyboard));
+    Wait([&]{pump();return !evidence->keyHeld && !viewer.Read().front().granted;});
+    Check(!viewer.SubmitIfCurrent("host",permission,key));
     controls.close();host->Close();viewer.Close();
 }
 void DetailsSnapshotScenario() {
@@ -3810,6 +3820,26 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     }
     // Blair changes their outgoing source while watching Alice. Casey stays on Blair's original subscription.
     auto* outgoing=media(*blair,true);auto* incoming=media(*blair,false);auto* observer=media(*casey,false);
+    auto holdPublishedInput=[&](uint64_t source) {
+        using namespace screenshare::input;
+        const DesktopTarget geometry{source,0,0,0,0,320,180};
+        const auto generation=blairTarget->Publish(geometry);
+        auto port=observer->session().input();const auto peer=b.toStdString();
+        Check(blairInput->Grant(c,Mouse|Keyboard|Gamepad));
+        Wait([&]{blairTarget->Touch(geometry);auto s=stateFor(port,peer);return s && s->granted==7;});
+        const auto epoch=stateFor(port,peer)->permission;
+        Event key;key.kind=Kind::Key;key.key='W';key.scan=0x11;key.down=true;key.sourceGeneration=generation;
+        Event mouse;mouse.kind=Kind::Button;mouse.down=true;mouse.sourceGeneration=generation;
+        Event pad;pad.kind=Kind::Pad;pad.buttons=0x1000;
+        Check(port->SubmitIfCurrent(peer,epoch,key) && port->SubmitIfCurrent(peer,epoch,mouse));
+        Wait([&]{blairTarget->Touch(geometry);Check(port->SubmitIfCurrent(peer,epoch,pad));
+            return blairDesktop->keyHeld && blairDesktop->buttonHeld && blairPad->buttons==pad.buttons;});
+        return [&,port,peer,epoch,key] {
+            Wait([&]{auto s=stateFor(port,peer);return !blairDesktop->keyHeld && !blairDesktop->buttonHeld && !blairPad->buttons &&
+                (!s || !s->granted || s->permission!=epoch);});
+            Check(!port->SubmitIfCurrent(peer,epoch,key));
+        };
+    };
     Check(incoming->isVisible() && !outgoing->isVisible());
     const auto original=outgoing->session().status();
     auto openReplacement=[&] {
@@ -3848,6 +3878,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
 #endif
     auto* changePicker=openReplacement();
     toggleAudio(changePicker);
+    auto verifySwitchRelease=holdPublishedInput(2);
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     auto* kinds=changePicker->findChild<QButtonGroup*>("SourceKinds");kinds->button(1)->click();
     auto* list=changePicker->findChild<QListWidget*>("SourceCards");
@@ -3868,6 +3899,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Check(media(*blair,true)==outgoing && media(*casey,false)==observer && media(*blair,false)==incoming && incoming->isVisible() &&
         outgoing->session().status().roomId==original.roomId && outgoing->session().status().activePeers==original.activePeers);
     Wait([&]{auto state=stateFor(blairInput,c);return state && state->ready && !state->granted;});
+    verifySwitchRelease();
     liveFrames();
     if(verifyPresentation) {
         casey->window().raise();casey->window().activateWindow();

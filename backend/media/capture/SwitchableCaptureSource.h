@@ -29,6 +29,7 @@ public:
         if (queued_) { queued_->reply.set_value({CaptureUpdateError::Cancelled, status_.revision}); queued_.reset(); }
     }
     CaptureSelectionStatus Status() const { std::lock_guard lock(mutex_); return status_; }
+    bool Pending() const { std::lock_guard lock(mutex_); return busy_; }
 private:
     mutable std::mutex mutex_;
     bool busy_ = false, closed_ = false;

@@ -80,6 +80,7 @@ class NativeRoomRuntime final : public v2::RoomRuntime {
     std::unique_ptr<HostPeerRegistry> owner_;
     bool stopping_ = false, stopped_ = false;
     bool captureInputUnavailable_ = false;
+    bool switchingCapture_ = false;
     std::chrono::steady_clock::time_point startupDeadline_ = std::chrono::steady_clock::now() + 20s;
     std::promise<void> stoppedPromise_;
     std::shared_future<void> stoppedFuture_ = stoppedPromise_.get_future().share();
@@ -220,9 +221,10 @@ public:
         try {
             ValidateCaptureSelection(selection);
             auto factory = options_.captureForSelection(selection);
-            // Revoke every grant. The Windows sink additionally requires fresh
-            // captured geometry and pauses window input while unfocused.
-            input_->Configure(captureInputUnavailable_ ? 0 : 7, 0);
+            // The old source can keep streaming while the candidate starts.
+            // Block re-grants before the capture worker can touch either target.
+            input_->SuspendForCaptureSwitch();
+            switchingCapture_ = captureInputUnavailable_ = true;
             return captureSwitch_->Submit(selection, std::move(factory));
         }
         catch (...) { return CaptureUpdateReady(CaptureUpdateError::Invalid); }
@@ -384,8 +386,10 @@ public:
         }
         owner_->Tick(PeerConnectionLifecycle::Clock::now());
         const auto delivery = identity_.host ? capture_.snapshot() : HostMediaSnapshot{};
-        if (identity_.host && captureInputUnavailable_ != (delivery.state == HostMediaState::SourceUnavailable)) {
-            captureInputUnavailable_ = delivery.state == HostMediaState::SourceUnavailable;
+        if (switchingCapture_ && !captureSwitch_->Pending()) switchingCapture_ = false;
+        const bool unavailable = switchingCapture_ || delivery.state == HostMediaState::SourceUnavailable;
+        if (identity_.host && captureInputUnavailable_ != unavailable) {
+            captureInputUnavailable_ = unavailable;
             // No held input or new grants may survive an unavailable source.
             // Restore availability only after capture resumes, with fresh grants.
             input_->Configure(captureInputUnavailable_ ? 0 : 7, 0);
