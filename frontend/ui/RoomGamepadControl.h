@@ -52,7 +52,7 @@ private:
     bool keyboardNavigation_ = false;
     bool swallowUnlockKey_ = false;
     std::string requestedPeer_;
-    uint64_t requestPermission_ = 0, blockedPermission_ = 0;
+    uint64_t blockedPermission_ = 0, capturePermission_ = 0;
     std::shared_ptr<std::atomic<std::shared_ptr<const std::string>>> selectedDevice_ = std::make_shared<std::atomic<std::shared_ptr<const std::string>>>();
     QString actionError_, lastNotice_;
     std::function<std::shared_ptr<screenshare::input::Port>()> port_;

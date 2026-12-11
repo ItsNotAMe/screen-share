@@ -725,6 +725,22 @@ void GameMouseUnlockScenario() {
         host.Revoke();Wait([&]{return !video.gameMouseCaptured() && !video.hasMouseTracking() && !viewer->Read().front().granted;});
         click();Check(!video.gameMouseCaptured());
     }
+    // A physical key-up can arrive after the permission packet but before
+    // the next UI refresh. It still belongs to the previous keyboard grant.
+    Check(host.Grant("viewer",Mouse|Keyboard));
+    Wait([&]{return viewer->Read().front().granted==(Mouse|Keyboard) && video.hasMouseTracking();});
+    const auto before=evidence->keys.load();
+    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier);Wait([&]{return evidence->keys>before;});
+    tick.stop();
+    Check(host.Grant("viewer",Mouse));host.Bind("second","handoff",true);Check(host.Grant("second",Keyboard));
+    Wait([&]{auto s=host.Read();return s.size()==2 && s.front().granted==Keyboard && s.back().granted==Mouse;});
+    for(const auto& p:host.Drain("viewer",true,true))viewer->Receive("host",p.reliable,p.bytes);
+    key(QEvent::KeyRelease,Qt::Key_W,Qt::NoModifier);
+    Check(viewer->Read().front().granted==Mouse && !viewer->Read().front().revokePending);
+    tick.start();click();Check(video.gameMouseCaptured());
+    const auto ups=evidence->buttonUps.load();mouse(QEvent::MouseButtonPress,Qt::RightButton);mouse(QEvent::MouseButtonRelease,Qt::RightButton);
+    Wait([&]{return evidence->buttonUps==ups+1;});
+    Check(host.Read().front().granted==Keyboard && host.Read().back().granted==Mouse);
 }
 void ControllerLagKeepsPermission() {
     using namespace screenshare::input;

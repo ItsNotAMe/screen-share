@@ -276,7 +276,6 @@ void RoomGamepadControl::RequestControl(uint8_t capability) {
             else actionError_="Update the host to release controls individually. Ctrl+Alt+Shift+Q releases all control.";
             Tick();return;
         }
-        requestPermission_=state.permission;
     }
     if(port->Request(peer,capability)) {
         armed_=true;requestedPeer_=peer;actionError_.clear();
@@ -307,11 +306,20 @@ void RoomGamepadControl::SetVideo(VideoFrameWidget* video) {
             return;
         }
         if(!port || !armed_ || inputPaused_->load() || !videoAvailable_->load() || requestedPeer_.empty())return;
-        uint64_t permission=0;
-        for(const auto& state:port->Read())if(state.peer==requestedPeer_)permission=state.permission;
-        if(!port->SubmitIfCurrent(requestedPeer_,permission,*event)){Revoke();return;}
-        if(event->kind==input::Kind::Key || event->kind==input::Kind::Button || event->kind==input::Kind::RelativeButton) {
-            const int id=event->kind==input::Kind::Key?event->key:256+event->button;
+        // Capture flags can lag the transport by one UI refresh. An event from
+        // that interval must not act on, or revoke, the replacement grant.
+        const auto permission=capturePermission_;
+        const bool transition=event->kind==input::Kind::Key || event->kind==input::Kind::Button || event->kind==input::Kind::RelativeButton;
+        const int id=event->kind==input::Kind::Key?event->key:256+event->button;
+        if(transition && !event->down){
+            const auto held=heldInput_.find(id);
+            if(held==heldInput_.end() || held->second.second!=permission)return;
+        }
+        if(!port->SubmitIfCurrent(requestedPeer_,permission,*event)){
+            port->RevokeIfCurrent(requestedPeer_,permission,event->kind==input::Kind::Key?input::Keyboard:input::Mouse);
+            return;
+        }
+        if(transition) {
             if(event->down)heldInput_[id]={*event,permission};else heldInput_.erase(id);
         }
         if(event->kind==input::Kind::Pointer)for(auto& [id,held]:heldInput_)if(held.first.kind==input::Kind::Button){held.first.x=event->x;held.first.y=event->y;}
@@ -563,13 +571,12 @@ void RoomGamepadControl::Tick() {
         // The host's explicit grant is authoritative; asking for another input
         // leaves existing grants and their polling owners in place.
         if(granted && !armed_ && !revoking && permission>blockedPermission_) {
-            armed_=true;requestedPeer_=peer;requestPermission_=permission;
+            armed_=true;requestedPeer_=peer;
             const QSignalBlocker block(consent_);consent_->setChecked(true);actionError_.clear();
         }
         if(granted && (!armed_ || requestedPeer_!=peer)){granted=0;}
-        if(granted && permission!=requestPermission_) {
+        if(granted && permission!=capturePermission_) {
             heldInput_.clear(); // The host neutralized the previous permission epoch.
-            requestPermission_=permission;
         }
         if (poller_ && poller_->permission() != permission) poller_.reset();
         if (!(granted&input::Gamepad) && poller_) poller_.reset();
@@ -587,6 +594,7 @@ void RoomGamepadControl::Tick() {
         }
         if (!granted && poller_) Revoke("Controller input stopped. Check the selected device and request fresh permission.");
         capturingDesktop_=!inputPaused_->load() && videoAvailable_->load() && bool(granted&(input::Mouse|input::Keyboard));
+        capturePermission_=capturingDesktop_?permission:0;
         if(video_)video_->setControlCapture(capturingDesktop_,granted&input::Mouse,granted&input::Keyboard);
     }
     if(action_)action_->setEnabled(room.phase == v2::RoomPhase::Active && sourceAvailable && caps && consent_->isChecked() && !peer.empty());
