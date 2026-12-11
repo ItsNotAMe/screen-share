@@ -574,7 +574,7 @@ void SharedRoomPage::Watch(const QString& peer, const QString& stream) {
     if (viewer_) {RetireViewer();Refresh();return;}
     const auto* member = Member(peer);
     if (member && member->live && member->stream == stream) {
-        skippedStreams_.insert(stream); // A failed subscription may be retried manually.
+        skippedStreams_.remove(stream); // An explicit choice can retry a previously skipped share.
         StartMedia(false,peer,stream);
     }
     pendingPeer_.clear(); pendingStream_.clear();
@@ -699,8 +699,11 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
         findChild<QWidget*>("sharedRoomHeader")->setVisible(!fullscreen);
         if (fullscreen) layout()->setContentsMargins(0,0,0,0); else UiSpacing::applyPage(layout());
     };
-    panel->session().finished = [this,publishing,previous,instance](const auto& status){
+    panel->session().finished = [this,publishing,previous,instance,stream](const auto& status){
         if (previous) previous(status);
+        // A terminal subscription must not loop while the room still advertises it.
+        // A healthy subscription we left to watch another screen remains eligible.
+        if (!publishing && !ending_ && instance->isEnabled()) skippedStreams_.insert(stream);
         if (status.phase == v2::RoomPhase::Failed) {
             notice_->setText(publishing ? "Your share stopped. Select Share screen to try again." : "The stream disconnected. Select Watch to try again.");
             notice_->show();
@@ -711,6 +714,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     if (!publishing || !viewer_) stage_->setCurrentWidget(panel.get());
     notice_->hide(); Refresh();
     if (!panel->session().running()) {
+        if (!publishing) skippedStreams_.insert(stream);
         notice_->setText("The stream could not start. Try again."); notice_->show();
         QTimer::singleShot(0,instance,[instance]{instance->close();});
     }

@@ -3094,7 +3094,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     };
     auto publish = [&](RoomApplication& app) {
         auto* opener=button(app,"shareRoomScreen");clickWithMouse(opener);
-        auto* choose = button(app,"confirmSourceSelection"); Check(choose && choose->isEnabled()); clickWithMouse(choose);
+        QPushButton* choose=nullptr;
+        for(auto* candidate:app.window().findChildren<QPushButton*>("confirmSourceSelection"))
+            if(candidate->isVisible())choose=candidate;
+        Check(choose && choose->isEnabled());clickWithMouse(choose);
         Wait([&]{auto* panel=media(app,true); return panel && panel->session().status().phase==RoomPhase::Active;});
         Check(!opener->property("showKeyboardFocus").toBool());
         return QString::fromStdString(media(app,true)->session().status().peerId);
@@ -3757,6 +3760,24 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Check(outgoing->session().status().capture.selected.window==replacement.window && outgoing->session().status().capture.revision==original.capture.revision+1);
     liveFrames();
 #endif
+    // When the watched publication ends, return to the only other live share, even if watched before.
+    Check(blairInput->Grant(c,screenshare::input::Gamepad));
+    Wait([&]{auto state=stateFor(blairInput,c);return state && state->granted==screenshare::input::Gamepad;});
+    const auto aliceStream=media(*alice,true)->session().status().roomId;
+    const auto previousFrames=incoming->session().frameStatistics().received;
+    button(*blair,"stopSharedScreen")->click();
+    Wait([&]{auto* fallback=media(*casey,false);return !media(*blair,true) && fallback &&
+        fallback->session().status().roomId==aliceStream && fallback->session().frameStatistics().received>=3;});
+    Check(media(*blair,false)==incoming && incoming->isVisible());
+    Wait([&]{return incoming->session().frameStatistics().received>previousFrames;});
+    audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    Wait([&]{auto state=stateFor(input,c);return state && state->ready && !state->granted;});
+    QPointer<RoomSessionWindow> fallback=media(*casey,false);
+    Check(publish(*blair)==b && media(*blair,true)->session().status().roomId!=original.roomId);
+    watch(*alice,b);audience(*blair,{"Alice"});
+    Check(fallback && fallback==media(*casey,false) && fallback->isVisible());
+    watch(*casey,b);
+    Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
     auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
     tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
     choices->popup(switcher->mapToGlobal(QPoint()));auto* departed=choiceFor(a);Check(departed && departed->isEnabled());
