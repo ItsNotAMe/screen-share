@@ -1,0 +1,36 @@
+#pragma once
+#include "media/audio/PcmAudioEndpoint.h"
+#include <map>
+#include <optional>
+#include <string>
+
+namespace screenshare::media {
+inline constexpr int VoiceCapacity = 8;
+// One explicitly joined voice seat, independent of both screen media roles.
+// The room service allocates a new seat for each join. Never reuse a peer
+// connection, description or microphone permission across seats.
+class VoiceSession final {
+public:
+    using Seat = int64_t;
+    using Volumes = std::map<Seat, int>;
+    struct Peer {
+        bool connected = false, failed = false, muted = true, speaking = false;
+        bool operator==(const Peer&) const = default;
+    };
+    struct Status {
+        bool failed = false, microphoneFailed = false, playbackFailed = false;
+        std::map<Seat, Peer> peers;
+        std::map<Seat, std::string> outgoing;
+    };
+    explicit VoiceSession(Seat self, std::optional<PcmEndpointFactories> synthetic = {});
+    ~VoiceSession();
+    void SetMicrophone(bool enabled);
+    void SetPeers(Volumes);
+    void Receive(Seat from, std::string sdp);
+    Status Poll();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+} // namespace screenshare::media

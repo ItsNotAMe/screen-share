@@ -1,0 +1,314 @@
+#include "VoiceSession.h"
+#include "MediaPeer.h"
+#include "PcmAudioDeviceModule.h"
+#include "RoomIceConfiguration.h"
+#include "media/audio/PlaybackControl.h"
+#include "media/audio/SilentPcmCapture.h"
+#include "media/audio/WasapiPcmEndpoint.h"
+#include "api/jsep.h"
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <stdexcept>
+
+namespace screenshare::media {
+namespace {
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+using Seat = VoiceSession::Seat;
+
+// Odd epochs allow recording. Recheck after each blocking read, so even a
+// mute/unmute within a single packet cannot forward audio from before mute.
+struct Gate {
+    std::atomic<uint64_t> epoch{0};
+    std::atomic<bool> failed{false};
+};
+class VoiceCapture final : public PcmCaptureEndpoint {
+    std::shared_ptr<Gate> gate_;
+    std::function<std::unique_ptr<PcmCaptureEndpoint>()> open_;
+    std::unique_ptr<PcmCaptureEndpoint> mic_;
+    SilentPcmCapture silence_;
+    uint64_t active_ = 0;
+
+public:
+    VoiceCapture(std::shared_ptr<Gate> gate, decltype(open_) open) : gate_(std::move(gate)), open_(std::move(open)) {}
+    void Start() override { silence_.Start(); }
+    bool Read(PcmBlock& block, std::stop_token stop) override {
+        const auto epoch = gate_->epoch.load();
+        if (active_ != epoch) {
+            mic_.reset();
+            active_ = epoch;
+        }
+        if (epoch & 1) {
+            try {
+                if (!mic_) {
+                    mic_ = open_();
+                    if (!mic_) throw std::runtime_error("Missing voice microphone");
+                    mic_->Start(stop);
+                }
+                if (mic_->Read(block, stop)) {
+                    if (epoch != gate_->epoch) block.fill(0);
+                    return !stop.stop_requested();
+                }
+                if (stop.stop_requested()) return false;
+            } catch (...) {
+            }
+            auto expected = epoch;
+            if (gate_->epoch.compare_exchange_strong(expected, epoch + 1)) gate_->failed = true;
+            mic_.reset();
+        }
+        return silence_.Read(block, stop);
+    }
+    uint32_t DelayMs() const override { return mic_ ? mic_->DelayMs() : 0; }
+};
+
+class VoicePeer final : public webrtc::DataChannelObserver, public webrtc::AudioTrackSinkInterface {
+    enum class Phase { Waiting, Creating, Gathering, Applying, Active, Failed };
+    Phase phase_ = Phase::Waiting;
+    const Seat remote_;
+    const bool offerer_;
+    MediaPeer peer_;
+    webrtc::scoped_refptr<webrtc::DataChannelInterface> control_;
+    webrtc::scoped_refptr<webrtc::AudioTrackInterface> audio_;
+    std::future<NegotiationResult> operation_;
+    Clock::time_point started_ = Clock::now(), gatherUntil_, speakingUntil_{};
+    std::atomic<bool> sound_{false};
+    bool muted_ = true;
+    std::optional<bool> sent_;
+    int volume_ = -1;
+
+    void OnStateChange() override {}
+    void OnMessage(const webrtc::DataBuffer& buffer) override {
+        if (buffer.binary && buffer.data.size() == 1) muted_ = buffer.data.cdata<uint8_t>()[0] != 1;
+    }
+    void OnData(const void* data, int bits, int, size_t channels, size_t frames) override {
+        if (bits != 16 || !data || !frames || !channels) return;
+        auto* pcm = static_cast<const int16_t*>(data);
+        int64_t energy = 0;
+        for (size_t i = 0; i < frames * channels; ++i)
+            energy += int(pcm[i]) * pcm[i];
+        if (energy > int64_t(frames * channels) * 350 * 350) sound_ = true;
+    }
+    void Create() {
+        operation_ = peer_.Negotiation().CreateLocal(remote_, offerer_);
+        phase_ = Phase::Creating;
+    }
+    void ApplyVolume(int volume) {
+        if (audio_ && volume_ != volume) {
+            audio_->GetSource()->SetVolume(volume / 100.0);
+            volume_ = volume;
+        }
+    }
+    void Fail() {
+        phase_ = Phase::Failed;
+        peer_.Close();
+    }
+
+public:
+    VoicePeer(MediaEngine& engine, const webrtc::scoped_refptr<webrtc::AudioTrackInterface>& track, Seat self,
+              Seat remote, bool stun)
+        : remote_(remote), offerer_(self < remote), peer_(engine, remote, nullptr, {}, RoomIceConfiguration({}, stun)) {
+        if (!peer_.connection->AddTrack(track, {"voice"}).ok()) throw std::runtime_error("Voice track failed");
+        // Negotiated, direct one-byte microphone state. No worker messages on
+        // mute, speaking, or push-to-talk. This channel has no input handler.
+        webrtc::DataChannelInit init;
+        init.negotiated = true;
+        init.id = 0;
+        auto result = peer_.connection->CreateDataChannelOrError("voice-state", &init);
+        if (!result.ok()) throw std::runtime_error("Voice channel failed");
+        control_ = result.MoveValue();
+        if (offerer_) Create();
+        control_->RegisterObserver(this);
+    }
+    ~VoicePeer() override {
+        control_->UnregisterObserver();
+        if (audio_) audio_->RemoveSink(this);
+        peer_.Close();
+    }
+    void Tick(int volume, bool mic, const std::string& incoming, VoiceSession::Status& status) {
+        const auto now = Clock::now();
+        auto& report = status.peers[remote_];
+        ApplyVolume(volume);
+        if (phase_ == Phase::Waiting && !incoming.empty()) {
+            operation_ = peer_.Negotiation().ApplyRemote(remote_, !offerer_, incoming);
+            phase_ = Phase::Applying;
+        }
+        if (operation_.valid() && operation_.wait_for(0ms) == std::future_status::ready) {
+            if (operation_.get().error != NegotiationError::None)
+                Fail();
+            else if (phase_ == Phase::Creating) {
+                phase_ = Phase::Gathering;
+                gatherUntil_ = now + 2500ms;
+            } else if (phase_ == Phase::Applying) {
+                for (auto& receiver : peer_.connection->GetReceivers()) {
+                    auto track = receiver->track();
+                    if (track && track->kind() == webrtc::MediaStreamTrackInterface::kAudioKind) {
+                        audio_ = static_cast<webrtc::AudioTrackInterface*>(track.get());
+                        audio_->AddSink(this);
+                        ApplyVolume(volume);
+                        break;
+                    }
+                }
+                if (!audio_)
+                    Fail();
+                else if (offerer_)
+                    phase_ = Phase::Active;
+                else
+                    Create();
+            }
+        }
+        // Gather into one description per side rather than relaying each ICE
+        // candidate individually. Bound the wait for unreachable STUN servers.
+        if (phase_ == Phase::Gathering &&
+            (now >= gatherUntil_ ||
+             peer_.connection->ice_gathering_state() == webrtc::PeerConnectionInterface::kIceGatheringComplete)) {
+            std::string sdp;
+            auto* local = peer_.connection->local_description();
+            if (!local || !local->ToString(&sdp) || sdp.size() > 20000)
+                Fail();
+            else {
+                status.outgoing.emplace(remote_, std::move(sdp));
+                phase_ = offerer_ ? Phase::Waiting : Phase::Active;
+            }
+        }
+        using State = webrtc::PeerConnectionInterface::PeerConnectionState;
+        const auto state = peer_.connection->peer_connection_state();
+        report.connected = state == State::kConnected && phase_ == Phase::Active;
+        if (report.connected)
+            started_ = now;
+        else if (phase_ != Phase::Failed && (state == State::kFailed || now - started_ > 20s))
+            Fail();
+        report.failed = phase_ == Phase::Failed;
+        if (control_->state() == webrtc::DataChannelInterface::kOpen && sent_ != mic) {
+            const uint8_t value = mic;
+            if (control_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(&value, 1), true))) sent_ = mic;
+        }
+        if (sound_.exchange(false)) speakingUntil_ = now + 300ms;
+        report.muted = muted_;
+        report.speaking = report.connected && !muted_ && volume && now < speakingUntil_;
+    }
+};
+} // namespace
+
+struct VoiceSession::State {
+    const Seat self;
+    const bool stun;
+    std::unique_ptr<webrtc::Thread> thread = webrtc::Thread::Create();
+    std::shared_ptr<Gate> gate = std::make_shared<Gate>();
+    std::mutex mutex;
+    Volumes wanted;
+    std::map<Seat, std::string> incoming;
+    Status latest;
+    // Only the WebRTC signaling thread may own or use the following objects.
+    std::unique_ptr<MediaEngine> engine;
+    webrtc::scoped_refptr<webrtc::AudioTrackInterface> track;
+    std::map<Seat, std::unique_ptr<VoicePeer>> peers;
+    std::shared_ptr<PlaybackControl> playback;
+    bool stopping = false;
+
+    State(Seat id, std::optional<PcmEndpointFactories> synthetic) : self(id), stun(!synthetic) {
+        if (self <= 0 || !thread->Start()) throw std::runtime_error("Voice startup failed");
+        thread->PostTask([this, synthetic = std::move(synthetic)] {
+            try {
+                AudioCaptureConfig config;
+                config.source = AudioCaptureSource::Microphone;
+                auto devices = synthetic ? *synthetic : WasapiPcmEndpoints(config);
+                playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, devices.playout);
+                devices.playout = [p = playback] { return std::make_unique<ControlledPcmPlayout>(p); };
+                devices.capture = [g = gate, open = devices.capture] {
+                    return std::make_unique<VoiceCapture>(g, open);
+                };
+                engine = std::make_unique<MediaEngine>(
+                    CreatePcmAudioDeviceModule(devices, std::make_shared<PcmAudioDiagnostics>()), nullptr, nullptr);
+                track = engine->CreateAudioTrack();
+                track->set_enabled(false);
+                Tick();
+            } catch (...) {
+                std::lock_guard lock(mutex);
+                latest.failed = true;
+            }
+        });
+    }
+    ~State() {
+        gate->epoch = 0;
+        thread->BlockingCall([this] {
+            stopping = true;
+            peers.clear();
+            track = nullptr;
+            engine.reset();
+        });
+        thread->Stop();
+    }
+    void Tick() {
+        if (stopping) return;
+        try {
+            Volumes volumes;
+            std::map<Seat, std::string> received;
+            {
+                std::lock_guard lock(mutex);
+                volumes = wanted;
+                received.swap(incoming);
+            }
+            std::erase_if(peers, [&](auto& entry) { return !volumes.contains(entry.first); });
+            const bool mic = gate->epoch.load() & 1;
+            if (track->enabled() != mic) track->set_enabled(mic);
+            Status result;
+            for (auto [seat, volume] : volumes) {
+                auto& peer = peers[seat];
+                if (!peer) peer = std::make_unique<VoicePeer>(*engine, track, self, seat, stun);
+                peer->Tick(volume, mic, received[seat], result);
+            }
+            result.playbackFailed = playback->Status().health.state == AudioEndpointState::Failed;
+            {
+                std::lock_guard lock(mutex);
+                result.outgoing.merge(latest.outgoing);
+                latest = std::move(result);
+            }
+            thread->PostDelayedTask([this] { Tick(); }, webrtc::TimeDelta::Millis(40));
+        } catch (...) {
+            gate->epoch = 0;
+            peers.clear();
+            std::lock_guard lock(mutex);
+            latest.failed = true;
+        }
+    }
+};
+
+VoiceSession::VoiceSession(Seat id, std::optional<PcmEndpointFactories> synthetic)
+    : state_(std::make_unique<State>(id, std::move(synthetic))) {}
+VoiceSession::~VoiceSession() = default;
+void VoiceSession::SetMicrophone(bool enabled) {
+    auto& epoch = state_->gate->epoch;
+    auto previous = epoch.load();
+    while (bool(previous & 1) != enabled && !epoch.compare_exchange_weak(previous, previous + 1)) {
+    }
+}
+void VoiceSession::SetPeers(Volumes volumes) {
+    if (volumes.size() >= VoiceCapacity) throw std::invalid_argument("Voice capacity exceeded");
+    for (auto& [seat, volume] : volumes) {
+        if (seat <= 0 || seat == state_->self) throw std::invalid_argument("Invalid voice seat");
+        volume = std::clamp(volume, 0, 100);
+    }
+    std::lock_guard lock(state_->mutex);
+    state_->wanted = std::move(volumes);
+}
+void VoiceSession::Receive(Seat from, std::string sdp) {
+    // Only accept this protocol's single audio track and state channel.
+    if (sdp.empty() || sdp.size() > 20000 || sdp.find(char(0)) != std::string::npos) return;
+    const auto audio = sdp.find("\nm=");
+    const auto data = sdp.find("\nm=", audio + 1);
+    if (audio == std::string::npos || data == std::string::npos || sdp.compare(audio, 9, "\nm=audio ") ||
+        sdp.compare(data, 15, "\nm=application ") || sdp.find("\nm=", data + 1) != std::string::npos ||
+        sdp.find("a=fingerprint:") == std::string::npos)
+        return;
+    std::lock_guard lock(state_->mutex);
+    if (state_->wanted.contains(from)) state_->incoming.try_emplace(from, std::move(sdp));
+}
+VoiceSession::Status VoiceSession::Poll() {
+    std::lock_guard lock(state_->mutex);
+    auto result = state_->latest;
+    state_->latest.outgoing.clear();
+    result.microphoneFailed = state_->gate->failed.exchange(false);
+    return result;
+}
+} // namespace screenshare::media

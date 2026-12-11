@@ -31,6 +31,8 @@ bool RoomProfile::saveStreamPreferences(const screenshare::media::StreamPreferen
     try { object = StreamPreferencesJson(value); } catch (...) { return false; }
     return saveValue("stream/v1", QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+bool RoomProfile::showVoice() const { return settings_->value("voice/visible",true).toBool(); }
+bool RoomProfile::saveShowVoice(bool show) { return saveValue("voice/visible",show); }
 RoomProfile::Playback RoomProfile::playback() const {
     const auto bytes = settings_->value("playback/v1").toByteArray();
     if (bytes.size() > 256) return {};

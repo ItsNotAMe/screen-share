@@ -7,14 +7,18 @@
 namespace screenshare::room::qt {
 class SharedRoomConnection final : public QObject {
 public:
-    struct Member { QString id, name, stream; bool connected = false, live = false; int viewers = -1; qint64 previewSeat=0,previewPublication=0; };
-    struct Roster { QString name, moderator; QList<Member> members; bool publicRoom = true; int limit = 0; qint64 policyRevision = 0; };
+    struct Member { QString id, name, stream; bool connected = false, live = false; int viewers = -1; qint64 previewSeat=0,previewPublication=0,voice=0; };
+    struct Roster { QString name, moderator; QList<Member> members; bool publicRoom = true; int limit = 0; qint64 policyRevision = 0; int voiceLimit=0; };
     explicit SharedRoomConnection(bool loopback, QObject* parent = nullptr);
     void Start(RoomAdmission::Request);
     void Leave();
     void RemovedByHost();
     void Remove(const QString& peer);
     void Rename(const QString&);
+    void JoinVoice(bool);
+    void SendVoice(qint64 from, qint64 to, const QString& sdp);
+    std::function<void(qint64,qint64,const QString&)> voiceReceived;
+    std::function<void()> voiceFull;
     void SendPreview(const QString& stream,int width,int height,const QByteArray& rgb,const QList<qint64>& seats);
     std::function<void(const QString&,const QString&,int,int,const QByteArray&)> previewReceived;
     void SetPolicy(const QString&, bool publicRoom, int limit, qint64 revision);

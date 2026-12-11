@@ -7,7 +7,10 @@ import { authorizeSignal, type SignalSession } from '../v2/signaling';
 import type { RoomEnv } from '../v2/room';
 
 type Lane = 'room' | 'publish' | 'watch';
-type Binding = { serial: number; stream: string; publisher: string; previews?: boolean };
+type Binding = { serial: number; stream: string; publisher: string; previews?: boolean; voice?: number };
+// A direct mesh adds one connection per other participant. Keep this independent
+// of the room size and never reserve voice capacity for spectators.
+const VOICE_LIMIT = 8;
 type Member = {
   id: string; name: string; hash: string; expires: number; entered: boolean;
   room?: Binding; publish?: Binding; watch?: Binding; resumeUntil?: number;
@@ -18,7 +21,8 @@ type State = {
   revision: number; policyRevision: number; nextRenew: number; directoryRevision: number; directorySignature?: string;
   publication?: Publication; nextPublish: number;
 };
-type Attachment = { id: string; lane: Lane; serial: number; opened: number; minute?: number; count?: number; bytes?: number };
+type Attachment = { id: string; lane: Lane; serial: number; opened: number; minute?: number; count?: number; bytes?: number;
+  introduced?: number[] };
 type Job = { id: string; action: 'renew' | 'release' } | { id: string; action: 'publish'; value: Publication };
 const encoder = new TextEncoder();
 const GRACE = 90000;
@@ -99,6 +103,7 @@ export class SharedRoom {
   private roster(s: State) {
     const members = s.members.filter(m => m.entered).map(m => ({ id: m.id, name: m.name,
       connected: !!this.socket(m, 'room'), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish'), viewers: 0,
+      voice: m.room?.voice ?? 0,
       previewSeat: m.room?.previews ? m.room.serial : 0, previewPublication: m.publish?.serial ?? 0 }));
     // Share only totals across the room. Viewer identities are already sent privately to their publisher.
     const publishers = new Map(members.map(m => [m.id, m]));
@@ -110,7 +115,7 @@ export class SharedRoom {
     }
     for (const m of s.members) {
       const ws = this.socket(m, 'room');
-      if (ws) send(ws, { v: 3, type: 'room', roomId: s.id, self: m.id, moderator: s.moderator, name: s.policy.name,
+      if (ws) send(ws, { v: 3, type: 'room', roomId: s.id, self: m.id, voiceLimit: VOICE_LIMIT, moderator: s.moderator, name: s.policy.name,
         public: s.policy.visibility === 'public', limit: s.policy.viewerLimit + 1, policyRevision: s.policyRevision, members });
     }
   }
@@ -254,6 +259,35 @@ export class SharedRoom {
       if (a.lane === 'room') {
         let command;
         try { command = JSON.parse(raw); } catch { close(ws, 'invalid_command'); return; }
+        if (command?.type === 'voice' && typeof command.join === 'boolean') {
+          if (command.join === !!binding.voice) return;
+          if (command.join && s.members.filter(other => other.room?.voice).length >= VOICE_LIMIT) {
+            send(ws, {v:3, type:'voice.full'}); return;
+          }
+          // A fresh generation on every join, including on the very same socket.
+          binding.voice = command.join ? ++s.revision : 0;
+          delete a.introduced;
+          ws.serializeAttachment(a);
+          await this.save(s);
+          this.roster(s);
+          return;
+        }
+        if (command?.type === 'voice.sdp') {
+          if (!binding.voice || binding.voice !== command.from || !Number.isSafeInteger(command.to) ||
+              command.to <= 0 || command.to === command.from || typeof command.sdp !== 'string' || bytes.length > 24576) return;
+          const other = s.members.find(member => member.room?.voice === command.to);
+          const dest = other && this.socket(other, 'room');
+          // Only introductions use the roster socket. No audio, ICE trickle,
+          // microphone activity or volume changes go through the service.
+          if (!dest || a.introduced?.includes(command.to)) return;
+          // Each direction gets just one description per pair of live seats.
+          // Keep the bounded list of seat numbers on the socket, never the SDP.
+          a.introduced = (a.introduced ?? []).filter(seat => s.members.some(member => member.room?.voice === seat));
+          a.introduced.push(command.to);
+          ws.serializeAttachment(a);
+          send(dest, {v:3, type:'voice.sdp', from:binding.voice, to:command.to, sdp:command.sdp});
+          return;
+        }
         if (command?.type === 'preview' && m.room?.previews) {
           // Room-only, transient stills. Sender identity and destination sockets
           // come from current bindings. No image enters storage or the directory.

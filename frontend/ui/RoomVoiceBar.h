@@ -1,0 +1,49 @@
+#pragma once
+#include "media/webrtc/VoiceSession.h"
+#include "room/qt/SharedRoomConnection.h"
+#include <QWidget>
+#include <QTimer>
+#include <QHash>
+#include <QMap>
+class QPushButton;
+class QCheckBox;
+class QVBoxLayout;
+class RoomInputMenu;
+
+class RoomVoiceBar final : public QWidget {
+    using Connection = screenshare::room::qt::SharedRoomConnection;
+    using Session = screenshare::media::VoiceSession;
+
+public:
+    RoomVoiceBar(Connection&, bool loopback, bool visible);
+    void setPreference(bool show);
+    void setCompact(bool compact);
+    void sync(const Connection::Roster&, const QHash<QString, QString>& names);
+    void disconnectVoice();
+    bool active() const { return requested_; }
+    QString indicator(qint64 seat) const;
+    std::function<void()> indicatorsChanged;
+    std::function<bool()> canJoin;
+
+private:
+    void leave();
+    void render();
+    void microphone(bool);
+    void poll();
+    void updateMixer();
+    bool eventFilter(QObject*, QEvent*) override;
+    Connection& connection_;
+    bool loopback_, visible_, supported_ = false, requested_ = false, microphone_ = false;
+    qint64 self_ = 0;
+    bool compact_ = false;
+    qint64 retiring_ = 0;
+    QMap<qint64, QString> names_;
+    Session::Volumes volumes_;
+    Session::Status status_;
+    std::unique_ptr<Session> session_;
+    QTimer poll_, deadline_;
+    QPushButton *join_, *levels_, *mic_, *leave_;
+    RoomInputMenu* menu_;
+    QCheckBox* push_;
+    QVBoxLayout* list_;
+};

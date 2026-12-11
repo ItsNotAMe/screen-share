@@ -1,4 +1,5 @@
 #include "SharedRoomConnection.h"
+#include "media/webrtc/VoiceSession.h"
 #include "room/protocol/RoomProtocol.h"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -81,6 +82,14 @@ void SharedRoomConnection::Remove(const QString& peer) {
 void SharedRoomConnection::Rename(const QString& name) {
     if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","rename"},{"name",name}}).toJson(QJsonDocument::Compact)));
 }
+void SharedRoomConnection::JoinVoice(bool join) {
+    if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+        {"type","voice"},{"join",join}}).toJson(QJsonDocument::Compact)));
+}
+void SharedRoomConnection::SendVoice(qint64 from, qint64 to, const QString& sdp) {
+    if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+        {"type","voice.sdp"},{"from",from},{"to",to},{"sdp",sdp}}).toJson(QJsonDocument::Compact)));
+}
 void SharedRoomConnection::SendPreview(const QString& stream,int width,int height,const QByteArray& rgb,const QList<qint64>& seats) {
     if(!ready_ || seats.isEmpty())return;
     QJsonArray to;for(auto seat:seats)to.append(seat);
@@ -99,6 +108,11 @@ void SharedRoomConnection::Receive(const QString& text) {
     const auto obj = QJsonDocument::fromJson(text.toUtf8()).object();
     auto invalid = [this]{ Finish(Error::Rejected, "Invalid room response."); };
     if (obj["v"] != 3) { invalid(); return; }
+    if (ready_ && obj["type"]=="voice.full") { if (voiceFull) voiceFull(); return; }
+    if (ready_ && obj["type"]=="voice.sdp") {
+        if (voiceReceived) voiceReceived(obj["from"].toInteger(),obj["to"].toInteger(),obj["sdp"].toString());
+        return;
+    }
     if(obj["type"]=="preview" && ready_){
         const int w=obj["width"].toInt(-1),h=obj["height"].toInt(-1);
         const auto encoded=obj["rgb"].toString().toLatin1();
@@ -114,6 +128,7 @@ void SharedRoomConnection::Receive(const QString& text) {
         return;
     }
     Roster roster{obj["name"].toString(), obj["moderator"].toString()};
+    roster.voiceLimit = obj["voiceLimit"].toInt();
     roster.limit = obj["limit"].toInt(); roster.publicRoom = obj["public"].toBool();
     roster.policyRevision = obj["policyRevision"].toInteger();
     const auto members = obj["members"].toArray();
@@ -122,10 +137,17 @@ void SharedRoomConnection::Receive(const QString& text) {
         roster.name.isEmpty() || wire::NormalizeRoomName(roster.name) != roster.name || members.isEmpty() || members.size() > 64) { invalid(); return; }
     static const QRegularExpression idPattern("\\A[A-Za-z0-9_-]{22}\\z"), streamPattern("\\A[a-f0-9]{32}\\z");
     QSet<QString> ids;
+    QSet<qint64> voices;
     for (const auto& value : members) {
         const auto m = value.toObject();
         Member member{m["id"].toString(), m["name"].toString(), m["stream"].toString(), m["connected"].toBool(), m["live"].toBool()};
         member.previewSeat=m["previewSeat"].toInteger();member.previewPublication=m["previewPublication"].toInteger();
+        if (member.connected && roster.voiceLimit == media::VoiceCapacity) {
+            member.voice = m["voice"].toInteger();
+            if (member.voice < 0 || voices.contains(member.voice)) { invalid(); return; }
+            if (member.voice) voices.insert(member.voice);
+            if (voices.size() > roster.voiceLimit) { invalid(); return; }
+        }
         // Older shared-room services omit counts. Unknown is distinct from an empty audience.
         if(m.contains("viewers")) {
             member.viewers=m["viewers"].toInt(-1);

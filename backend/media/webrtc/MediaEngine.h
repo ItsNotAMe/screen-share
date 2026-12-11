@@ -20,6 +20,7 @@ public:
     using PacketFactory = std::function<std::unique_ptr<webrtc::PacketSocketFactory>(webrtc::SocketFactory*)>;
     // Opt-in diagnostic sink per peer. No event log is created by default.
     using EventLogFactory = std::function<std::unique_ptr<webrtc::RtcEventLogOutput>()>;
+    // Omitting both video factories creates a speech-only, duplex engine.
     MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
                 std::unique_ptr<webrtc::VideoEncoderFactory> encoder,
                 std::unique_ptr<webrtc::VideoDecoderFactory> decoder,
@@ -38,6 +39,7 @@ public:
     std::array<webrtc::scoped_refptr<webrtc::DataChannelInterface>, 3>
         CreateHostChannels(webrtc::PeerConnectionInterface& peer);
 private:
+    const bool voice_;
     void CheckThread() const;
     webrtc::Thread* signaling_;
     std::unique_ptr<webrtc::Thread> network_, worker_;

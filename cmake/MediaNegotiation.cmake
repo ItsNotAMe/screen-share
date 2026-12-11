@@ -4,6 +4,7 @@ if(NOT TARGET ScreenShareNegotiation)
     add_library(ScreenShareNegotiation STATIC
         "${CMAKE_CURRENT_LIST_DIR}/../backend/input/v2/InputService.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../backend/media/webrtc/MediaEngine.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/../backend/media/webrtc/VoiceSession.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../backend/media/webrtc/NativeRoomRuntime.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../backend/media/webrtc/WindowsRoomRuntime.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../backend/media/webrtc/MediaPeer.cpp"

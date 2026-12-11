@@ -5,6 +5,7 @@
 #include "api/audio_codecs/audio_decoder_factory_template.h"
 #include "api/audio_codecs/audio_encoder_factory_template.h"
 #include "api/create_modular_peer_connection_factory.h"
+#include "api/audio/builtin_audio_processing_builder.h"
 #include "api/enable_media.h"
 #include "api/environment/environment_factory.h"
 #include "api/rtc_event_log/rtc_event_log_factory.h"
@@ -14,10 +15,10 @@ namespace screenshare::media {
 MediaEngine::MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
     std::unique_ptr<webrtc::VideoEncoderFactory> encoder,
     std::unique_ptr<webrtc::VideoDecoderFactory> decoder, PacketFactory packetFactory, EventLogFactory eventLogFactory)
-    : signaling_(webrtc::Thread::Current()),
+    : voice_(!encoder && !decoder), signaling_(webrtc::Thread::Current()),
       network_(webrtc::Thread::CreateWithSocketServer()), worker_(webrtc::Thread::Create()),
       eventLogFactory_(std::move(eventLogFactory)) {
-    if (!signaling_ || !audio || !encoder || !decoder)
+    if (!signaling_ || !audio || (!voice_ && (!encoder || !decoder)))
         throw std::invalid_argument("Media engine requires signaling and media dependencies");
     if (!network_->Start() || !worker_->Start())
         throw std::runtime_error("Media engine threads failed");
@@ -28,8 +29,18 @@ MediaEngine::MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
     dependencies.worker_thread = worker_.get();
     dependencies.signaling_thread = signaling_;
     dependencies.adm = std::move(audio);
-    dependencies.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<SharedAudioEncoder>();
-    dependencies.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<SharedAudioDecoder>();
+    if (voice_) {
+        dependencies.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<webrtc::AudioEncoderOpus>();
+        dependencies.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<webrtc::AudioDecoderOpus>();
+        webrtc::AudioProcessing::Config processing;
+        processing.high_pass_filter.enabled = true;
+        processing.echo_canceller.enabled = true;
+        processing.noise_suppression.enabled = true;
+        dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>(processing);
+    } else {
+        dependencies.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<SharedAudioEncoder>();
+        dependencies.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<SharedAudioDecoder>();
+    }
     dependencies.video_encoder_factory = std::move(encoder);
     dependencies.video_decoder_factory = std::move(decoder);
     if (packetFactory) {
@@ -79,7 +90,8 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> MediaEngine::CreatePeer(
 webrtc::scoped_refptr<webrtc::AudioTrackInterface> MediaEngine::CreateAudioTrack() {
     CheckThread();
     webrtc::AudioOptions options;
-    options.echo_cancellation = options.auto_gain_control = options.noise_suppression = false;
+    options.auto_gain_control = false;
+    options.echo_cancellation = options.noise_suppression = voice_;
     auto source = factory_->CreateAudioSource(options);
     auto track = factory_->CreateAudioTrack("room-audio", source.get());
     if (!track) throw std::runtime_error("Audio track creation failed");

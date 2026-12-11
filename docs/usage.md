@@ -180,6 +180,36 @@ the eye count on **Your screen** to see their names, including while you watch
 someone else. Previewing your own screen never adds you to its audience.
 Room members see totals. Only the sharer receives the viewer list for that stream.
 
+### Optional voice chat
+
+On a shared room service with voice support, **Join voice** in the room
+header shows how many people are in voice. Joining the room never joins
+voice. Choose **Join voice** to listen, even if nobody is sharing a screen.
+You always start muted. Click **Muted** to use your default Windows
+microphone, then **Mic on** to mute and close it. The people list highlights
+the person speaking.
+
+Open **Voice** to adjust each person's volume independently of stream volume.
+Zero silences that person for you. For push to talk, check **Push to talk**,
+then hold the mic button or hold Space while that button has focus. Releasing
+the button or moving focus away mutes you. This shortcut is local to the
+button so it doesn't intercept keys in a shared game.
+
+The red phone leaves voice without interrupting your stream, controls or
+room membership. A room connection loss also leaves voice. Rejoin explicitly
+when the room reconnects. To hide it altogether, turn off **Show voice chat
+in rooms** under the top **Settings → Playback**. This leaves any current
+voice chat and saves the preference on this PC.
+
+Use **Shared source audio** or **No shared audio** while talking. This keeps
+the voice conversation out of the stream. A microphone selected separately
+as a stream source sends to screen viewers independently of voice chat.
+Headphones are recommended, especially when listening to game audio.
+
+Up to eight people can join voice at once. Voice uses direct WebRTC
+connections and the existing room socket for setup. No TURN relay is used.
+If a network blocks a direct connection, you can still use the room.
+
 ### Picture-in-picture
 
 While watching someone else's screen in a shared room, click the small inset

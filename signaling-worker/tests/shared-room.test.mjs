@@ -50,6 +50,62 @@ async function roomFixture(t) {
   return {mf,request,create,a,path,auth,wait,open,join};
 }
 
+test('voice only introduces current opted-in seats and never revives an old join', async t => {
+  const {a,wait,open,join}=await roomFixture(t);
+  const ar=await open(a), b=await (await join('Blair')).json(), br=await open(b);
+  const cr=await open(await (await join('Casey')).json());
+  const seat=(room,who)=>room.events.findLast(e=>e.type==='room').members.find(m=>m.id===who.peerId)?.voice;
+  assert.equal(cr.last().voiceLimit,8);
+  assert.ok(cr.last().members.every(m=>!m.voice));
+  ar.send({type:'voice',join:true});
+  br.send({type:'voice',join:true});
+  await wait(()=>seat(ar,a) && seat(ar,b));
+  const intro={type:'voice.sdp',from:seat(ar,a),to:seat(ar,b),sdp:'introduction'};
+  cr.send({...intro,sdp:'impersonation'});
+  ar.send({...intro,sdp:'x'.repeat(25000)});
+  ar.send(intro);
+  ar.send({...intro,sdp:'duplicate'});
+  await wait(()=>br.events.some(e=>e.sdp==='introduction'));
+  br.send({type:'voice',join:false});
+  await wait(()=>!seat(ar,b));
+  ar.send({...intro,sdp:'left'});
+  br.send({type:'voice',join:true});
+  await wait(()=>seat(ar,b) && seat(ar,b)!==intro.to);
+  ar.send({...intro,sdp:'stale'});
+  ar.send({...intro,to:seat(ar,b),sdp:'current'});
+  await wait(()=>br.events.some(e=>e.sdp==='current'));
+  assert.deepEqual(br.events.filter(e=>e.sdp).map(e=>e.sdp),['introduction','current']);
+  assert.ok(!cr.events.some(e=>e.sdp));
+  const replacement=await open(b);
+  assert.equal(seat(replacement,b),0);
+  assert.equal(seat(replacement,a),intro.from);
+  assert.ok(replacement.last().members.every(m=>m.viewers===0 && !m.stream));
+});
+
+test('voice capacity is independent of room capacity and frees on removal', async t => {
+  const {a,wait,open,join}=await roomFixture(t);
+  const host=await open(a);
+  host.send({type:'settings',revision:1,name:'Friends',public:true,limit:9});
+  await wait(()=>host.last().limit===9);
+  host.send({type:'voice',join:true});
+  const guests=[];
+  for(let i=0;i<8;++i) {
+    const guest=await (await join('Friend '+i)).json();
+    guests.push(guest);
+    const room=await open(guest);
+    room.send({type:'voice',join:true});
+    if(i<7) await wait(()=>host.last().members.filter(m=>m.voice).length===i+2);
+    else {
+      await wait(()=>room.last().type==='voice.full');
+      assert.equal(host.last().members.length,9);
+      host.send({type:'remove',peer:guests[0].peerId});
+      await wait(()=>room.last().members?.length===8);
+      room.send({type:'voice',join:true});
+      await wait(()=>room.last().members.every(m=>m.voice));
+    }
+  }
+});
+
 for (const departure of ['leave','disconnect']) test('streams survive creator '+departure, {timeout:45000}, async t => {
   const {mf,request,create,a,path,auth,wait,open,join}=await roomFixture(t);
   const ar = await open(a);

@@ -1,4 +1,5 @@
 #include "SharedRoomPage.h"
+#include "RoomVoiceBar.h"
 #include "RoomShareStill.h"
 #include "RoomAudienceMenu.h"
 #include "SessionSettingsDrawer.h"
@@ -87,7 +88,7 @@ public:
     QPushButton* options = new QPushButton;
     QAction* remove;
     MemberName* name = new MemberName;
-    QLabel *avatar = new QLabel, *status = new QLabel, *host = new QLabel("Host");
+    QLabel *avatar = new QLabel, *status = new QLabel, *host = new QLabel("Host"), *voice = new QLabel;
     MemberRow() {
         auto* card = new QHBoxLayout(this); card->setContentsMargins(2,5,2,5); card->setSpacing(8);
         avatar->setObjectName("SharedAvatar"); avatar->setFixedSize(32,32); avatar->setAlignment(Qt::AlignCenter); card->addWidget(avatar);
@@ -97,6 +98,7 @@ public:
         host->setObjectName("roomHostBadge"); host->setToolTip("The room host manages room settings and can remove people."); identity->addWidget(host);
         status->setObjectName("memberActivity"); labels->addWidget(status);
         for (auto* item : {static_cast<QLabel*>(name),avatar,status}) item->setTextFormat(Qt::PlainText);
+        voice->setObjectName("memberVoice");voice->setFixedSize(16,16);voice->hide();card->addWidget(voice);
         options->setObjectName("memberOptions"); options->setIcon(uiIcon("more")); options->setFixedSize(32,32);
         auto* menu=new RoomMenu(options);menu->setObjectName("roomMemberMenu"); remove=menu->addAction(uiIcon("user-minus"),"Remove from room…");
         remove->setObjectName("removeMember"); options->setMenu(menu); card->addWidget(options);
@@ -326,6 +328,17 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     allowRequest_=new QPushButton("Allow");allowRequest_->setObjectName("allowRoomInput");
     denyRequest_=new QPushButton("Deny");denyRequest_->setObjectName("denyRoomInput");
     requestRow->addWidget(allowRequest_);requestRow->addWidget(denyRequest_);header->addWidget(requestBar_);requestBar_->hide();
+    voice_=new RoomVoiceBar(connection_,loopback_,!profile_ || profile_->showVoice());
+    header->addWidget(voice_,0,Qt::AlignVCenter);
+    voice_->indicatorsChanged=[this]{RefreshVoiceIndicators();};
+    voice_->canJoin=[this]{
+        if (!publisher_) return true;
+        const auto& session=publisher_->session();
+        const auto kind=session.status().audio.selected.kind;
+        if (!session.audioPending() && (kind==media::AudioKind::None || kind==media::AudioKind::SharedSource)) return true;
+        Toast::show(window(),"Choose Shared source audio or No shared audio before joining voice.");
+        return false;
+    };
     for(auto* action:{allowRequest_,denyRequest_})connect(action,&QPushButton::clicked,this,[this,action]{
         // The prompt stays still while pressed. A rename must require a fresh approval.
         const auto currentName=static_cast<AudienceButton*>(audience_)->access->nameFor(requestedPeer_);
@@ -433,6 +446,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
                 UpdateInputRequest();
             }
         }
+        voice_->sync(roster_,memberLabels_);
         if (notice_->property("reconnecting").toBool()) { notice_->hide(); notice_->setProperty("reconnecting",false); }
         if (viewer_) {
             const auto* member = Member(watching_);
@@ -447,6 +461,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         WatchOnlyScreen();
     };
     connection_.reconnecting = [this] {
+        voice_->disconnectVoice();
         for(auto* widget:streamCards_)static_cast<ScreenCard*>(widget)->clearPreview();
         notice_->setProperty("reconnecting",true); notice_->setText("Reconnecting to the room…"); notice_->show(); Refresh();
     };
@@ -468,6 +483,23 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
 const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& id) const {
     for (const auto& member : roster_.members) if (member.id == id) return &member;
     return nullptr;
+}
+void SharedRoomPage::setVoiceVisible(bool show) { voice_->setPreference(show); }
+void SharedRoomPage::RefreshVoiceIndicators() {
+    for(const auto& member:roster_.members){
+        auto* row=static_cast<MemberRow*>(memberRows_.value(member.id));
+        if(!row)continue;
+        const auto state=voice_->indicator(member.voice);
+        if(row->voice->accessibleName()==state)continue;
+        row->voice->setAccessibleName(state);row->voice->setToolTip(state);
+        row->voice->setVisible(!state.isEmpty());
+        const bool speaking=state=="Speaking";
+        setFlag(row->avatar,"speaking",speaking);
+        if(state.isEmpty())continue;
+        const auto icon=speaking?"speaking":state=="Mic on"?"mic":state=="Connecting"?"headphones":"mic-off";
+        const auto color=speaking?"#82e6d0":state=="Voice unavailable"?"#ffafa1":"#b2c6be";
+        row->voice->setPixmap(uiIcon(icon,color).pixmap(16,16));
+    }
 }
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
@@ -509,7 +541,8 @@ void SharedRoomPage::Refresh() {
         QTextBoundaryFinder boundary(QTextBoundaryFinder::Grapheme,m.name);
         row->avatar->setText(m.name.left(boundary.toNextBoundary()).toUpper());
         const bool liveShare=m.live && !away;
-        const QString activity=away ? QStringLiteral("Reconnecting…") : liveShare ? QStringLiteral("Sharing screen") : QStringLiteral("In room");
+        const QString activity=away ? QStringLiteral("Reconnecting…") : liveShare ? QStringLiteral("Sharing screen") :
+            m.voice && voice_->active() ? QStringLiteral("In voice") : QStringLiteral("In room");
         row->status->setText(liveShare ? QStringLiteral("●\u00a0Live") : activity);
         row->status->setAccessibleName(activity);row->status->setToolTip(activity);
         setFlag(row->status,"live",liveShare);
@@ -533,6 +566,7 @@ void SharedRoomPage::Refresh() {
         card->setToolTip(((away?display+" is reconnecting":action)+audience).toHtmlEscaped());
         card->setEnabled(self?publisher_->isEnabled() && !ending_:current || (ready && m.live));
     }
+    RefreshVoiceIndicators();
     empty_->setText(live ? "Choose a screen below to watch" : "No one is sharing yet");
     const int online=int(std::count_if(roster_.members.begin(),roster_.members.end(),[](const auto& m){return m.connected;}));
     peopleButton_->setText(QString("%1 online").arg(online));peopleButton_->setVisible(entered_ || ready);
@@ -651,6 +685,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     auto& panel = publishing ? publisher_ : viewer_;
     panel = std::make_unique<RoomSessionWindow>(std::move(config),factory_,loopback_,profile_,ViewerGamepad::ConnectedDevices,
         publishing?RoomGamepadControl::Read(ViewerGamepad::ReadState):gamepadReader_.Next());
+    if (publishing) panel->voiceActive=[this]{return voice_->active();};
     if (publishing && enumerate_) panel->enableLocalCapturePreview();
     if (!publishing) {
         watching_ = owner; watchStream_ = stream;
@@ -807,6 +842,7 @@ void SharedRoomPage::revokeControl() {
 void SharedRoomPage::End(Error error, const QString& notice) {
     if (ending_) return;
     ending_ = true; endError_ = error; endNotice_ = notice; setEnabled(false);
+    voice_->disconnectVoice();
     settingsDrawer_->dismiss(false);
     if (viewer_) viewer_->close();
     if (publisher_) publisher_->close();
@@ -959,6 +995,7 @@ void SharedRoomPage::UpdateInputRequest(){
             static_cast<MemberName*>(requestLabel_)->setName(requestedName_.left(length),message.mid(length));
             requestLabel_->setToolTip(message.toHtmlEscaped());
             allowRequest_->setAccessibleName("Allow: "+message);denyRequest_->setAccessibleName("Deny: "+message);
+            voice_->setCompact(width()<960);
             allowRequest_->setEnabled(hint.isEmpty());allowRequest_->setToolTip(hint);requestBar_->show();
         };
         for(const auto& s:states)if(s.ready && s.requested && !s.grantPending && !s.revokePending){
@@ -976,8 +1013,10 @@ void SharedRoomPage::UpdateInputRequest(){
         if(waitingCap){show(waitingId,waitingCap,waitingKind,waitingHint);return;}
     }
     requestedPeer_.clear();requestedName_.clear();requestedInput_=0;requestBar_->hide();
+    voice_->setCompact(false);
 }
 void SharedRoomPage::resizeEvent(QResizeEvent* event) {
+    voice_->setCompact(!requestBar_->isHidden() && width()<960);
     LayoutPeople();
     QWidget::resizeEvent(event);
 }

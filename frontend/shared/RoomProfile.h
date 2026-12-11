@@ -17,6 +17,8 @@ public:
     struct Playback { int volume = 100; bool muted = false; };
     Playback playback() const;
     bool savePlayback(Playback);
+    bool showVoice() const;
+    bool saveShowVoice(bool);
     QRect playerGeometry() const;
     bool savePlayerGeometry(const QRect&);
     QString decoder() const;

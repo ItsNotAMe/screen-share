@@ -3856,6 +3856,73 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     auto* memberStatus=casey->window().findChild<QLabel*>("memberActivity");
     auto* roomHeader=casey->window().findChild<QWidget*>("sharedRoomHeader");
     Check(memberStatus && roomHeader->isAncestorOf(disclosure) && disclosure->text()=="3 online");
+    if(!hostHandoff) {
+        auto* watched=media(*casey,false);
+        auto* joined=button(*casey,"voiceMic");
+        auto* enter=button(*casey,"joinVoice");
+        Check(enter && enter->isVisible() && joined && !joined->isVisible());
+        for(auto* app:{alice.get(),blair.get()}) {
+            // The synthetic publisher starts on System, which could include
+            // other callers. Check the guard before switching to shared source.
+            auto& session=media(*app,true)->session();
+            if(session.status().audio.selected.kind==AudioKind::System){
+                button(*app,"joinVoice")->click();
+                Check(button(*app,"joinVoice")->isEnabled());
+                session.switchAudio({AudioKind::SharedSource});
+                Wait([&]{return !session.audioPending() && session.status().audio.selected.kind==AudioKind::SharedSource;});
+            }
+            button(*app,"joinVoice")->click();
+        }
+        Wait([&]{return enter->accessibleName().contains("2 in voice");});
+        casey->window().resize(1024,720);showPeople(*casey);QApplication::processEvents();
+        if(!previews.isEmpty())snapshot(*casey,"voice-join.png");
+        enter->click();
+        auto indicators=[&](const QString& name){
+            int count=0;
+            for(auto* label:casey->window().findChildren<QLabel*>("memberVoice"))
+                if(label->isVisible() && label->accessibleName()==name)++count;
+            return count;
+        };
+        Wait([&]{return joined->isVisible() && indicators("Muted")==3;});
+        Check(joined->text()=="Muted" && !joined->icon().isNull());
+        button(*alice,"voiceMic")->click();
+        Wait([&]{return indicators("Mic on")==1;});
+        if(!previews.isEmpty())snapshot(*casey,"voice-connected.png");
+        auto* mixer=casey->window().findChild<QMenu*>("voiceMixer");
+        button(*casey,"voiceLevels")->click();Wait([&]{return mixer->isVisible();});
+        auto gains=mixer->findChildren<QSlider*>("voiceVolume");
+        Check(gains.size()==2);gains.front()->setValue(28);
+        Check(gains.back()->value()==100 && mixer->isVisible());
+        auto* push=mixer->findChild<QCheckBox*>("voicePushToTalk");push->click();
+        if(!previews.isEmpty())Check(mixer->grab().save(QDir(previews).filePath("voice-mixer.png")));
+        checkRoundedMenu(mixer);checkMenuPadding(mixer);
+        mixer->hide();
+        Check(joined->text()=="Hold to talk");
+        joined->setFocus();
+        QKeyEvent down(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier),up(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);
+        QApplication::sendEvent(joined,&down);Check(joined->text()=="Mic on");
+        QApplication::sendEvent(joined,&up);Check(joined->text()=="Hold to talk");
+        push->click();joined->click();Check(joined->text()=="Mic on");
+        button(*casey,"leaveVoice")->click();
+        Wait([&]{return enter->isVisible() && enter->isEnabled() && enter->accessibleName().contains("2 in voice");});
+        Check(indicators("Mic on")==0 && media(*casey,false)==watched);
+        enter->click();Wait([&]{return joined->isVisible() && joined->text()=="Muted" && indicators("Mic on")==1;});
+        button(*casey,"TitleSettings")->click();
+        auto* show=casey->window().findChild<QCheckBox*>("profileShowVoice");
+        Check(show && show->isChecked());show->click();
+        Check(!RoomProfile(profiles.filePath("Casey.ini")).showVoice());
+        button(*casey,"preferencesBack")->click();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        Check(!enter->isVisible() && !joined->isVisible());
+        button(*casey,"TitleSettings")->click();
+        casey->window().findChild<QCheckBox*>("profileShowVoice")->click();
+        button(*casey,"preferencesBack")->click();
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        Wait([&]{return enter->isVisible() && enter->accessibleName().contains("2 in voice");});
+        button(*alice,"leaveVoice")->click();button(*blair,"leaveVoice")->click();
+        Wait([&]{return enter->accessibleName().contains("0 in voice");});
+        Check(media(*casey,false)==watched);tileCount(*casey,a,2);tileCount(*casey,b,1);
+        metrics["voice"]=true;
+    }
     casey->window().resize(1320,850);showPeople(*casey);QApplication::processEvents();
     Check(disclosure->isChecked() && memberStatus->isVisible());disclosure->click();
     Check(!memberStatus->isVisible() && disclosure->accessibleName().startsWith("Show people"));
@@ -3914,11 +3981,21 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     };
     auto* caseyVideo=media(*casey,false);auto* aliceVideo=media(*alice,false);
     auto* surface=dynamic_cast<VideoFrameWidget*>(caseyVideo->findChild<QWidget*>("roomVideo"));Check(surface);
+    if(!hostHandoff){
+        button(*casey,"joinVoice")->click();
+        Wait([&]{return button(*casey,"voiceMic")->isVisible();});
+        button(*casey,"voiceMic")->click();
+        Check(button(*casey,"voiceMic")->text()=="Mic on");
+    }
     const auto beforeRosterDrop=caseyVideo->session().frameStatistics().received;
     drop(c,"room"); // The room roster reconnects independently of healthy video and input.
     auto* online=button(*alice,"toggleSharedRoomPeople");
     Wait([&]{return online->text()=="2 online";});Wait([&]{return online->text()=="3 online";});
     Wait([&]{return caseyVideo->session().frameStatistics().received>=beforeRosterDrop+5;});
+    if(!hostHandoff){
+        Wait([&]{return button(*casey,"joinVoice")->isVisible() && button(*casey,"joinVoice")->isEnabled();});
+        Check(!button(*casey,"voiceMic")->isVisible());
+    }
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
     Check(stateFor(input,c).value().granted==screenshare::input::Gamepad);
     auto checkOutage=[&]{
@@ -4037,6 +4114,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         // actual permission visible, even at the smallest app window size.
         auto* prompt=alice->window().findChild<QLabel*>("roomInputRequest");Check(prompt);
         const auto originalSize=alice->window().size();
+        if(!hostHandoff){
+            button(*alice,"joinVoice")->click();
+            Wait([&]{return button(*alice,"voiceMic")->isVisible();});
+        }
         alice->window().resize(740,600);
         const QString longName(32,'W');
         name->setText(longName);
@@ -4048,6 +4129,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{return prompt->isVisible() && prompt->text().startsWith("W") &&
             prompt->text().endsWith(" · "+b.left(5)+" requested controller access") &&
             prompt->fontMetrics().horizontalAdvance(prompt->text())<=prompt->contentsRect().width();});
+        if(!hostHandoff){
+            Check(button(*alice,"voiceMic")->width()==40 && button(*alice,"leaveVoice")->isVisible());
+            if(!previews.isEmpty())snapshot(*alice,"voice-request.png");
+            button(*alice,"leaveVoice")->click();
+        }
         alice->window().resize(originalSize);
         viewerName->setText("Blair");button(*blair,"preferencesBack")->click();
         auto* editor=casey->window().findChild<QWidget*>("ProfilePreferences");Check(editor);

@@ -11,6 +11,7 @@ class QVBoxLayout;
 class QHBoxLayout;
 class SessionSettingsDrawer;
 class SharedRoomPolicyEditor;
+class RoomVoiceBar;
 
 class SharedRoomPage final : public QWidget {
 public:
@@ -18,6 +19,7 @@ public:
     using Error = screenshare::room::qt::RoomAdmission::Error;
     SharedRoomPage(RoomSessionConfig, QtRoomSession::Factory, bool loopback, bool enumerate, RoomProfile*);
     void revokeControl();
+    void setVoiceVisible(bool);
     void setNickname(const QString& name) { connection_.Rename(name); }
     std::function<void()> admitted;
     std::function<void(Error, const QString&)> finished;
@@ -30,6 +32,8 @@ private:
     void ConfirmRemoval(const QString& peer);
     void SyncVideoOverlay();
     void Refresh();
+    void RefreshVoiceIndicators();
+    RoomVoiceBar* voice_;
     void LayoutPeople();
     void LayoutScreens();
     void SyncScreenChoices();

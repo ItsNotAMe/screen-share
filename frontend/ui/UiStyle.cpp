@@ -335,9 +335,19 @@ QLabel#PeerName { font-size: 12pt; font-weight: 600; }
 QLabel#PeerAvatar { background: #16675c; border-radius: 20px; color: #edf5f2; font-size: 15pt; }
 QPushButton#confirmSourceSelection { background: #126c61; color: #ffffff; }
 QScrollArea#SessionControlsScroll { background: #121a17; border: 0; }
-QSlider#sessionVolume::groove:horizontal { height: 4px; background: #40534a; border-radius: 2px; }
-QSlider#sessionVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
-QSlider#sessionVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
+QSlider#sessionVolume::groove:horizontal, QSlider#voiceVolume::groove:horizontal { height: 4px; background: #40534a; border-radius: 2px; }
+QSlider#sessionVolume::sub-page:horizontal, QSlider#voiceVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
+QSlider#sessionVolume::handle:horizontal, QSlider#voiceVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
+QWidget#roomVoice QPushButton { padding: 0; color: #83e8db; border: 1px solid #395f52; background: #1a3029; border-radius: 8px; }
+QWidget#roomVoice QPushButton#voiceLevels { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QWidget#roomVoice QPushButton#voiceMic { border-left: 0; border-radius: 0; background: #252e2b; color: #f3c3b9; }
+QWidget#roomVoice QPushButton#voiceMic[transmitting="true"] { background: #1a3029; color: #83e8db; }
+QWidget#roomVoice QPushButton#leaveVoice { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; background: #322421; }
+QWidget#roomVoice QPushButton#leaveVoice:hover { background: #633932; }
+QWidget#roomVoice QPushButton#voiceMic:hover, QWidget#roomVoice QPushButton#voiceLevels:hover, QWidget#roomVoice QPushButton#joinVoice:hover { background: #305548; }
+QWidget#roomVoice QPushButton[showKeyboardFocus="true"]:focus { border: 1px solid #83d8c4; }
+QLabel#SharedAvatar[speaking="true"] { border: 2px solid #82e6d0; }
+QLabel#voiceAvatar { background: #30483f; border-radius: 13px; color: #e6f2ed; font-weight: 600; }
 QWidget#SessionCard { background: #121a17; border: 1px solid #293631; border-radius: 8px; }
 QWidget#roomLocalShareTile { background: #172b24; border: 1px solid #416c5b; border-radius: 7px; }
 QWidget#roomLocalShareTile[liveShare="true"] { background: #18332b; border: 1px solid #427865; }

@@ -20,14 +20,19 @@ public:
         content_=content;
         auto* item=new QWidgetAction(this);item->setDefaultWidget(content);addAction(item);
     }
-    void openAbove(QWidget* anchor){
+    void refreshSize(){updatePopupSize();}
+    void openAbove(QWidget* anchor){openAt(anchor,false);}
+    void openBelowRight(QWidget* anchor){openAt(anchor,true);}
+protected:
+    void openAt(QWidget* anchor,bool below){
         if(isVisible()){hide();return;}
         if(!anchor || !anchor->isVisible())return;
-        anchor_=anchor;updatePopupSize();popup(anchor->mapToGlobal(QPoint(0,-sizeHint().height()-4)));
+        below_=below;anchor_=anchor;updatePopupSize();
+        const auto at=below?QPoint(anchor->width()-sizeHint().width(),anchor->height()+4):QPoint(0,-sizeHint().height()-4);
+        popup(anchor->mapToGlobal(at));
         updatePopupSize();
         setFocus(Qt::PopupFocusReason);
     }
-protected:
     // Interactive children handle their own clicks. An ignored click that
     // bubbles up from padding or a label must not activate the QWidgetAction.
     void mousePressEvent(QMouseEvent* e) override{
@@ -49,6 +54,7 @@ protected:
         if(!anchor_ || !anchor_->screen())return;
         const auto area=anchor_->screen()->availableGeometry();
         auto pos=anchor_->mapToGlobal(QPoint(0,-height()-4));
+        if(below_)pos=anchor_->mapToGlobal(QPoint(anchor_->width()-width(),anchor_->height()+4));
         if(pos.y()<area.top())pos.setY(anchor_->mapToGlobal(QPoint(0,anchor_->height()+4)).y());
         move(qBound(area.left(),pos.x(),qMax(area.left(),area.right()-width()+1)),
              qBound(area.top(),pos.y(),qMax(area.top(),area.bottom()-height()+1)));
@@ -85,6 +91,7 @@ protected:
         return QMenu::eventFilter(obj,event);
     }
     QPointer<QWidget> anchor_;
+    bool below_=false;
     QWidget* content_=nullptr;
 };
 

@@ -39,6 +39,7 @@ public:
     void setCompactSharedActions(bool);
     void setWatchedName(const QString&);
     std::function<void()> stopWatching;
+    std::function<bool()> voiceActive;
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
     void revokeControl();
     void setProfileNickname(const QString&);

@@ -1,5 +1,10 @@
 <RCC>
   <qresource prefix="/screenshare">
+    <file alias="ui/icons/mic.svg">../../assets/ui/icons/mic.svg</file>
+    <file alias="ui/icons/mic-off.svg">../../assets/ui/icons/mic-off.svg</file>
+    <file alias="ui/icons/headphones.svg">../../assets/ui/icons/headphones.svg</file>
+    <file alias="ui/icons/phone-off.svg">../../assets/ui/icons/phone-off.svg</file>
+    <file alias="ui/icons/speaking.svg">../../assets/ui/icons/speaking.svg</file>
     <file alias="ui/icons/preset-gaming.svg">../../assets/ui/icons/preset-gaming.svg</file>
     <file alias="ui/icons/preset-quality.svg">../../assets/ui/icons/preset-quality.svg</file>
     <file alias="ui/icons/globe.svg">../../assets/ui/icons/globe.svg</file>

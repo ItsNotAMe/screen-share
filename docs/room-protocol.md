@@ -34,6 +34,23 @@ the publisher identity in the media roster. Media and remote input use the
 existing encrypted WebRTC transports. The signaling service remains trusted
 for participant identity and exchanging WebRTC fingerprints.
 
+The optional voice mesh is independent of both media roles. A compatible
+service announces `voiceLimit: 8` and each connected member's `voice`
+seat in the roster. A missing capability hides the feature. The client
+sends `{type: "voice", join: true}` only after an explicit join. A zero
+seat means disconnected. A positive seat is unique to that join on that
+room socket. Leaving voice, removal, or replacing the socket retires it.
+The UI requires a fresh join after room reconnection and always starts muted.
+
+For each pair of live seats the lower seat offers a direct audio-only
+WebRTC connection with a negotiated state channel. The room socket routes
+one `voice.sdp` per direction, including gathered candidates. The service
+checks the sender's authenticated socket and both current seats and retains
+only the recipient seat numbers for duplicate suppression. It never relays
+audio. Mute changes use a single byte on the peer channel, and speaking
+activity is measured at the receiver. No screen subscription, viewer count
+or input permission is associated with voice.
+
 Updated clients opt in to still previews on the room socket with
 `X-ScreenShare-Previews: 1`. The publisher keeps one image of its current source
 in memory and sends it to each new or reconnected participant. Images use bounded

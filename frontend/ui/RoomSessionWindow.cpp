@@ -350,6 +350,11 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     });
     auto submitAudio=[this,shared=bool(config.room.sharedStream)] {
         AudioSelection selection; selection.kind = AudioKind(audioKind_->currentIndex());
+        if (voiceActive && voiceActive() && selection.kind!=AudioKind::SharedSource && selection.kind!=AudioKind::None) {
+            audioKind_->setCurrentIndex(int(session_.status().audio.selected.kind));
+            Toast::show(window(),"Leave voice before sharing a separate audio source.");
+            return;
+        }
         if (selection.kind == AudioKind::Process) selection.processId = uint32_t(audioProcess_->value());
         else if (selection.kind == AudioKind::System || selection.kind == AudioKind::Microphone) selection.deviceId = audioDevice_->currentData().toString().toStdWString();
         if(!shared)setNotice(audioState_,"Waiting for the new audio source…");

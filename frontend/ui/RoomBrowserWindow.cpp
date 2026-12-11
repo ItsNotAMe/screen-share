@@ -449,6 +449,11 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
     auto* volume = new QSpinBox; volume->setRange(0,100); volume->setSuffix(" %"); volume->setValue(profile_.playback().volume); volume->setObjectName("profileVolume");
     playbackForm->addRow("Initial volume", volume);
     auto* muted = new QCheckBox("Start muted"); muted->setChecked(profile_.playback().muted); playbackForm->addRow(muted);
+    auto* voice = new QCheckBox("Show voice chat in rooms");
+    voice->setObjectName("profileShowVoice");
+    voice->setChecked(profile_.showVoice());
+    voice->setToolTip("Voice is always opt-in. Turning this off also leaves your current voice chat.");
+    playbackForm->addRow("Voice chat",voice);
     tabs->addTab(playbackPage, "Playback");
     alignOptionRows(profileForm); alignOptionRows(playbackForm);
     tabs->setCurrentIndex(playback ? 1 : 0);
@@ -474,6 +479,16 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
         else error->clear();
     };
     connect(volume, &QSpinBox::valueChanged, dialog, savePlayback);
+    connect(voice,&QCheckBox::toggled,dialog,[this,voice,error](bool show) {
+        if (!profile_.saveShowVoice(show)) {
+            error->setText("Could not save the voice preference.");
+            const QSignalBlocker guard(voice);
+            voice->setChecked(!show);
+            return;
+        }
+        if (shared_) shared_->setVoiceVisible(show);
+        error->clear();
+    });
     connect(muted, &QCheckBox::toggled, dialog, savePlayback);
     if (stack) {
         stack->addWidget(dialog); stack->setCurrentWidget(dialog); dialog->show();

@@ -1,0 +1,118 @@
+#include "media/webrtc/VoiceSession.h"
+#include "../tools/webrtc-proof/SyntheticAudio.h"
+#include "rtc_base/ssl_adapter.h"
+#include "rtc_base/win32_socket_init.h"
+#include <iostream>
+
+using namespace std::chrono_literals;
+using namespace screenshare::media;
+namespace {
+// Speech processing intentionally attenuates continuous, stationary tones.
+// Use voiced bursts with a changing pitch and an envelope for speech activity.
+class TestMic final : public PcmCaptureEndpoint {
+    proof::ToneCapture clock_;
+    unsigned block_ = 0;
+    double phase_ = 0;
+
+public:
+    explicit TestMic(std::shared_ptr<proof::AudioEvidence> e) : clock_(false, std::move(e)) {}
+    void Start() override { clock_.Start(); }
+    uint32_t DelayMs() const override { return 0; }
+    bool Read(PcmBlock& block, std::stop_token stop) override {
+        if (!clock_.Read(block, stop)) return false;
+        const int t = block_++ % 32;
+        const double gain = t < 24 ? 9000 * std::sin(t * 3.14159 / 24) : 0;
+        for (size_t i = 0; i < 480; ++i) {
+            phase_ += (180 + t * 4) * 6.283185 / 48000;
+            block[2 * i] = block[2 * i + 1] = int16_t(gain * (std::sin(phase_) + .45 * std::sin(phase_ * 3)));
+        }
+        return true;
+    }
+};
+struct Participant {
+    std::shared_ptr<proof::AudioEvidence> audio = std::make_shared<proof::AudioEvidence>();
+    VoiceSession voice;
+    VoiceSession::Status state;
+    explicit Participant(int id)
+        : voice(id, PcmEndpointFactories{[e = audio] { return std::make_unique<TestMic>(e); },
+                                         [e = audio] { return std::make_unique<proof::MeasuredPlayout>(e); }}) {}
+};
+void TestCall() {
+    Participant a(1), b(2), c(3);
+    std::map<int64_t, Participant*> call{{1, &a}, {2, &b}, {3, &c}};
+    a.voice.SetPeers({{2, 100}, {3, 100}});
+    b.voice.SetPeers({{1, 100}, {3, 100}});
+    c.voice.SetPeers({{1, 0}, {2, 100}});
+    auto wait = [&](const char* what, auto condition) {
+        const auto until = std::chrono::steady_clock::now() + 7s;
+        do {
+            for (auto [id, user] : call) {
+                user->state = user->voice.Poll();
+                if (user->state.failed) throw std::runtime_error("Voice engine failed");
+                for (auto& [to, sdp] : user->state.outgoing)
+                    call.at(to)->voice.Receive(id, sdp);
+            }
+            if (condition()) return;
+            std::this_thread::sleep_for(10ms);
+        } while (std::chrono::steady_clock::now() < until);
+        for (auto [id, user] : call) {
+            std::cerr << id << " captures " << user->audio->captureStarts << " audible " << user->audio->audibleBlocks
+                      << " played " << user->audio->playedBlocks << " peak " << user->audio->lastPeak << '\n';
+            for (const auto& [peer, state] : user->state.peers)
+                std::cerr << "  " << peer << " connected " << state.connected << " muted " << state.muted
+                          << " speaking " << state.speaking << '\n';
+        }
+        throw std::runtime_error(what);
+    };
+    wait("mesh connection", [&] {
+        for (auto [id, user] : call) {
+            if (user->state.peers.size() != 2 || !user->audio->playedBlocks) return false;
+            for (auto& [seat, peer] : user->state.peers)
+                if (!peer.connected || !peer.muted) return false;
+        }
+        return true;
+    });
+    for (auto [id, user] : call)
+        if (user->audio->captureStarts) throw std::runtime_error("Muted join opened microphone");
+    a.voice.SetMicrophone(true);
+    wait("A to B audio", [&] { return b.audio->audibleBlocks >= 6; });
+    wait("A speaking indicator", [&] { return b.state.peers[1].speaking; });
+    if (a.audio->captureStarts != 1 || c.audio->audibleBlocks)
+        throw std::runtime_error("Voice gain or capture isolation");
+    c.voice.SetPeers({{1, 100}, {2, 100}});
+    wait("C volume restore", [&] { return c.audio->audibleBlocks >= 3; });
+    a.voice.SetMicrophone(false);
+    wait("mute release", [&] {
+        return !a.audio->liveCaptures && b.state.peers[1].muted && b.audio->quietStreak >= 12 &&
+               c.audio->quietStreak >= 12;
+    });
+    b.audio->captureUnavailable = true;
+    b.voice.SetMicrophone(true);
+    wait("missing microphone", [&] { return b.state.microphoneFailed; });
+    b.audio->captureUnavailable = false;
+    b.voice.SetMicrophone(true);
+    wait("B to A audio", [&] { return a.audio->audibleBlocks >= 5 && !a.state.peers[2].muted; });
+    const auto before = c.audio->audibleBlocks.load();
+    a.voice.SetPeers({});
+    b.voice.SetPeers({{3, 100}});
+    c.voice.SetPeers({{2, 100}});
+    wait("remaining peers continue", [&] {
+        return !a.audio->liveOutputs && c.audio->audibleBlocks >= before + 5 && c.state.peers.size() == 1 &&
+               c.state.peers[2].connected;
+    });
+}
+} // namespace
+int main() {
+    webrtc::WinsockInitializer winsock;
+    if (winsock.error() || !webrtc::InitializeSSL()) return 1;
+    int result = 0;
+    try {
+        TestCall();
+        std::cout << "Three-way voice passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << "Failed: " << e.what() << '\n';
+        result = 1;
+    }
+    webrtc::CleanupSSL();
+    return result;
+}
