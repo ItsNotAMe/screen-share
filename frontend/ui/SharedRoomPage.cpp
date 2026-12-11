@@ -305,16 +305,8 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
             viewer_->inputControls()->viewerMenu()->openAbove(inputChevron_);
     });
     auto* choices=new RoomMenu(screenPicker_); screenPicker_->setMenu(choices); screenPicker_->hide();
-    connect(choices,&QMenu::aboutToShow,this,[this,choices]{
-        choices->clear();
-        for(const auto& m:roster_.members) if(auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id))) {
-            auto label=QString(card->text()).replace("&","&&");
-            if(card->viewers>=0)label+="  ·  "+viewerCountText(card->viewers);
-            auto* action=choices->addAction(card->poster.isNull()?uiIcon("display"):QIcon(card->poster),label);
-            action->setCheckable(true);action->setChecked(card->isChecked());action->setEnabled(card->isEnabled());action->setData(m.id);
-            connect(action,&QAction::triggered,this,[this,id=m.id,stream=m.stream]{SelectScreen(id,stream);});
-        }
-    });
+    connect(choices,&QMenu::aboutToShow,this,[this,choices]{choices->clear();SyncScreenChoices();});
+    connect(choices,&QMenu::aboutToHide,this,[this]{QTimer::singleShot(0,this,[this]{LayoutScreens();});});
     strip->resized=[this]{LayoutScreens();};
     settings_=new QPushButton;settings_->setObjectName("openSessionSettings");settings_->setIcon(uiIcon("settings"));
     settings_->setAccessibleName("Session settings");settings_->setToolTip("Session settings");settings_->setFixedSize(42,42);settings_->hide();
@@ -486,6 +478,7 @@ void SharedRoomPage::Refresh() {
     const int online=int(std::count_if(roster_.members.begin(),roster_.members.end(),[](const auto& m){return m.connected;}));
     peopleButton_->setText(QString("%1 online").arg(online));peopleButton_->setVisible(entered_ || ready);
     peopleHeading_->setText(QString("People (%1)").arg(roster_.members.size())); LayoutPeople();
+    if(screenPicker_->menu()->isVisible())SyncScreenChoices();
 }
 bool SharedRoomPage::CanEditShare() const {
     return !ending_ && publisher_ && publisher_->isEnabled() && !publisher_->session().capturePending() &&
@@ -798,6 +791,29 @@ void SharedRoomPage::LayoutPeople() {
     mediaActions_->setVisible(session!=nullptr);
     LayoutScreens();
 }
+void SharedRoomPage::SyncScreenChoices() {
+    auto* menu=screenPicker_->menu();
+    QHash<QPair<QString,QString>,QAction*> remaining;
+    for(auto* action:menu->actions())remaining.insert({action->data().toString(),action->property("stream").toString()},action);
+    for(const auto& m:roster_.members)if(auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id))){
+        auto* action=remaining.take({m.id,m.stream});
+        if(!action){
+            action=menu->addAction(card->poster.isNull()?uiIcon("display"):QIcon(card->poster),QString{});
+            action->setCheckable(true);action->setData(m.id);action->setProperty("stream",m.stream);
+            connect(action,&QAction::triggered,this,[this,id=m.id,stream=m.stream]{SelectScreen(id,stream);});
+        }
+        auto label=QString(card->text()).replace("&","&&");
+        action->setProperty("screenLabel",label);
+        action->setText(card->viewers>=0?label+"  ·  "+viewerCountText(card->viewers):label);
+        action->setChecked(card->isChecked());action->setEnabled(card->isEnabled());
+    }
+    // Keep a departed share's row in place until dismissal. A new share
+    // must not take over the action under the pointer or keyboard focus.
+    for(auto* action:remaining){
+        action->setEnabled(false);action->setChecked(false);
+        action->setText(action->property("screenLabel").toString()+tr(" (ended)"));
+    }
+}
 void SharedRoomPage::LayoutScreens() {
     const int count=streamCards_.size(),available=streamPanel_->width();
     const bool pickerFocused=screenPicker_->hasFocus();
@@ -810,7 +826,8 @@ void SharedRoomPage::LayoutScreens() {
     const bool controls=selected && viewer_ && viewer_->isEnabled() && stage_->currentWidget()==viewer_.get() && !fullscreen_ && !ending_;
     const int extra=controls?inputChevron_->width():0;
     streamPanel_->setMinimumWidth(46+extra);
-    const bool menu=count && count*ScreenCard::Width+(count-1)*screens_->spacing()+extra>available;
+    if(!count && screenPicker_->menu()->isVisible())screenPicker_->menu()->hide();
+    const bool menu=count && (screenPicker_->menu()->isVisible() || count*ScreenCard::Width+(count-1)*screens_->spacing()+extra>available);
     for(auto* widget:streamCards_)widget->setVisible(!menu);
     screenPicker_->setVisible(menu);
     setFlag(screenPicker_,"joinedControls",menu && controls);

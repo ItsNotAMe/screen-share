@@ -27,6 +27,7 @@ private:
     void Refresh();
     void LayoutPeople();
     void LayoutScreens();
+    void SyncScreenChoices();
     void UpdateInputRequest();
     bool CanManageRoom() const;
     void SyncSettings();

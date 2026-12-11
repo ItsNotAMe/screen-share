@@ -3590,6 +3590,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{return pad && pad->isEnabled() && pad->accessibleName().contains("Give") && pad->accessibleName().contains("Casey");});
     auto* decline=audiencePopup->findChild<QPushButton*>("denyViewerInput");Check(decline && !decline->isVisible());
     const auto actionPos=pad->mapToGlobal(QPoint()),popupPos=audiencePopup->pos();const auto popupSize=audiencePopup->size();
+    // The publisher can observe release before the viewer receives its acknowledgement.
+    Wait([&]{const auto state=stateFor(media(*casey,false)->session().input(),b.toStdString());
+        return state && state->ready && !state->releasePending && !state->revokePending && !state->granted &&
+            requestPad->isEnabled() && requestPad->property("controlState").toString()=="off";});
     requestPad->click();
     Wait([&]{return decline->isVisible() && pad->accessibleName().contains("Allow");});
     Check(audiencePopup->size()==popupSize && audiencePopup->pos()==popupPos && pad->mapToGlobal(QPoint())==actionPos);
@@ -3646,7 +3650,16 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     auto* switcher=button(*casey,"roomScreenPicker");auto* tileArea=switcher->parentWidget();
     tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});watch(*casey,a);
     Check(switcher->accessibleName().contains("Alice"));watch(*casey,b);
-    tileArea->setMaximumWidth(QWIDGETSIZE_MAX);Wait([&]{return !switcher->isVisible();});
+    auto* choices=switcher->menu();
+    auto choiceFor=[&](const QString& peer)->QAction*{for(auto* choice:choices->actions())if(choice->data()==peer)return choice;return nullptr;};
+    alice->window().resize(1320,850);QApplication::processEvents();
+    choices->popup(switcher->mapToGlobal(QPoint()));auto* blairChoice=choiceFor(b);Check(blairChoice);
+    Wait([&]{return blairChoice->text().endsWith("2 viewers");});
+    choices->setActiveAction(blairChoice);selectOwn(*alice);
+    Wait([&]{return choices->isVisible() && blairChoice->text().endsWith("1 viewer");});
+    Check(choices->activeAction()==blairChoice && choiceFor(b)==blairChoice);
+    tileArea->setMaximumWidth(QWIDGETSIZE_MAX);QApplication::processEvents();Check(switcher->isVisible() && choices->isVisible());
+    choices->hide();Wait([&]{return !switcher->isVisible();});watch(*alice,b);
     if (!previews.isEmpty()) for (const auto size : {QSize(740,600),QSize(1024,720),QSize(1320,850)}) {
         casey->window().resize(size); QApplication::processEvents(); QDir().mkpath(previews);
         snapshot(*casey,QString("shared-room-%1.png").arg(size.width()));
@@ -3728,9 +3741,13 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     liveFrames();
 #endif
     auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
+    tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
+    choices->popup(switcher->mapToGlobal(QPoint()));auto* departed=choiceFor(a);Check(departed && departed->isEnabled());
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
     Wait([&]{return changing->isVisible() && sections(changing)==QStringList{"Sharing","Room"};});
+    Wait([&]{return choices->isVisible() && !departed->isEnabled() && departed->text().endsWith("(ended)");});
+    Check(choiceFor(a)==departed && choiceFor(b)->isEnabled());choices->hide();tileArea->setMaximumWidth(QWIDGETSIZE_MAX);
     closeSettings(*blair);
     audience(*blair,{"Casey"});tileCount(*casey,b,1);
     auto* surviving=media(*casey,false); Check(surviving);
