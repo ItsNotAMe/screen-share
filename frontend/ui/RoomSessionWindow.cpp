@@ -126,6 +126,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
     UiSpacing::applyPage(layout);
+    if(config.room.sharedStream)layout->setContentsMargins(0,12,6,12);
     scroll->setWidget(content);
     pageLayout->addWidget(scroll);
     phase_ = new QLabel("Starting…"); phase_->setObjectName("roomPhase"); layout->addWidget(phase_);
@@ -367,7 +368,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     sourceSettings->setVisible(config.room.host); sourceSettings->setMinimumHeight(160); layout->addWidget(sourceSettings, 1);
     settingsState_ = new QLabel; settingsState_->setObjectName("streamSettingsState"); settingsState_->setWordWrap(true); layout->addWidget(settingsState_);
     uploadState_ = new QLabel; uploadState_->setWordWrap(true); uploadState_->setObjectName("uploadState"); uploadState_->setVisible(config.room.host); layout->addWidget(uploadState_);
-    auto* peerDiagnostics = new PeerDiagnosticsWidget(this);
+    auto* peerDiagnostics = new PeerDiagnosticsWidget(this, bool(config.room.sharedStream));
     peerDiagnostics->setVisible(config.room.host); layout->addWidget(peerDiagnostics);
     auto* sessionDetails=new SessionDetailsWidget(config.room.host,this);
     gamepad_ = new RoomGamepadControl(config.room.host, [this] { return session_.input(); },

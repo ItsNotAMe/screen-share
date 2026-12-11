@@ -1,6 +1,8 @@
 #include "ui/PeerDiagnosticsWidget.h"
 #include "shared/RoomStreamDiagnostics.h"
 #include <QDialog>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,7 +14,7 @@
 #include <QVBoxLayout>
 
 using namespace screenshare::media;
-PeerDiagnosticsWidget::PeerDiagnosticsWidget(QWidget* parent) : QWidget(parent) {
+PeerDiagnosticsWidget::PeerDiagnosticsWidget(QWidget* parent, bool settingsDrawer) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* diagnostics = new QTableWidget(0, 8, this);
@@ -29,9 +31,27 @@ PeerDiagnosticsWidget::PeerDiagnosticsWidget(QWidget* parent) : QWidget(parent) 
     diagnostics->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     diagnostics->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     diagnostics->verticalHeader()->hide();
-    diagnostics->setMaximumHeight(180); diagnostics->setVisible(true); layout->addWidget(diagnostics);
+    diagnostics->setMaximumHeight(180);layout->addWidget(diagnostics);diagnostics->setVisible(!settingsDrawer);
+    QComboBox* viewer=nullptr;
+    QList<QLabel*> values;
+    if(settingsDrawer){
+        // The room drawer has room for one viewer's measurements at a time.
+        // Reuse the table model so both layouts and Overview share one selection.
+        auto* form=new QFormLayout;form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        viewer=new QComboBox;viewer->setObjectName("advancedDetailsViewer");viewer->setAccessibleName("Viewer to inspect");
+        viewer->setModel(diagnostics->model());viewer->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        viewer->setMinimumContentsLength(8);viewer->setPlaceholderText("No viewers");form->addRow("Viewer",viewer);
+        for(int column=1;column<diagnostics->columnCount();++column){
+            auto* value=new QLabel;value->setTextFormat(Qt::PlainText);value->setWordWrap(true);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse);form->addRow(diagnostics->horizontalHeaderItem(column)->text(),value);
+            values.append(value);
+        }
+        layout->addLayout(form);
+        connect(viewer,&QComboBox::activated,this,[diagnostics](int row){diagnostics->setCurrentCell(row,0);});
+    }
     auto* details = new QLabel(this); details->setObjectName("peerDiagnosticsDetails");
     details->setTextFormat(Qt::PlainText); details->setWordWrap(true);
+    auto policy=details->sizePolicy();policy.setHorizontalPolicy(QSizePolicy::Ignored);details->setSizePolicy(policy);
     details->setTextInteractionFlags(Qt::TextSelectableByMouse); details->setVisible(true); layout->addWidget(details);
     auto* detailsButton = new QPushButton("Viewer details", this); detailsButton->setObjectName("openPeerDetails");
     detailsButton->setVisible(true); detailsButton->setEnabled(false); layout->addWidget(detailsButton);
@@ -41,8 +61,15 @@ PeerDiagnosticsWidget::PeerDiagnosticsWidget(QWidget* parent) : QWidget(parent) 
     auto* dialogText = new QPlainTextEdit(detailsDialog); dialogText->setObjectName("peerDetailsText"); dialogText->setReadOnly(true); dialogLayout->addWidget(dialogText);
     auto* closeDetails = new QPushButton("Close", detailsDialog); dialogLayout->addWidget(closeDetails);
     connect(closeDetails, &QPushButton::clicked, detailsDialog, &QDialog::hide);
-    auto refreshDetails = [diagnostics, details, detailsButton, detailsDialog, dialogText] {
+    auto refreshDetails = [diagnostics, viewer, values, details, detailsButton, detailsDialog, dialogText] {
         auto* item = diagnostics->item(diagnostics->currentRow(), 0);
+        if(viewer){
+            viewer->setCurrentIndex(diagnostics->currentRow());viewer->setEnabled(diagnostics->rowCount()>0);
+            for(int i=0;i<values.size();++i){
+                auto* measurement=diagnostics->item(diagnostics->currentRow(),i+1);
+                values[i]->setText(measurement?measurement->text():QStringLiteral("—"));
+            }
+        }
         details->setText(item ? item->toolTip() : "Select a viewer for settings details. Source observation does not confirm remote display.");
         detailsButton->setEnabled(item != nullptr);
         if (!detailsDialog->isVisible()) return;
@@ -60,6 +87,7 @@ PeerDiagnosticsWidget::PeerDiagnosticsWidget(QWidget* parent) : QWidget(parent) 
     });
     diagnostics_ = diagnostics;
     refreshDetails_ = refreshDetails;
+    refreshDetails();
 }
 void PeerDiagnosticsWidget::Update(const screenshare::v2::RoomStatus& value) {
     // Frame counters change at media cadence. Rebuild measurement text at most

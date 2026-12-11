@@ -3308,6 +3308,30 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Check(combined->isVisible() && combined->currentWidget()==page && back->isVisible() && log->isVisible() && save->isVisible());
         Check(media(*alice,false)->isVisible() && !media(*alice,true)->isVisible());
         if(!previews.isEmpty())Check(combined->grab().save(QDir(previews).filePath(publishing?"settings-sharing-details.png":"settings-playback-details.png")));
+        auto* sections=drilldown->findChild<QTabWidget*>("SessionDetailsTabs");
+        sections->setCurrentIndex(1);
+        auto* advanced=qobject_cast<QScrollArea*>(sections->currentWidget());Check(advanced);
+        QApplication::processEvents();
+        for(auto width:{advanced->width(),360}){
+            advanced->setMaximumWidth(width);
+            Wait([&]{return advanced->width()<=width && advanced->widget()->width()==advanced->viewport()->width() && advanced->horizontalScrollBar()->maximum()==0;});
+            if(publishing){
+                auto* picker=advanced->findChild<QComboBox*>("advancedDetailsViewer");
+                auto* table=advanced->findChild<QTableWidget*>("peerDiagnostics");
+                auto* detail=advanced->findChild<QLabel*>("peerDiagnosticsDetails");
+                Check(picker && picker->isVisible() && picker->count()==2 && table && !table->isVisible() && detail && detail->isVisible());
+                const int next=(picker->currentIndex()+1)%picker->count();picker->setCurrentIndex(next);
+                QMetaObject::invokeMethod(picker,"activated",Q_ARG(int,next));
+                Check(table->currentRow()==next && detail->text().contains(table->item(next,0)->data(Qt::UserRole).toString()));
+                Wait([&]{return detail->height()>=detail->heightForWidth(detail->width());});
+                if(!previews.isEmpty() && width!=360){
+                    advanced->ensureWidgetVisible(picker);
+                    Check(combined->grab().save(QDir(previews).filePath("settings-advanced-viewer.png")));
+                }
+            }
+        }
+        advanced->setMaximumWidth(QWIDGETSIZE_MAX);
+        sections->setCurrentIndex(0);
         if(publishing){
             save->click();auto* file=drilldown->findChild<QFileDialog*>("saveRoomReportDialog");Check(file && file->isVisible());
             auto* buttons=file->findChild<QDialogButtonBox*>();Check(buttons && buttons->button(QDialogButtonBox::Cancel));

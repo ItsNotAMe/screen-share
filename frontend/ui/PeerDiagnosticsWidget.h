@@ -8,7 +8,7 @@ class QTableWidget;
 // Presentation of immutable snapshots only. No timers, network or media ownership.
 class PeerDiagnosticsWidget final : public QWidget {
 public:
-    explicit PeerDiagnosticsWidget(QWidget* parent = nullptr);
+    explicit PeerDiagnosticsWidget(QWidget* parent = nullptr, bool settingsDrawer = false);
     void Update(const screenshare::v2::RoomStatus&);
 private:
     QTableWidget* diagnostics_;
