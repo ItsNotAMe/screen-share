@@ -1,6 +1,7 @@
 #include "input/v2/GamepadSink.h"
 #include "input/v2/GamepadPoller.h"
 #include "input/XInputGamepad.h"
+#include "input/StreamGamepadReader.h"
 #include "RecordingGamepadSink.h"
 #include <algorithm>
 #include <atomic>
@@ -150,10 +151,57 @@ void NativeNeutralLifecycle() {
                  "\"reservedSlotPreserved\":true,\"allOwnedDevicesRemoved\":true,\"preexistingSlots\":"
               << original.size() << "}\n";
 }
+void HeldControllerAcrossStreams() {
+    StreamGamepadReader sources;
+    RemoteGamepadState physical;physical.buttons=0x1000;physical.leftTrigger=170;physical.thumbLX=-32768;
+    auto device=[&](std::string_view)->std::optional<RemoteGamepadState>{return physical;};
+    auto old=sources.Next(device);
+    Check(old("pad")==physical);
+    auto next=sources.Next(device);
+    physical.buttons|=0x2000;physical.rightTrigger=255;physical.thumbRY=24000;
+    Check(!old("pad")); // A retired poll cannot consume a release for the new stream.
+    auto state=next("pad").value();
+    Check(state.buttons==0x2000 && !state.leftTrigger && !state.thumbLX && state.rightTrigger==255 && state.thumbRY==24000);
+    Check(next("different pad")==physical && next("pad")->buttons==0x2000);
+    physical.buttons=0x2000;physical.leftTrigger=2;physical.thumbLX=150;
+    Check(next("pad")->buttons==0x2000);
+    physical.buttons|=0x1000;physical.leftTrigger=170;physical.thumbLX=-32768;
+    Check(next("pad")==physical); // A real release/repress restores each input independently.
+    auto unwatched=sources.Next(device);auto resumed=sources.Next(device);
+    Check(!unwatched("pad") && resumed("pad")==RemoteGamepadState{});
+
+    StreamGamepadReader room;
+    std::atomic<uint16_t> buttons{0x1000};
+    for(const std::string publisher:{"first","second"}){
+        auto sink=std::make_shared<RecordingGamepadSink>();Service host(true,sink);
+        auto viewer=std::make_shared<Service>(false);
+        host.Bind("viewer",publisher,true);viewer->Bind(publisher,publisher,true);
+        auto pump=[&]{
+            for(auto& packet:host.Drain("viewer",true,true))viewer->Receive(publisher,packet.reliable,packet.bytes);
+            for(auto& packet:viewer->Drain(publisher,true,true))host.Receive("viewer",packet.reliable,packet.bytes);
+        };
+        auto read=room.Next([&](auto)->std::optional<RemoteGamepadState>{RemoteGamepadState s;s.buttons=buttons;return s;});
+        Check(!viewer->Read().front().granted && host.Grant("viewer",Gamepad));
+        Wait([&]{pump();return viewer->Read().front().granted==Gamepad;});
+        {
+            GamepadPoller polling(viewer,publisher,[&]()->std::optional<Event>{
+                auto value=read("pad");if(!value)return {};Event e;e.kind=Kind::Pad;e.buttons=value->buttons;return e;});
+            Wait([&]{pump();return sink->applied>0;});
+            Check(sink->buttons==(publisher=="first"?0x1000:0));
+            if(publisher=="second"){
+                buttons=0x3000;Wait([&]{pump();return sink->buttons==0x2000;});
+                buttons=0;Wait([&]{pump();return !sink->buttons;});
+                buttons=0x1000;Wait([&]{pump();return sink->buttons==0x1000;});
+            }
+        }
+        Wait([&]{pump();return sink->released && !sink->buttons && !host.Read().front().granted;});
+    }
+}
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--native-neutral") { NativeNeutralLifecycle(); return 0; }
         Check(argc == 1);
+        HeldControllerAcrossStreams();
         PollerResumesAfterLag();
         auto state = std::make_shared<Evidence>(); state->slots = {0};
         GamepadSink sink([state] { return std::make_unique<Backend>(state); }, [state] { return std::vector<int>(state->slots.begin(), state->slots.end()); });

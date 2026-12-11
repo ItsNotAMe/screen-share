@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomSessionWindow.h"
+#include "input/StreamGamepadReader.h"
 #include "room/qt/SharedRoomConnection.h"
 #include <QHash>
 #include <QSet>
@@ -77,5 +78,6 @@ private:
     SharedRoomPolicyEditor* roomPolicy_;
     std::optional<bool> peopleExpanded_;
     bool fullscreen_ = false, gameMouse_ = false;
+    screenshare::StreamGamepadReader gamepadReader_;
     std::unique_ptr<RoomSessionWindow> publisher_, viewer_;
 };

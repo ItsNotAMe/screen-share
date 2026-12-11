@@ -617,7 +617,8 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     config.room.host = publishing; config.room.roomId = stream.toStdString();
     config.room.sharedStream = connection_.Select(owner);
     auto& panel = publishing ? publisher_ : viewer_;
-    panel = std::make_unique<RoomSessionWindow>(std::move(config),factory_,loopback_,profile_);
+    panel = std::make_unique<RoomSessionWindow>(std::move(config),factory_,loopback_,profile_,ViewerGamepad::ConnectedDevices,
+        publishing?RoomGamepadControl::Read(ViewerGamepad::ReadState):gamepadReader_.Next());
     if (publishing && enumerate_) panel->enableLocalCapturePreview();
     if (!publishing) {
         watching_ = owner; watchStream_ = stream;
