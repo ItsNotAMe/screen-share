@@ -50,6 +50,7 @@ private:
     QSet<QString> skippedStreams_;
     std::optional<screenshare::media::CaptureSelection> captureAfterMute_;
     bool enableAudioAfterCapture_=false;
+    bool ownPreviewSelected_=false;
     Error endError_ = Error::None;
     QBoxLayout* columns_;
     QScrollArea* people_;

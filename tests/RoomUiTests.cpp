@@ -3161,6 +3161,21 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     const auto b=publish(*blair);
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
     Check(!media(*casey,false)); // Multiple remote sources require a choice.
+    auto selectOwn=[&](RoomApplication& app){
+        auto* compact=button(app,"roomScreenPicker");
+        QPushButton* own=nullptr;
+        for(auto* tile:app.window().findChildren<QPushButton*>("watchMember"))if(tile->property("localShare").toBool())own=tile;
+        Check(own && own->accessibleName()=="Preview your screen");
+        if(compact->isVisible()){
+            auto* menu=compact->menu();menu->popup(compact->mapToGlobal(QPoint()));
+            auto* selected=static_cast<QAction*>(nullptr);
+            for(auto* action:menu->actions())if(action->data()==own->property("peer"))selected=action;
+            Check(selected);menu->hide();selected->trigger();
+        }else{Check(own->isVisible());own->click();}
+        Wait([&]{return !media(app,false) && media(app,true)->isVisible() && own->isChecked();});
+        Check(!button(app,"screenInputChevron")->isVisible());
+    };
+    selectOwn(*blair);audience(*alice,{});
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
     openSettings(*casey,{"Playback"},"Playback");closeSettings(*casey);
     auto* combined=openSettings(*alice,{"Playback","Sharing","Room"},"Playback");

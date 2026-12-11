@@ -185,7 +185,7 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this); p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
         QRectF box=QRectF(rect()).adjusted(1,1,-1,-1); QPainterPath shape; shape.addRoundedRect(box,6,6);
-        if(isChecked()){QPainterPath end;end.addRect(QRectF(box.center().x(),box.top(),box.width()/2,box.height()));shape=shape.united(end);}
+        if(isChecked() && !property("localShare").toBool()){QPainterPath end;end.addRect(QRectF(box.center().x(),box.top(),box.width()/2,box.height()));shape=shape.united(end);}
         p.setClipPath(shape); p.fillPath(shape,QColor("#253a32"));
         if (!poster.isNull()) {
             QSizeF size=poster.size(); size.scale(box.size(),Qt::KeepAspectRatioByExpanding);
@@ -369,7 +369,7 @@ void SharedRoomPage::Refresh() {
     for (const auto& id : memberRows_.keys()) if (!Member(id)) delete memberRows_.take(id);
     for (const auto& id : streamCards_.keys()) {
         const auto* member=Member(id);
-        if (!member || member->stream.isEmpty()) delete streamCards_.take(id);
+        if (!member || member->stream.isEmpty() || (id==connection_.self() && !publisher_)) delete streamCards_.take(id);
     }
     int live=0;
     for (const auto& m : roster_.members) {
@@ -398,7 +398,8 @@ void SharedRoomPage::Refresh() {
         if (std::count_if(roster_.members.begin(), roster_.members.end(), [&](const auto& other){return other.name == m.name;}) > 1)
             display += " · " + m.id.left(5);
         if (self) display += " (you)";
-        const bool current = !self && viewer_ && watching_ == m.id && stage_->currentWidget() == viewer_.get();
+        const bool current = self ? publisher_ && stage_->currentWidget()==publisher_.get() :
+            viewer_ && watching_ == m.id && stage_->currentWidget() == viewer_.get();
         const bool host=m.id==roster_.moderator;
         const bool away=!m.connected || (!m.live && !m.stream.isEmpty());
         row->name->setName(display); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
@@ -413,19 +414,21 @@ void SharedRoomPage::Refresh() {
         row->options->setAccessibleName("Member options for "+display); row->options->setToolTip(row->options->accessibleName().toHtmlEscaped());
         if (m.stream.isEmpty()) continue;
         if (m.live) ++live;
-        if (self) continue;
+        if (self && !publisher_) continue;
         auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id));
         if (!card) {
-            card=new ScreenCard(m.id); streamCards_.insert(m.id,card); screens_->insertWidget(screens_->count()-1,card);
+            card=new ScreenCard(m.id);card->setProperty("localShare",self);
+            streamCards_.insert(m.id,card); screens_->insertWidget(self?1:screens_->count()-1,card);
             connect(card,&QPushButton::clicked,this,[this,id=m.id,card]{SelectScreen(id,card->stream);});
         }
         if (card->stream!=m.stream || (away && card->sampled.isValid())) { card->stream=m.stream; card->clearPreview(); }
-        const auto action=(current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
-        card->setText(display);card->setChecked(current);
+        const auto action=self ? QStringLiteral("Preview your screen") : (current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
+        card->setText(self ? QStringLiteral("You") : display);card->setChecked(current);
         if(card->viewers!=m.viewers) {card->viewers=m.viewers;card->update();}
         const QString audience=m.viewers<0?QString{}:" · "+viewerCountText(m.viewers);
         card->setAccessibleName(action); card->setAccessibleDescription(QString(away?"Reconnecting":current?"Watching":"Live")+audience);
-        card->setToolTip(((away?display+" is reconnecting":action)+audience).toHtmlEscaped()); card->setEnabled(current || (ready && m.live));
+        card->setToolTip(((away?display+" is reconnecting":action)+audience).toHtmlEscaped());
+        card->setEnabled(self?publisher_->isEnabled() && !ending_:current || (ready && m.live));
     }
     empty_->setText(live ? "Choose a screen below to watch" : "No one is sharing yet");
     const int online=int(std::count_if(roster_.members.begin(),roster_.members.end(),[](const auto& m){return m.connected;}));
@@ -491,6 +494,13 @@ void SharedRoomPage::ChooseSource(bool replacing) {
 void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     const auto* member=Member(peer);
     if (!member || member->stream!=stream || stream.isEmpty()) return;
+    if(peer==connection_.self()){
+        if(!publisher_ || !publisher_->isEnabled() || ending_)return;
+        ownPreviewSelected_=true;
+        Watch({},{}); // Leave the remote audience and release its input controls.
+        stage_->setCurrentWidget(publisher_.get());Refresh();return;
+    }
+    ownPreviewSelected_=false;
     if (peer==watching_ && viewer_ && stage_->currentWidget()==viewer_.get()) {
         // A deliberate stop also suppresses automatic switching to another already-listed share.
         for(const auto& m:roster_.members)if(!m.stream.isEmpty())skippedStreams_.insert(m.stream);
@@ -498,7 +508,7 @@ void SharedRoomPage::SelectScreen(const QString& peer,const QString& stream) {
     } else if (member->live) Watch(peer,stream);
 }
 void SharedRoomPage::WatchOnlyScreen() {
-    if(viewer_ || !pendingPeer_.isEmpty() || ending_ || !connection_.Ready())return;
+    if(viewer_ || ownPreviewSelected_ || !pendingPeer_.isEmpty() || ending_ || !connection_.Ready())return;
     // A new native playback surface must not cover an already-open source picker.
     for(auto* picker:findChildren<QDialog*>("SourcePickerDialog",Qt::FindDirectChildrenOnly))
         if(picker->isVisible())return;
@@ -586,8 +596,16 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
                 Toast::show(window(),result.error==media::CaptureUpdateError::None?"Shared screen changed.":"Could not switch screens. Check your source and try again.");
         };
         auto update = instance->session().statusChanged;
-        instance->session().statusChanged = [this,instance,update,revision=uint64_t{},known=false](const auto& status) mutable {
+        auto* localPreview=instance->findChild<QLabel*>("HostSourcePreview");
+        instance->session().statusChanged = [this,instance,update,localPreview,sourceRevision=uint64_t{},revision=uint64_t{},known=false](const auto& status) mutable {
             if (update) update(status);
+            if(auto* card=static_cast<ScreenCard*>(streamCards_.value(connection_.self()))) {
+                if(sourceRevision!=status.capture.revision){sourceRevision=status.capture.revision;card->clearPreview();}
+                else if(localPreview && localPreview->isVisible() && (!card->sampled.isValid() || card->sampled.elapsed()>=4000)){
+                    const auto frame=localPreview->pixmap();
+                    if(frame.width()>80){card->poster=frame.scaled(112,68,Qt::KeepAspectRatio,Qt::SmoothTransformation);card->sampled.start();card->expiry.start(20000);card->update();}
+                }
+            }
             const bool available=status.phase==v2::RoomPhase::Active;
             share_->setEnabled(available && !ending_ && instance->isEnabled() && !instance->session().capturePending() && !instance->session().audioPending());
             if(available!=known || (available && revision!=status.revision)) {
@@ -639,7 +657,7 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();
     if (!publishing) { watching_.clear(); watchStream_.clear(); }
-    else {UpdateInputRequest();captureAfterMute_.reset();enableAudioAfterCapture_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
+    else {ownPreviewSelected_=false;UpdateInputRequest();captureAfterMute_.reset();enableAudioAfterCapture_=false;static_cast<AudienceButton*>(audience_)->setViewers({},false);}
     if (ending_) { MaybeFinish(); return; }
     if (!publishing && !pendingPeer_.isEmpty()) { const auto peer = pendingPeer_, stream = pendingStream_; Watch(peer,stream); }
     if (viewer_) stage_->setCurrentWidget(viewer_.get());
