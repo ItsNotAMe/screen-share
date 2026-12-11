@@ -245,8 +245,9 @@ protected:
             p.setPen(QPen(QColor("#15382e"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
             QPainterPath tick;tick.moveTo(mark.x()+3,mark.y()+7);tick.lineTo(mark.x()+6,mark.y()+10);tick.lineTo(mark.x()+11,mark.y()+4);p.drawPath(tick);
         }
-        p.setPen(QPen(hasFocus()?Qt::white:isChecked()?QColor("#70ddc8"):underMouse()?QColor("#91afa0"):QColor("#40564a"),
-                      hasFocus()||isChecked()?2:1)); p.setBrush(Qt::NoBrush); p.drawPath(shape);
+        const bool focus=hasFocus() && property("showKeyboardFocus").toBool();
+        p.setPen(QPen(focus?Qt::white:isChecked()?QColor("#70ddc8"):underMouse()?QColor("#91afa0"):QColor("#40564a"),
+                      focus||isChecked()?2:1)); p.setBrush(Qt::NoBrush); p.drawPath(shape);
     }
 };
 }

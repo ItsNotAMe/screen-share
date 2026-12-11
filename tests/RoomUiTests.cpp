@@ -3072,10 +3072,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         alice->window().resize(1024,720); QApplication::processEvents(); QDir().mkpath(previews);
         Check(alice->window().grab().save(QDir(previews).filePath("shared-room-lobby.png")));
     }
+    auto clickWithMouse=[](QPushButton* target){
+        target->setFocus(Qt::MouseFocusReason);
+        const QPointF at(target->rect().center()),global(target->mapToGlobal(at.toPoint()));
+        QMouseEvent down(QEvent::MouseButtonPress,at,global,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,at,global,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(target,&down);QApplication::sendEvent(target,&up);
+    };
     auto publish = [&](RoomApplication& app) {
-        button(app,"shareRoomScreen")->click();
-        auto* choose = button(app,"confirmSourceSelection"); Check(choose && choose->isEnabled()); choose->click();
+        auto* opener=button(app,"shareRoomScreen");clickWithMouse(opener);
+        auto* choose = button(app,"confirmSourceSelection"); Check(choose && choose->isEnabled()); clickWithMouse(choose);
         Wait([&]{auto* panel=media(app,true); return panel && panel->session().status().phase==RoomPhase::Active;});
+        Check(!opener->property("showKeyboardFocus").toBool());
         return QString::fromStdString(media(app,true)->session().status().peerId);
     };
     auto watch = [&](RoomApplication& app,const QString& id) {
@@ -3143,6 +3151,30 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     button(*casey,"shareRoomScreen")->click();
     auto* draftSource=casey->window().findChild<QDialog*>("SourcePickerDialog");Check(draftSource && draftSource->isVisible());
     const auto a=publish(*alice);
+    {
+        alice->window().activateWindow();Wait([&]{return QApplication::activeWindow()==&alice->window();});
+        auto* share=button(*alice,"shareRoomScreen");auto* viewers=button(*alice,"roomAudience");
+        share->setFocus(Qt::MouseFocusReason);Check(share->hasFocus());
+        auto background=[](QPushButton* b){
+            const auto shot=b->grab();const int inset=qRound(5*shot.devicePixelRatio());
+            return shot.toImage().pixelColor(inset,inset);
+        };
+        const auto shareIdle=background(share),viewersIdle=background(viewers);
+        auto tab=[](QWidget* from,bool back){
+            QKeyEvent key(QEvent::KeyPress,back?Qt::Key_Backtab:Qt::Key_Tab,back?Qt::ShiftModifier:Qt::NoModifier);
+            QApplication::sendEvent(from,&key);
+        };
+        tab(share,false);
+        Check(viewers->hasFocus() && background(viewers)!=viewersIdle);
+        tab(viewers,true);
+        Check(share->hasFocus() && background(share)!=shareIdle && background(viewers)==viewersIdle);
+        // Click the keyboard-focused opener, then dismiss the chooser. Restoring
+        // focus must not leave the keyboard tint on the opener.
+        clickWithMouse(share);
+        auto* picker=alice->window().findChild<QDialog*>("SourcePickerDialog");
+        Check(picker && picker->isVisible());picker->reject();
+        Wait([&]{return share->hasFocus();});Check(background(share)==shareIdle);
+    }
     auto* ownScreen=media(*alice,true);
     Check(ownScreen->findChild<QLabel*>("HostSourcePreview")->isVisible() && !ownScreen->inputControls()->isVisible());
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==1;});

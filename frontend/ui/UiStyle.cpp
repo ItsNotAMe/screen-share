@@ -15,6 +15,9 @@
 #include <QLabel>
 #include <QWheelEvent>
 #include <QApplication>
+#include <QAbstractButton>
+#include <QFocusEvent>
+#include <QPointer>
 #include <QAbstractScrollArea>
 #include <QFile>
 #include <QSvgRenderer>
@@ -43,6 +46,49 @@ void alignOptionRows(QFormLayout* form)
 }
 
 namespace {
+// Qt keeps logical focus on the opener when a menu or source chooser closes.
+// Only give buttons a visible focus cue when the user is navigating by keyboard.
+class ButtonFocusIndicator final : public QObject {
+public:
+    explicit ButtonFocusIndicator(QApplication* app):QObject(app){app->installEventFilter(this);}
+protected:
+    bool eventFilter(QObject* target,QEvent* event) override {
+        switch(event->type()){
+        case QEvent::MouseButtonPress:
+        case QEvent::TouchBegin:
+            navigating_=false;mark(nullptr);break;
+        case QEvent::KeyPress:{
+            const auto key=static_cast<QKeyEvent*>(event)->key();
+            if(key==Qt::Key_Tab || key==Qt::Key_Backtab || key==Qt::Key_Left || key==Qt::Key_Right ||
+               key==Qt::Key_Up || key==Qt::Key_Down){
+                navigating_=true;mark(qobject_cast<QAbstractButton*>(QApplication::focusWidget()));
+            }
+            break;
+        }
+        case QEvent::FocusIn:{
+            if(!target->isWidgetType())break;
+            const auto reason=static_cast<QFocusEvent*>(event)->reason();
+            if(reason==Qt::MouseFocusReason)navigating_=false;
+            if(reason==Qt::ShortcutFocusReason)navigating_=true;
+            mark(navigating_?qobject_cast<QAbstractButton*>(target):nullptr);break;
+        }
+        default:break;
+        }
+        return false;
+    }
+private:
+    bool navigating_=false;
+    QPointer<QAbstractButton> marked_;
+    void mark(QAbstractButton* next){
+        if(marked_==next)return;
+        auto apply=[](QAbstractButton* button,bool visible){
+            if(!button)return;
+            button->setProperty("showKeyboardFocus",visible);
+            button->style()->unpolish(button);button->style()->polish(button);button->update();
+        };
+        auto old=marked_;marked_=next;apply(old,false);apply(marked_,true);
+    }
+};
 class ComboWheelGuard final : public QObject {
 public:
     explicit ComboWheelGuard(QComboBox* combo) : QObject(combo) { combo->installEventFilter(this); }
@@ -174,6 +220,8 @@ void styleComboPopup(QComboBox* combo)
 
 QString uiStyleSheet()
 {
+    static QPointer<ButtonFocusIndicator> focusIndicator;
+    if(!focusIndicator && qApp)focusIndicator=new ButtonFocusIndicator(qApp);
     return QStringLiteral(R"(
 QWidget { color: #edf5f2; font-family: "Segoe UI"; font-size: 10pt; }
 QDialog, QWidget#RoomBrowser { background: #0c1110; }
@@ -191,7 +239,7 @@ QFileDialog QToolButton {
     border-radius: 6px; padding: 4px; min-width: 24px; min-height: 24px;
 }
 QFileDialog QToolButton:hover, QFileDialog QToolButton:checked { background: #20312c; border-color: #52746a; }
-QFileDialog QToolButton:focus { border-color: #60786f; }
+QFileDialog QToolButton[showKeyboardFocus="true"]:focus { border-color: #60786f; }
 QFileDialog QToolButton#backButton { qproperty-icon: url(:/screenshare/ui/icons/chevron-left.svg); }
 QFileDialog QToolButton#forwardButton { qproperty-icon: url(:/screenshare/ui/icons/chevron-right.svg); }
 QFileDialog QToolButton#toParentButton { qproperty-icon: url(:/screenshare/ui/icons/chevron-up.svg); }
@@ -240,11 +288,11 @@ QCheckBox::indicator { subcontrol-position: center left; }
 QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid #60786f; border-radius: 5px; background: #151d1b; }
 QCheckBox::indicator:checked { background: #38d8c8; border-color: #38d8c8; image: url(:/screenshare/ui/icons/check.svg); }
 QCheckBox::indicator:hover { border-color: #8aa99d; }
-QCheckBox:focus { color: #ffffff; }
+QCheckBox[showKeyboardFocus="true"]:focus { color: #ffffff; }
 QPushButton { background: #151d1b; color: #edf5f2; border: 1px solid #293631; border-radius: 6px; padding: 9px 14px; }
 QPushButton:hover { background: #20312c; border-color: #52746a; }
 QPushButton:disabled { color: #73877f; background: #111815; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPushButton:focus { border-color: #60786f; outline: 0; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPushButton[showKeyboardFocus="true"]:focus { border-color: #60786f; outline: 0; }
 QLineEdit, QSpinBox { selection-background-color: #365047; selection-color: #edf5f2; }
 QTableWidget { background: #151d1b; alternate-background-color: #18221e; gridline-color: #293631; border: 1px solid #293631; }
 QHeaderView::section { background: #151d1b; color: #a3b5af; border: 0; padding: 8px; }
@@ -298,26 +346,26 @@ QWidget#shareTileDivider { background: #497263; border: none; }
 QPushButton#shareRoomScreen, QPushButton#stopSharedScreen { color: #b5ead8; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px; }
 QPushButton#stopSharedScreen { padding: 0; }
 QPushButton#shareRoomScreen:hover, QPushButton#stopSharedScreen:hover { background: #244439; }
-QPushButton#shareRoomScreen:focus, QPushButton#stopSharedScreen:focus { background: #305346; border-color: transparent; }
+QPushButton#shareRoomScreen[showKeyboardFocus="true"]:focus, QPushButton#stopSharedScreen[showKeyboardFocus="true"]:focus { background: #305346; border-color: transparent; }
 QPushButton#stopSharedScreen:hover { background: #513634; }
 QPushButton#roomAudience { background: transparent; border: 1px solid transparent; color: #bfdfd2; padding: 0 4px; border-radius: 5px; }
-QPushButton#roomAudience:hover, QPushButton#roomAudience:focus { background: #305346; border-color: transparent; }
+QPushButton#roomAudience:hover, QPushButton#roomAudience[showKeyboardFocus="true"]:focus { background: #305346; border-color: transparent; }
 QPushButton#roomAudience::menu-indicator { image: none; width: 0; }
 QPushButton#roomScreenPicker { padding: 0 4px; }
 QPushButton#roomScreenPicker[joinedControls="true"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 QPushButton#screenInputChevron { background: #1b342c; color: #bae4d4; border: 1px solid #578b77; border-left: 0; border-radius: 0; border-top-right-radius: 6px; border-bottom-right-radius: 6px; padding: 0; }
-QPushButton#screenInputChevron:hover, QPushButton#screenInputChevron:focus { background: #284c40; border-color: #87d9c4; }
+QPushButton#screenInputChevron:hover, QPushButton#screenInputChevron[showKeyboardFocus="true"]:focus { background: #284c40; border-color: #87d9c4; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
 QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
 QLabel#roomHostBadge { font-size: 9pt; }
 QPushButton#memberOptions { padding: 0; border-color: transparent; background: transparent; }
-QPushButton#memberOptions:hover, QPushButton#memberOptions:focus { border-color: #476053; background: #24332b; }
+QPushButton#memberOptions:hover, QPushButton#memberOptions[showKeyboardFocus="true"]:focus { border-color: #476053; background: #24332b; }
 QPushButton#memberOptions::menu-indicator { image: none; width: 0; }
 QPushButton#leaveSharedRoom { color: #efbaae; background: #281e1c; border-color: #4b3330; }
 QPushButton#leaveSharedRoom:hover { background: #392521; }
 QLabel#roomEmptyTitle { color: #c5d5cc; font-size: 12pt; font-weight: 600; }
 QPushButton#toggleSharedRoomPeople { padding: 0; border-radius: 10px; color: #acd8bf; background: #1a2c25; border: 1px solid #304b3c; }
-QPushButton#toggleSharedRoomPeople:hover, QPushButton#toggleSharedRoomPeople:focus { background: #223b30; border-color: #68937e; }
+QPushButton#toggleSharedRoomPeople:hover, QPushButton#toggleSharedRoomPeople[showKeyboardFocus="true"]:focus { background: #223b30; border-color: #68937e; }
 QLabel#SharedAvatar { background: #263c34; border-radius: 15px; color: #e6f2ed; font-weight: 600; }
 QLabel#memberName { color: #edf5f2; font-weight: 600; }
 QLabel#memberActivity { color: #a3b5af; font-size: 9pt; }
@@ -420,7 +468,7 @@ QWidget#AppTitleBar {
 QLabel#TitleBrand { font-size: 11pt; font-weight: 700; margin-left: 8px; margin-right: 8px; }
 QLabel#TitleVersion { color: #a3b5af; font-size: 11pt; }
 QPushButton#TitleProfile, QPushButton#TitleSettings { font-size: 11pt; background: transparent; border: 0; }
-QPushButton#TitleProfile:focus, QPushButton#TitleSettings:focus { background: transparent; border: 0; }
+QPushButton#TitleProfile[showKeyboardFocus="true"]:focus, QPushButton#TitleSettings[showKeyboardFocus="true"]:focus { background: #305346; border: 0; }
 QPushButton#TitleProfile:hover, QPushButton#TitleSettings:hover { background: #24362f; border: 0; }
 QPushButton#TitleProfile:pressed, QPushButton#TitleSettings:pressed { background: #304a40; }
 QWidget#Toast {
