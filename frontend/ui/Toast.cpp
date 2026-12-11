@@ -17,8 +17,13 @@ Toast* Toast::show(QWidget* host, const QString& message, int visibleMs)
     if (host == nullptr) {
         return nullptr;
     }
-    for(auto* existing:host->findChildren<QWidget*>("Toast",Qt::FindDirectChildrenOnly)){existing->hide();existing->deleteLater();}
-    auto* toast = new Toast(host, message, visibleMs);
+    auto* window = host->window();
+    for(auto* existing:window->findChildren<QWidget*>("Toast",Qt::FindDirectChildrenOnly)){existing->hide();existing->deleteLater();}
+    auto* toast = new Toast(window, message, visibleMs);
+    if (host != window) {
+        host->installEventFilter(toast);
+        connect(host, &QObject::destroyed, toast, &QWidget::close);
+    }
     toast->start();
     return toast;
 }
@@ -90,7 +95,7 @@ bool Toast::eventFilter(QObject* watched, QEvent* event)
     if (watched == host_ && (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
         reposition();
     }
-    if(watched==host_ && (event->type()==QEvent::Hide || event->type()==QEvent::WindowDeactivate))close();
+    if(event->type()==QEvent::Hide || (watched==host_ && event->type()==QEvent::WindowDeactivate))close();
     return QWidget::eventFilter(watched, event);
 }
 

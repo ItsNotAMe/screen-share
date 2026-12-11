@@ -700,7 +700,7 @@ void RoomBrowserWindow::Launch(bool host) {
             if (returnFromSession) returnFromSession(notice);
             else {
                 if (presentPage) presentPage(this); else show();
-                if (!notice.isEmpty()) Toast::show(window(), notice, 6500);
+                if (!notice.isEmpty()) Toast::show(this, notice, 6500);
             }
         }); };
         password_->clear();
@@ -741,7 +741,7 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
                 SetError(RoomEntryError(reason,creating)); return;
             }
             if (returnFromSession) returnFromSession(notice);
-            else { if (presentPage) presentPage(this); else show(); if (!notice.isEmpty()) Toast::show(window(),notice); }
+            else { if (presentPage) presentPage(this); else show(); if (!notice.isEmpty()) Toast::show(this,notice); }
         });
     };
     password_->clear();

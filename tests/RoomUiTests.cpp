@@ -2979,7 +2979,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     const auto id = blair->browser()->directory().status().rooms.front().id;
     Check(IsSharedRoomId(id));
     for (auto* participant : {blair.get(),casey.get()}) {
-        participant->browser()->OpenJoin(participant == blair.get() ? MakeRoomLink(id) : id);
+        participant->browser()->OpenJoin(participant==casey.get()?MakeRoomLink(id):id);
         button(*participant,"joinV2Room")->click();
         Wait([&]{return button(*participant,"shareRoomScreen") && button(*participant,"shareRoomScreen")->isVisible();});
     }
@@ -3957,6 +3957,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(hostInput->Grant(who,screenshare::input::Gamepad));
     }
     const auto removedPort=media(*casey,false)->session().input(),otherPort=otherVideo->session().input();
+    const auto kickedStream=media(*casey,true)->session().status().roomId;
     auto granted=[&](auto port){auto s=stateFor(port,peer);return s && s->granted==screenshare::input::Gamepad;};
     Wait([&]{return granted(removedPort) && granted(otherPort);});
     const auto removedGrant=stateFor(removedPort,peer)->permission,otherGrant=stateFor(otherPort,peer)->permission;
@@ -3999,6 +4000,35 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Check(!media(*casey,true) && !media(*casey,false) && !removedPort->SubmitIfCurrent(peer,removedGrant,press));
     Wait([&]{for(auto* label:casey->window().findChildren<QLabel*>("ToastText"))
         if(label->isVisible() && label->text()=="You were removed from the room.")return true;return false;});
+    // Same invite, same window and nickname. Only the remaining stream is automatically selected.
+    casey->browser()->OpenJoin(MakeRoomLink(id));button(*casey,"joinV2Room")->click();
+    Wait([&]{return button(*casey,"shareRoomScreen") && button(*casey,"shareRoomScreen")->isVisible();});
+    for(auto* label:casey->window().findChildren<QLabel*>("ToastText"))
+        Check(!label->isVisible() || label->text()!="You were removed from the room.");
+    Wait([&]{auto* v=media(*casey,false);return v && v->session().frameStatistics().received>=3;});
+    const auto fresh=media(*casey,false)->session().status().peerId;
+    Check(fresh!=rejoined && !media(*casey,true));
+    for(auto* app:{casey.get(),blair.get(),alice.get()})
+        for(auto* tile:app->window().findChildren<QPushButton*>("watchMember"))Check(tile->property("peer")==b);
+    audience(*blair,{"Alice","Casey"});tileCount(*alice,b,2);
+    const auto freshPort=media(*casey,false)->session().input();
+    Wait([&]{auto s=stateFor(hostInput,fresh),v=stateFor(freshPort,peer);
+        return s && v && s->ready && v->ready && !s->granted && !v->granted && !s->requested && !v->requested;});
+    Check(!stateFor(hostInput,rejoined) && !removedPort->SubmitIfCurrent(peer,removedGrant,press) && !freshPort->Submit(peer,press));
+    Check(freshPort->Request(peer,screenshare::input::Gamepad));
+    Wait([&]{auto s=stateFor(hostInput,fresh);return s && s->requested==screenshare::input::Gamepad;});
+    Check(hostInput->Grant(fresh,screenshare::input::Gamepad));
+    Wait([&]{return granted(freshPort);});
+    Check(!removedPort->SubmitIfCurrent(peer,removedGrant,press));
+    Check(publish(*casey)==QString::fromStdString(fresh) && media(*casey,true)->session().status().roomId!=kickedStream);
+    audience(*casey,{"Blair"});
+    Check(otherVideo==media(*alice,false));
+    const auto afterRejoin=otherVideo->session().frameStatistics().received;
+    press.buttons=0x1000;
+    Wait([&]{Check(otherPort->SubmitIfCurrent(peer,otherGrant,press));return blairPad->buttons==press.buttons &&
+        otherVideo->session().frameStatistics().received>=afterRejoin+3;});
+    button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
+    audience(*blair,{"Alice"});tileCount(*alice,b,1);
     confirmRemoval(*blair,"Alice",true);Wait([&]{return !alice->browser()->inRoom();});
     audience(*blair,{});tileCount(*blair,b,0);
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});

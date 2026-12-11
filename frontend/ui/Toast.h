@@ -10,7 +10,7 @@ class QLabel;
 // transparent to mouse events so it does not interrupt what the user is doing.
 class Toast final : public QWidget {
 public:
-    // Shows a transient notice centered near the bottom of `host`. The Toast owns
+    // Shows a notice in the host window and dismisses it if the host page hides. The Toast owns
     // its own lifetime. A caller that needs to dismiss it early can keep a QPointer.
     static Toast* show(QWidget* host, const QString& message, int visibleMs = 3200);
 

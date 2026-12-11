@@ -38,7 +38,7 @@ RoomApplication::RoomApplication(QUrl origin, QtRoomSession::Factory factory,
         browser_->back = [this] { ShowHome(); };
         browser_->returnFromSession = [this](const QString& notice) {
             ShowHome();
-            if (!notice.isEmpty()) Toast::show(&shell_, notice, 6500);
+            if (!notice.isEmpty()) Toast::show(home_.get(), notice, 6500);
         };
         browser_->ShowBackButton();
         browser_->directoryChanged = [this](const auto& state) {
