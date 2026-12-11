@@ -3424,11 +3424,31 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     combined->setCurrentIndex(2);nameField->setText("Unsubmitted room edit");combined->setCurrentIndex(1);
     auto* frameRate=combined->currentWidget()->findChild<QComboBox*>("sessionFrameRate");
     Check(frameRate && frameRate->isVisible() && media(*alice,false)->isVisible() && !media(*alice,true)->isVisible());
+    struct ShareEditEvents final:QObject{
+        bool flashed=false;
+        bool eventFilter(QObject*,QEvent* e) override {
+            if(e->type()==QEvent::Show || e->type()==QEvent::EnabledChange)flashed=true;
+            return false;
+        }
+    } shareEvents;
+    auto* sharing=combined->currentWidget();
+    auto* audioKind=sharing->findChild<QComboBox*>("liveAudioKind");
+    for(auto id:{"audioState","streamSettingsState"}){
+        auto* notice=sharing->findChild<QLabel*>(id);Check(notice && !notice->isVisible());notice->installEventFilter(&shareEvents);
+    }
+    Check(audioKind && audioKind->isEnabled());audioKind->installEventFilter(&shareEvents);
+    auto& publisher=media(*alice,true)->session();
+    const int initialKind=int(publisher.status().audio.selected.kind);
+    for(auto kind:{initialKind==int(AudioKind::None)?int(AudioKind::System):int(AudioKind::None),initialKind}){
+        audioKind->setCurrentIndex(kind);QMetaObject::invokeMethod(audioKind,"activated",Q_ARG(int,kind));
+        Wait([&]{return !publisher.audioPending() && int(publisher.status().audio.selected.kind)==kind;});
+    }
     const int oldChoice=frameRate->currentIndex(),fps=frameRate->currentData().toInt()==30?60:30;
     auto chooseFps=[&](int index){frameRate->setCurrentIndex(index);QMetaObject::invokeMethod(frameRate,"activated",Q_ARG(int,index));};
     chooseFps(frameRate->findData(fps));Wait([&]{return media(*alice,true)->session().status().stream.preferences.fps==fps &&
         media(*alice,true)->session().status().stream.preferences.fpsMode==SettingMode::Manual;});
     chooseFps(oldChoice);
+    Check(!shareEvents.flashed);
     combined->setCurrentIndex(2);Check(nameField->text()=="Unsubmitted room edit");
     closeSettings(*alice);openSettings(*alice,{"Playback","Sharing","Room"},"Playback");Check(nameField->text()==originalName);
     if(!previews.isEmpty()){

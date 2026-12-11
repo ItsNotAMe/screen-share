@@ -64,6 +64,10 @@
 using namespace screenshare::v2;
 using namespace screenshare::media;
 namespace {
+void setNotice(QLabel* label,const QString& text) {
+    if(label->text()!=text)label->setText(text);
+    label->setVisible(!text.isEmpty());
+}
 class AdvancedDisclosure final : public QPushButton {
 public:
     AdvancedDisclosure() {
@@ -341,24 +345,27 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
                 audioKind_->currentIndex() == 1 ? screenshare::AudioCaptureSource::Microphone : screenshare::AudioCaptureSource::SystemOutput))
                 audioDevice_->addItem(QString::fromStdWString(device.name), QString::fromStdWString(device.id));
             const auto index = audioDevice_->findData(selected); if (index >= 0) audioDevice_->setCurrentIndex(index);
-        } catch (...) { audioState_->setText("Could not enumerate audio devices."); }
+        } catch (...) { setNotice(audioState_,"Could not enumerate audio devices."); }
     });
-    connect(switchAudio_, &QPushButton::clicked, this, [this] {
+    auto submitAudio=[this,shared=bool(config.room.sharedStream)] {
         AudioSelection selection; selection.kind = AudioKind(audioKind_->currentIndex());
         if (selection.kind == AudioKind::Process) selection.processId = uint32_t(audioProcess_->value());
         else if (selection.kind == AudioKind::System || selection.kind == AudioKind::Microphone) selection.deviceId = audioDevice_->currentData().toString().toStdWString();
-        audioState_->setText("Waiting for the new audio source…"); switchAudio_->setEnabled(false); session_.switchAudio(std::move(selection));
-    });
-    session_.audioUpdated = [this](const AudioUpdateResult& result) {
+        if(!shared)setNotice(audioState_,"Waiting for the new audio source…");
+        switchAudio_->setEnabled(false); session_.switchAudio(std::move(selection));
+    };
+    connect(switchAudio_, &QPushButton::clicked, this, submitAudio);
+    session_.audioUpdated = [this,shared=bool(config.room.sharedStream)](const AudioUpdateResult& result) {
         if (result.error == AudioUpdateError::None) {
+            if(shared){setNotice(audioState_,{});return;}
             const auto audio = session_.status().audio;
             audioState_->setText(audio.selected.kind == AudioKind::None ? "No audio is being shared." :
                 audio.health.state == AudioEndpointState::Inactive ? "Audio source selected. Capture starts when a viewer connects." :
                 "Sharing the selected audio source.");
         }
-        else if (result.error == AudioUpdateError::Unavailable) audioState_->setText("Audio settings are unavailable. Wait for the room to reconnect and try again.");
-        else if (result.error == AudioUpdateError::Cancelled) audioState_->setText("Audio change cancelled.");
-        else audioState_->setText("Could not switch audio. The previous source is retained while available.");
+        else if (result.error == AudioUpdateError::Unavailable) setNotice(audioState_,"Audio settings are unavailable. Wait for the room to reconnect and try again.");
+        else if (result.error == AudioUpdateError::Cancelled) setNotice(audioState_,"Audio change cancelled.");
+        else setNotice(audioState_,"Could not switch audio. The previous source is retained while available.");
     };
     preset_ = combo("Preset", {"Gaming", "Quality"}, int(p.preset));
     preset_->setObjectName("streamPreset");
@@ -408,7 +415,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     stop_ = new QPushButton("Stop"); stop_->setObjectName("stopRoom"); layout->addWidget(stop_);
     connect(stop_, &QPushButton::clicked, this, [this] { close(); stop_->setEnabled(false); apply_->setEnabled(false); });
     connect(apply_, &QPushButton::clicked, this, [this] {
-        error_->clear();streamSaveError_.clear(); settingsState_->setText("Settings pending…"); session_.apply(ReadPreferences());
+        error_->clear();streamSaveError_.clear();session_.apply(ReadPreferences());
     });
     session_.statusChanged = [this, peerDiagnostics, sessionDetails, capacityWarning, playbackForm, host = config.room.host](const auto& value) {
         if (value.phase == RoomPhase::Active) roomWasActive_ = true;
@@ -450,7 +457,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         applyPlayback_->setEnabled(playbackEditable && !session_.playbackPending()); refreshPlayback_->setEnabled(playbackEditable);
         playbackDevice_->setEnabled(playbackEditable); playbackVolume_->setEnabled(playbackEditable); playbackMuted_->setEnabled(playbackEditable);
         switchCapture_->setEnabled(host && value.phase == RoomPhase::Active && !session_.capturePending());
-        const bool audioEditable = host && value.phase == RoomPhase::Active && !session_.audioPending();
+        const bool audioEditable = host && value.phase == RoomPhase::Active;
         const bool audioFailed = value.audio.health.state == AudioEndpointState::Failed;
         audioHealth_->setText(value.audio.selected.kind == AudioKind::None ? "Audio is muted. New viewers will join without shared audio." :
             audioFailed ? (value.audio.selected.kind == AudioKind::SharedSource ?
@@ -462,7 +469,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
                 "Microphone active: noise suppression and digital gain. Echo cancellation is unavailable." : "Audio capture active; speech processing bypassed.") :
             value.audio.health.state == AudioEndpointState::Silent ? "Audio capture disabled." : "Audio capture inactive.");
         switchAudio_->setText(audioFailed ? "Retry" : "Share");
-        switchAudio_->setEnabled(audioEditable); refreshAudio_->setEnabled(audioEditable && audioKind_->currentIndex() < 2);
+        switchAudio_->setEnabled(audioEditable && !session_.audioPending()); refreshAudio_->setEnabled(audioEditable && audioKind_->currentIndex() < 2);
         audioKind_->setEnabled(audioEditable); audioDevice_->setEnabled(audioEditable && audioKind_->currentIndex() < 2);
         audioProcess_->setEnabled(audioEditable && audioKind_->currentIndex() == 2);
         refreshCapture_->setEnabled(host && !session_.capturePending()); captureSource_->setEnabled(host && !session_.capturePending());
@@ -481,16 +488,16 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             uploadState_->setText(QString("Video caps: %1 Mbps allocated, %2 Mbps applied; %3 viewer(s) paused. ")
                 .arg(allocated / 1000000.0, 0, 'f', 2).arg(applied / 1000000.0, 0, 'f', 2).arg(paused) + measuredText);
         }
-        if(host&&!streamSaveError_.isEmpty())settingsState_->setText(streamSaveError_);
-        else if (host && session_.settingsPending()) settingsState_->setText("Settings pending…");
-        else if (host && value.stream.requestedRevision) {
-            const auto application = StreamApplicationJson(value.stream);
-            settingsState_->setText(application["rejected"].toInt()?"Some viewers could not apply these settings. Review Details, then change the setting to retry.":application["pending"].toInt()?"Applying settings…":QString());
+        if(host){
+            auto message=streamSaveError_;
+            if(message.isEmpty() && value.stream.requestedRevision && StreamApplicationJson(value.stream)["rejected"].toInt())
+                message="Some viewers could not apply these settings. Review Details, then change the setting to retry.";
+            setNotice(settingsState_,message);
         }
         if (value.phase == RoomPhase::Failed) error_->setText(RoomSessionError(value.error, host, roomWasActive_));
         error_->setVisible(!error_->text().isEmpty());
     };
-    session_.settingsAccepted = [this](const auto& result) { if (result.error != StreamUpdateError::None) {streamSaveError_="These settings could not be applied. Change an option to retry.";settingsState_->setText(streamSaveError_);} };
+    session_.settingsAccepted = [this](const auto& result) { if (result.error != StreamUpdateError::None) {streamSaveError_="These settings could not be applied. Change an option to retry.";setNotice(settingsState_,streamSaveError_);} };
     session_.captureUpdated = [this](const auto& result) {
         if (result.error == CaptureUpdateError::None) captureState_->setText("Sharing the new source. Receiver reports appear in viewer details.");
         else if (result.error == CaptureUpdateError::Cancelled) captureState_->setText("Source change cancelled.");
@@ -816,7 +823,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto refreshAudioFields=[this,shareAudioForm]{shareAudioForm->setRowVisible(audioProcess_,audioKind_->currentIndex()==2);shareAudioForm->setRowVisible(audioDevice_->parentWidget(),audioKind_->currentIndex()<2);};
     connect(audioKind_,&QComboBox::currentIndexChanged,this,refreshAudioFields);refreshAudioFields();sharedAudioSettings_->hide();alignOptionRows(shareAudioForm);
     detachField(captureState_);layout->addWidget(captureState_);
-    if(config.room.host && config.room.sharedStream) {form->addRow(sharedAudioSettings_);sharedAudioSettings_->show();}
+    if(config.room.host && config.room.sharedStream) {form->addRow(sharedAudioSettings_);sharedAudioSettings_->show();audioState_->hide();}
     QWidget* mediaSettings=config.room.host?static_cast<QWidget*>(sourceSettings):playbackWidget;
     (config.room.host?playbackWidget:static_cast<QWidget*>(sourceSettings))->hide();
     if(!config.room.host)if(auto* controller=gamepad_->findChild<QComboBox*>("controllerDevice"))playbackForm->addRow("Controller",controller);
@@ -838,7 +845,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     roomForm->setRowVisible(nickname_,false); roomForm->setRowVisible(updateNickname_,false);
     if(config.room.host)roomForm->setRowVisible(updatePolicy_,false);roomForm->setRowVisible(reloadRoom,false);
     layout->removeWidget(roomUpdateState_); roomForm->addRow(roomUpdateState_);
-    layout->removeWidget(settingsState_); form->addRow(settingsState_);
+    layout->removeWidget(settingsState_); form->addRow(settingsState_);settingsState_->hide();
     layout->removeWidget(roomLink_);roomLink_->setParent(this);roomLink_->hide();
     if(config.room.host) {
         auto* streamSave=new QTimer(this);streamSave->setSingleShot(true);streamSave->setInterval(350);
@@ -866,10 +873,10 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto* audioSave=new QTimer(this);audioSave->setSingleShot(true);audioSave->setInterval(300);
         for(auto* choice:{audioKind_,audioDevice_})connect(choice,&QComboBox::activated,this,[audioSave]{audioSave->start();});
         connect(audioProcess_,&QSpinBox::editingFinished,this,[audioSave]{audioSave->start();});
-        connect(audioSave,&QTimer::timeout,this,[this,audioSave]{
+        connect(audioSave,&QTimer::timeout,this,[this,audioSave,submitAudio]{
             if(closing_||session_.status().phase!=RoomPhase::Active)return;
             if(session_.audioPending()){audioSave->start();return;}
-            switchAudio_->click();
+            submitAudio();
         });
         connect(switchAudio_,&QPushButton::clicked,audioSave,&QTimer::stop);switchAudio_->hide();
         connect(findChild<QPushButton*>("muteSharedAudio"),&QPushButton::clicked,audioSave,&QTimer::stop);
