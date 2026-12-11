@@ -144,6 +144,34 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   assert.ok([404,409].includes((await join('Late')).status));
 });
 
+test('the same invite admits a removed publisher as a fresh member while the other viewer stays connected', async t => {
+  const {a,open,join,wait,request,path,auth}=await roomFixture(t);
+  const host=await open(a), removed=await (await join('Blair')).json(), oldRoom=await open(removed);
+  const remaining=await (await join('Casey')).json(), remainingRoom=await open(remaining);
+  const shared='a'.repeat(32), retired='b'.repeat(32);
+  const media='media/'+a.peerId+'/'+shared+'/1', oldMedia='media/'+removed.peerId+'/'+retired+'/1';
+  const publisher=await open(a,media), viewer=await open(remaining,media);
+  await open(removed,oldMedia);await open(removed,media);
+  const members=()=>remainingRoom.events.filter(e=>e.type==='room').at(-1).members;
+  const viewers=()=>members().find(m=>m.id===a.peerId)?.viewers;
+  await wait(()=>viewers()===2);
+  host.send({type:'remove',peer:removed.peerId});
+  await wait(()=>oldRoom.events.some(e=>e.type==='closed' && e.reason==='kicked') && viewers()===1);
+  assert.equal((await join('Blair','wrong')).status,403);
+  const admission=await join('Blair');assert.equal(admission.status,200);
+  const fresh=await admission.json();assert.notEqual(fresh.peerId,removed.peerId);assert.notEqual(fresh.token,removed.token);
+  await open(fresh);
+  await wait(()=>members().some(m=>m.id===fresh.peerId));
+  assert.equal(viewers(),1);
+  assert.deepEqual(members().filter(m=>m.name==='Blair').map(m=>[m.id,m.live,m.stream,m.viewers]),[[fresh.peerId,false,'',0]]);
+  for(const route of ['events',media,oldMedia])assert.equal((await request(path+'/'+route,undefined,auth(removed))).status,403);
+  assert.equal((await request(path+'/'+oldMedia,undefined,auth(fresh))).status,409);
+  await open(fresh,media);await wait(()=>viewers()===2);
+  assert.equal(viewer.socket.readyState,1);
+  await wait(()=>publisher.last().payload.members.some(m=>m.peerId===fresh.peerId));
+  assert.deepEqual(publisher.last().payload.members.map(m=>m.peerId).sort(),[a.peerId,remaining.peerId,fresh.peerId].sort());
+});
+
 test('when no successor is online, the first member back can manage the room', async t => {
   const {a,open,join,wait}=await roomFixture(t);
   const host=await open(a);
