@@ -721,6 +721,9 @@ if(SCREENSHARE_BUILD_QT_UI)
             target_link_libraries(ScreenShareUi PRIVATE ScreenShareRoomUi)
             target_compile_definitions(ScreenShareUi PRIVATE SCREENSHARE_HAS_ROOM_V2_UI)
             if(BUILD_TESTING)
+                add_executable(SharedRoomPreview WIN32 tools/room-preview/main.cpp frontend/ui/VideoFrameWidget.cpp frontend/ui/UiStyle.cpp frontend/ui/resources.qrc)
+                set_property(TARGET SharedRoomPreview PROPERTY AUTORCC ON)
+                target_link_libraries(SharedRoomPreview PRIVATE ScreenShareRoomUi gdi32)
                 foreach(ui_proof IN ITEMS RoomUiTests RoomUiWindowsTests)
                     add_executable(${ui_proof} tests/RoomUiTests.cpp frontend/ui/VideoFrameWidget.cpp frontend/ui/UiStyle.cpp frontend/ui/resources.qrc)
                     set_property(TARGET ${ui_proof} PROPERTY AUTORCC ON)
@@ -842,7 +845,7 @@ if(SCREENSHARE_BUILD_QT_UI)
         if(WIN32 AND SCREENSHARE_WINDEPLOYQT_EXECUTABLE)
             # Test binaries deploy their own runtime. They must remain buildable
             # while the user is running the application under field test.
-            foreach(ui_proof IN ITEMS RoomUiTests RoomUiWindowsTests WindowChromeTests)
+            foreach(ui_proof IN ITEMS RoomUiTests RoomUiWindowsTests WindowChromeTests SharedRoomPreview)
                 if(TARGET ${ui_proof})
                     add_custom_command(TARGET ${ui_proof} POST_BUILD
                         COMMAND "${CMAKE_COMMAND}"

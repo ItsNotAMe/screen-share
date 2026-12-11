@@ -2964,7 +2964,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     const auto id = blair->browser()->directory().status().rooms.front().id;
     Check(IsSharedRoomId(id));
     for (auto* participant : {blair.get(),casey.get()}) {
-        participant->browser()->OpenJoin(MakeRoomLink(id)); button(*participant,"joinV2Room")->click();
+        participant->browser()->OpenJoin(participant == blair.get() ? MakeRoomLink(id) : id);
+        button(*participant,"joinV2Room")->click();
         Wait([&]{return button(*participant,"shareRoomScreen") && button(*participant,"shareRoomScreen")->isVisible();});
     }
     auto media = [](RoomApplication& app,bool publishing) -> RoomSessionWindow* {
@@ -3459,27 +3460,6 @@ int main(int argc, char** argv) {
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
     int result = 0;
     try {
-#ifdef SCREENSHARE_WINDOWS_UI_PROOF
-        if (argc == 3 && std::string(argv[2]) == "shared-room-preview") {
-            const QUrl origin(QString::fromUtf8(argv[1]));
-            Check(origin.scheme() == "http" && origin.host() == "127.0.0.1");
-            screenshare::WindowsMediaRuntime mediaRuntime;
-            Check(SUCCEEDED(mediaRuntime.result()));
-            QTemporaryDir profile;
-            Check(profile.isValid());
-            {
-                RoomApplication preview(origin, WindowsRoomRuntimeFactory, true, profile.filePath("preview.ini"), true, true);
-                Wait([&]{return preview.browser()->supportsSharedRooms();});
-                preview.window().setWindowTitle("ScreenShare — Local shared-room preview");
-                preview.closed = []{QApplication::quit();};
-                preview.show();
-                std::cout<<"Shared-room preview ready"<<std::endl;
-                result = application.exec();
-            }
-            webrtc::CleanupSSL();
-            return result;
-        }
-#endif
         if (argc == 3 && (std::string(argv[2]) == "shared-rooms" || std::string(argv[2]) == "shared-rooms-capture")) {
             bool verifyPresentation = false;
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
