@@ -41,6 +41,7 @@ void SharedRoomConnection::Open() {
     connect(ws, &QWebSocket::errorOccurred, this, [this,ws](auto){ if (ws == socket_) Lost(); });
     auto url = membership_.origin; url.setPath("/v3/rooms/" + room() + "/events");
     QNetworkRequest request(url); request.setRawHeader("Authorization", "Bearer " + membership_.token);
+    request.setRawHeader("X-ScreenShare-Previews","1");
     deadline_.start(10000); ws->open(request);
 }
 void SharedRoomConnection::Lost() {
@@ -71,6 +72,12 @@ void SharedRoomConnection::Remove(const QString& peer) {
 void SharedRoomConnection::Rename(const QString& name) {
     if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","rename"},{"name",name}}).toJson(QJsonDocument::Compact)));
 }
+void SharedRoomConnection::SendPreview(const QString& stream,int width,int height,const QByteArray& rgb,const QList<qint64>& seats) {
+    if(!ready_ || seats.isEmpty())return;
+    QJsonArray to;for(auto seat:seats)to.append(seat);
+    socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","preview"},{"stream",stream},
+        {"width",width},{"height",height},{"rgb",QString::fromLatin1(rgb.toBase64())},{"seats",to}}).toJson(QJsonDocument::Compact)));
+}
 void SharedRoomConnection::SetPolicy(const QString& name, bool publicRoom, int limit, qint64 revision) {
     if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","settings"},{"name",name},
         {"public",publicRoom},{"limit",limit},{"revision",revision}}).toJson(QJsonDocument::Compact)));
@@ -83,6 +90,14 @@ void SharedRoomConnection::Receive(const QString& text) {
     const auto obj = QJsonDocument::fromJson(text.toUtf8()).object();
     auto invalid = [this]{ Finish(Error::Rejected, "Invalid room response."); };
     if (obj["v"] != 3) { invalid(); return; }
+    if(obj["type"]=="preview" && ready_){
+        const int w=obj["width"].toInt(-1),h=obj["height"].toInt(-1);
+        const auto encoded=obj["rgb"].toString().toLatin1();
+        if(w<0 || h<0 || w>96 || h>64 || (!w)!=(!h) || encoded.size()!=4*w*h)return;
+        const auto pixels=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
+        if(pixels.size()==3*w*h && previewReceived)previewReceived(obj["peer"].toString(),obj["stream"].toString(),w,h,pixels);
+        return;
+    }
     if (obj["type"] == "settings.conflict" && ready_) { if (policyConflict) policyConflict(); return; }
     if (obj["type"] == "closed") {
         Finish(Error::Closed, obj["reason"] == "kicked" ? "You were removed from the room." : "The room has closed."); return;
@@ -99,6 +114,7 @@ void SharedRoomConnection::Receive(const QString& text) {
     for (const auto& value : members) {
         const auto m = value.toObject();
         Member member{m["id"].toString(), m["name"].toString(), m["stream"].toString(), m["connected"].toBool(), m["live"].toBool()};
+        member.previewSeat=m["previewSeat"].toInteger();member.previewPublication=m["previewPublication"].toInteger();
         // Older shared-room services omit counts. Unknown is distinct from an empty audience.
         if(m.contains("viewers")) {
             member.viewers=m["viewers"].toInt(-1);

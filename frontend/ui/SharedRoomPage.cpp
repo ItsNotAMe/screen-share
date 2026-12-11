@@ -1,4 +1,5 @@
 #include "SharedRoomPage.h"
+#include "RoomShareStill.h"
 #include "RoomAudienceMenu.h"
 #include "SessionSettingsDrawer.h"
 #include "SharedRoomPolicyEditor.h"
@@ -141,16 +142,18 @@ public:
     QElapsedTimer lastGpuAttempt;
     quint64 previewGeneration=0;
     bool gpuPending=false;
+    bool hasRoomStill=false;
     QTimer expiry;
     QPixmap poster;
     QPixmap fallback=uiIcon("display","#a1c1b3").pixmap(18,18);
     QIcon eye=uiIcon("eye","#edf7f1");
     int viewers=-1;
     void clearPreview() {
-        ++previewGeneration;expiry.stop(); sampled.invalidate();lastGpuAttempt.invalidate();poster={};update();
+        ++previewGeneration;expiry.stop(); sampled.invalidate();lastGpuAttempt.invalidate();hasRoomStill=false;poster={};update();
     }
+    void setStill(const QImage& image){clearPreview();hasRoomStill=!image.isNull();poster=QPixmap::fromImage(image);update();}
     void preview(const Nv12VideoFrame& frame) {
-        if (sampled.isValid() && sampled.elapsed()<4000) return;
+        if (hasRoomStill || (sampled.isValid() && sampled.elapsed()<4000)) return;
         if(frame.native){
             if(gpuPending || (lastGpuAttempt.isValid() && lastGpuAttempt.elapsed()<4000))return;
             auto native=std::dynamic_pointer_cast<const RetainedRoomGpuFrame>(frame.native);
@@ -357,6 +360,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     page->addWidget(bottom_);
     share_->setEnabled(false); invite_->setEnabled(false);
     connection_.changed = [this](const auto& roster){
+        previewSeats_.clear();for(const auto& m:roster.members)if(m.connected && m.previewSeat)previewSeats_.insert(m.previewSeat);
         roster_ = roster; static_cast<MemberName*>(title_)->setName(roster.name); title_->setToolTip(roster.name.toHtmlEscaped());
         if (notice_->property("reconnecting").toBool()) { notice_->hide(); notice_->setProperty("reconnecting",false); }
         if (viewer_) {
@@ -371,6 +375,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         WatchOnlyScreen();
     };
     connection_.reconnecting = [this] {
+        for(auto* widget:streamCards_)static_cast<ScreenCard*>(widget)->clearPreview();
         notice_->setProperty("reconnecting",true); notice_->setText("Reconnecting to the room…"); notice_->show(); Refresh();
     };
     connection_.ended = [this](Error error,const QString& notice){ End(error,notice); };
@@ -380,6 +385,12 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     request.roomId = QString::fromStdString(options.roomId); request.nickname = QString::fromStdString(options.nickname);
     request.name = QString::fromStdString(options.name); request.password = QString::fromStdString(options.password);
     request.viewerLimit = options.viewerLimit; request.visibility = options.publicRoom ? "public" : "unlisted";
+    connection_.previewReceived=[this](const QString& peer,const QString& stream,int w,int h,const QByteArray& rgb){
+        const auto* m=Member(peer);
+        auto* card=static_cast<ScreenCard*>(streamCards_.value(peer));
+        if(!ending_ && m && m->connected && m->live && card && card->stream==stream && m->stream==stream)
+            card->setStill(w?QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,3*w,QImage::Format_RGB888).copy():QImage{});
+    };
     connection_.Start(std::move(request)); defaults_.room.password.clear();
 }
 const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& id) const {
@@ -453,7 +464,7 @@ void SharedRoomPage::Refresh() {
             streamCards_.insert(m.id,card); screens_->insertWidget(self?1:screens_->count()-1,card);
             connect(card,&QPushButton::clicked,this,[this,id=m.id,card]{SelectScreen(id,card->stream);});
         }
-        if (card->stream!=m.stream || (away && (card->sampled.isValid() || card->gpuPending))) { card->stream=m.stream; card->clearPreview(); }
+        if (card->stream!=m.stream || (away && (card->hasRoomStill || card->sampled.isValid() || card->gpuPending))) { card->stream=m.stream; card->clearPreview(); }
         const auto action=self ? QStringLiteral("Preview your screen") : (current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
         card->setText(self ? QStringLiteral("You") : display);card->setChecked(current);
         if(card->viewers!=m.viewers) {card->viewers=m.viewers;card->update();}
@@ -592,7 +603,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
             auto* card=static_cast<ScreenCard*>(streamCards_.value(owner));
             const bool interrupted=status.phase==v2::RoomPhase::Reconnecting || status.phase==v2::RoomPhase::Failed ||
                 (state && *state!=media::HostShareState::Live);
-            if (interrupted && card && card->stream==stream && (card->sampled.isValid() || card->gpuPending)) card->clearPreview();
+            if (interrupted && card && card->stream==stream && (card->sampled.isValid() || card->gpuPending) && !card->hasRoomStill) card->clearPreview();
         };
         panel->session().frameReady=[this,present,sampleAllowed,owner,stream](auto frame) {
             if (*sampleAllowed && !ending_ && !fullscreen_) {
@@ -629,11 +640,29 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
         };
         auto update = instance->session().statusChanged;
         auto* localPreview=instance->findChild<QLabel*>("HostSourcePreview");
-        instance->session().statusChanged = [this,instance,update,localPreview,sourceRevision=uint64_t{},revision=uint64_t{},known=false](const auto& status) mutable {
+        auto still=std::make_shared<RoomStillPublisher>();
+        instance->session().statusChanged = [this,instance,update,localPreview,still,stream,sourceRevision=uint64_t{},revision=uint64_t{},known=false](const auto& status) mutable {
             if (update) update(status);
+            const auto* self=Member(connection_.self());
+            if(enumerate_ && !ending_ && self && self->previewSeat){
+                using State=media::HostMediaState;
+                const auto state=status.stream.capture.state;
+                const bool available=connection_.Ready() && self->live && self->stream==stream && instance->isEnabled() &&
+                    status.phase==v2::RoomPhase::Active && !status.stream.preferences.videoPaused && !instance->session().capturePending() &&
+                    (state==State::WaitingForViewers || state==State::Running || state==State::Idle || state==State::Starting);
+                still->update(available,status.capture.revision,status.capture.selected,self->previewSeat,self->previewPublication,previewSeats_,
+                    [this,&stream,self](const QImage& image,QList<qint64> recipients){
+                        if(recipients.removeAll(self->previewSeat))
+                            if(auto* card=static_cast<ScreenCard*>(streamCards_.value(self->id)))card->setStill(image);
+                        if(recipients.isEmpty())return;
+                        const auto rgb=image.convertToFormat(QImage::Format_RGB888);QByteArray bytes;
+                        for(int y=0;y<rgb.height();++y)bytes.append(reinterpret_cast<const char*>(rgb.constScanLine(y)),3*rgb.width());
+                        connection_.SendPreview(stream,rgb.width(),rgb.height(),bytes,recipients);
+                    });
+            }
             if(auto* card=static_cast<ScreenCard*>(streamCards_.value(connection_.self()))) {
                 if(sourceRevision!=status.capture.revision){sourceRevision=status.capture.revision;card->clearPreview();}
-                else if(localPreview && localPreview->isVisible() && (!card->sampled.isValid() || card->sampled.elapsed()>=4000)){
+                else if(self && !self->previewSeat && localPreview && localPreview->isVisible() && (!card->sampled.isValid() || card->sampled.elapsed()>=4000)){
                     const auto frame=localPreview->pixmap();
                     if(frame.width()>80){card->poster=frame.scaled(112,68,Qt::KeepAspectRatio,Qt::SmoothTransformation);card->sampled.start();card->expiry.start(20000);card->update();}
                 }

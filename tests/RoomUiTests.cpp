@@ -2962,7 +2962,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         };
         bool enumerate=false;
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
-        enumerate=name=="Blair"; // Exercise the Windows source picker against a separate, owned test window.
+        enumerate=name=="Blair" || name=="Alice"; // Exercise the Windows source picker against a separate, owned test window.
 #endif
         auto window = std::make_unique<RoomApplication>(origin,createRuntime,true,path,enumerate);
         window->show(); return window;
@@ -3165,14 +3165,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     // A decoded poster fills the icon; the outlined monitor fallback has
     // transparent corners. Check the actual artwork exposed by the switcher.
     auto* artworkMenu=button(*casey,"roomScreenPicker")->menu();
-    Wait([&]{
+    auto hasArtwork=[](QMenu* artworkMenu,const QString& id){
         QMetaObject::invokeMethod(artworkMenu,"aboutToShow",Qt::DirectConnection);
-        for(auto* option:artworkMenu->actions())if(option->data()==a){
+        for(auto* option:artworkMenu->actions())if(option->data()==id){
             const auto icon=option->icon().pixmap(64,64).toImage();
             return !icon.isNull() && icon.pixelColor(0,0).alpha()==255;
         }
         return false;
-    });
+    };
+    Wait([&]{return hasArtwork(artworkMenu,a);});
     auto* audienceButton=button(*alice,"roomAudience");auto* audienceMenu=audienceButton->findChild<QMenu*>();
     alignedPair(audienceButton,4);
     audienceButton->click();
@@ -3197,6 +3198,32 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     const auto b=publish(*blair);
     Wait([&]{return casey->window().findChildren<QPushButton*>("watchMember").size()==2;});
     Check(!media(*casey,false)); // Multiple remote sources require a choice.
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    // Casey has never watched Blair, who is watching Alice. Neither pane
+    // displays Blair's local preview. Both cards must still have artwork.
+    Wait([&]{return hasArtwork(artworkMenu,b);});
+    auto roomStill=[&]{
+        QMetaObject::invokeMethod(artworkMenu,"aboutToShow",Qt::DirectConnection);
+        for(auto* action:artworkMenu->actions())if(action->data()==b){
+            const auto sizes=action->icon().availableSizes();
+            if(!sizes.isEmpty() && sizes.front().width()<=96 && sizes.front().height()<=64)
+                return action->icon().pixmap(sizes.front()).toImage();
+        }
+        return QImage{};
+    };
+    const auto originalStill=roomStill();Check(!originalStill.isNull());
+    Check(!media(*casey,false));
+    {
+        auto late=app("Late viewer");
+        Wait([&]{return late->browser()->supportsSharedRooms();});
+        late->browser()->OpenJoin(id);button(*late,"joinV2Room")->click();
+        Wait([&]{return button(*late,"roomScreenPicker") && late->window().findChildren<QPushButton*>("watchMember").size()==2;});
+        auto* menu=button(*late,"roomScreenPicker")->menu();
+        Wait([&]{return hasArtwork(menu,a) && hasArtwork(menu,b);});
+        Check(!media(*late,false));
+        button(*late,"leaveSharedRoom")->click();Wait([&]{return !late->browser()->inRoom();});
+    }
+#endif
     auto selectOwn=[&](RoomApplication& app){
         auto* compact=button(app,"roomScreenPicker");
         QPushButton* own=nullptr;
@@ -3451,6 +3478,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
 #endif
     Wait([&]{const auto capture=outgoing->session().status().capture;return !outgoing->session().capturePending() &&
         capture.revision==original.capture.revision+1 && capture.selected.window==replacement.window;});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Wait([&]{auto updated=roomStill();return !updated.isNull() && updated!=originalStill;});
+#endif
     Wait([&]{return !outgoing->session().audioPending() && (outgoing->session().status().audio.selected.kind!=AudioKind::None)==initiallyOn;});
     Check(media(*blair,true)==outgoing && media(*casey,false)==observer && media(*blair,false)==incoming && incoming->isVisible() &&
         outgoing->session().status().roomId==original.roomId && outgoing->session().status().activePeers==original.activePeers);

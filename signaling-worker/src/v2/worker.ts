@@ -116,6 +116,8 @@ export default {
       const headers = new Headers();
       if (events) { headers.set('Upgrade', 'websocket'); headers.set('Authorization', request.headers.get('Authorization') ?? ''); }
       else headers.set('Content-Type', 'application/json');
+      if (shared && match?.[2] === 'events' && request.headers.get('X-ScreenShare-Previews') === '1')
+        headers.set('X-ScreenShare-Previews','1');
       // Consume and bound incoming bodies before acquiring the room input gate.
       const admission = join ? await readAdmission(request, false) : undefined;
       return await namespace.get(namespace.idFromName(match![1])).fetch(new Request(`https://internal/${match![2]}`, {

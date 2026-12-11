@@ -7,7 +7,7 @@ import { authorizeSignal, type SignalSession } from '../v2/signaling';
 import type { RoomEnv } from '../v2/room';
 
 type Lane = 'room' | 'publish' | 'watch';
-type Binding = { serial: number; stream: string; publisher: string };
+type Binding = { serial: number; stream: string; publisher: string; previews?: boolean };
 type Member = {
   id: string; name: string; hash: string; expires: number; entered: boolean;
   room?: Binding; publish?: Binding; watch?: Binding; resumeUntil?: number;
@@ -98,7 +98,8 @@ export class SharedRoom {
   }
   private roster(s: State) {
     const members = s.members.filter(m => m.entered).map(m => ({ id: m.id, name: m.name,
-      connected: !!this.socket(m, 'room'), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish'), viewers: 0 }));
+      connected: !!this.socket(m, 'room'), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish'), viewers: 0,
+      previewSeat: m.room?.previews ? m.room.serial : 0, previewPublication: m.publish?.serial ?? 0 }));
     // Share only totals across the room. Viewer identities are already sent privately to their publisher.
     const publishers = new Map(members.map(m => [m.id, m]));
     for (const watcher of s.members) {
@@ -215,6 +216,7 @@ export class SharedRoom {
       const old = this.socket(m, lane);
       const pair = new WebSocketPair();
       m[lane] = { serial: ++s.revision, publisher, stream };
+      if (lane === 'room') m.room!.previews=request.headers.get('X-ScreenShare-Previews')==='1';
       this.ctx.acceptWebSocket(pair[1], [lane + ':' + m.id]);
       pair[1].serializeAttachment({ id: m.id, lane, serial: s.revision, opened: Date.now() } satisfies Attachment);
       if (old) close(old, 'replaced');
@@ -245,6 +247,21 @@ export class SharedRoom {
       if (a.lane === 'room') {
         let command;
         try { command = JSON.parse(raw); } catch { close(ws, 'invalid_command'); return; }
+        if (command?.type === 'preview' && m.room?.previews) {
+          // Room-only, transient stills. Sender identity and destination sockets
+          // come from current bindings. No image enters storage or the directory.
+          if (!m.publish || m.publish.stream !== command.stream || !this.socket(m,'publish')) return;
+          const {width:w,height:h,rgb,seats}=command;
+          if (!Number.isInteger(w) || !Number.isInteger(h) || w<0 || h<0 || w>96 || h>64 ||
+              (!w)!==(!h) || typeof rgb!=='string' || rgb.length!==4*w*h || !/^[A-Za-z0-9+/]*$/.test(rgb) ||
+              !Array.isArray(seats) || seats.length>64 || !seats.every(Number.isSafeInteger)) return;
+          const to=new Set(seats);
+          for(const other of s.members) if(other!==m && other.room?.previews && to.has(other.room.serial)){
+            const dest=this.socket(other,'room');
+            if(dest)send(dest,{v:3,type:'preview',peer:m.id,stream:m.publish.stream,width:w,height:h,rgb});
+          }
+          return;
+        }
         if (command?.type === 'leave' && Object.keys(command).length === 1) await this.remove(s, m, 'host_left');
         else if (command?.type === 'remove' && Object.keys(command).length === 2 && m.id === s.moderator && command.peer !== m.id) {
           const target = s.members.find(other => other.id === command.peer);

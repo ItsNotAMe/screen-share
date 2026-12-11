@@ -36,8 +36,9 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
     const deadline = Date.now()+4500;
     while (!await predicate()) { if (Date.now()>deadline) throw new Error('Missing room transition: '+predicate); await new Promise(r=>setTimeout(r,10)); }
   };
-  const open = async (who,route='events') => {
-    const res = await request(path+'/'+route,undefined,auth(who)); assert.equal(res.status,101);
+  const open = async (who,route='events',previews=true) => {
+    const res = await request(path+'/'+route,undefined,{...auth(who),
+      ...(route==='events' && previews ? {'X-ScreenShare-Previews':'1'} : {})}); assert.equal(res.status,101);
     const socket=res.webSocket, events=[];
     socket.addEventListener('message',e=>events.push(JSON.parse(e.data))); socket.accept();
     t.after(()=>{try{socket.close();}catch{}});
@@ -57,7 +58,7 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
     assert.deepEqual(await listed('v2'),[classic.roomId]);
   }
   assert.equal((await join('B','wrong')).status,403);
-  const b=await (await join('Blair')).json(), br=await open(b);
+  const b=await (await join('Blair')).json(), br=await open(b,'events',false);
   const c=await (await join('Casey')).json(), cr=await open(c);
   const settings = {type:'settings',name:'Friday games',public:true,limit:3,revision:1};
   cr.send(settings);
@@ -80,6 +81,16 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
   const viewers=(id)=>cr.last().members.find(m=>m.id===id)?.viewers;
   assert.equal(viewers(a.peerId),0);assert.equal(viewers(b.peerId),0);
   assert.equal(ap.last().payload.members.length,1);
+  const seats=cr.last().members;
+  assert.equal(seats.find(m=>m.id===b.peerId).previewSeat,0);
+  const still={type:'preview',stream:aId,width:2,height:1,rgb:'AAAA////',seats:seats.map(m=>m.previewSeat)};
+  ar.send(still);await wait(()=>cr.events.some(e=>e.type==='preview' && e.peer===a.peerId && e.rgb===still.rgb));
+  assert.ok(!br.events.some(e=>e.type==='preview'));
+  assert.equal(ap.last().payload.members.length,1);
+  cr.send({...still,rgb:'////////'}); // A non-publisher cannot supply a thumbnail.
+  cr.send({type:'rename',name:'Casey'});
+  await wait(()=>cr.last().type==='room');
+  assert.ok(!ar.events.some(e=>e.type==='preview' && e.rgb==='////////'));
   const bw=await open(b,aMedia), cw=await open(c,aMedia);
   await wait(()=>ap.last().payload.members.length===3);
   await wait(()=>viewers(a.peerId)===2 && viewers(b.peerId)===0);

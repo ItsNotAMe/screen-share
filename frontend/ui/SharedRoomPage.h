@@ -46,6 +46,7 @@ private:
     RoomProfile* profile_;
     Connection connection_;
     Connection::Roster roster_;
+    QSet<qint64> previewSeats_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
     QSet<QString> skippedStreams_;
     std::optional<screenshare::media::CaptureSelection> captureAfterMute_;

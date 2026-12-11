@@ -33,6 +33,14 @@ the publisher identity in the media roster. Media and remote input use the
 existing encrypted WebRTC transports. The signaling service remains trusted
 for participant identity and exchanging WebRTC fingerprints.
 
+Updated clients opt in to still previews on the room socket with
+`X-ScreenShare-Previews: 1`. The publisher keeps one image of its current source
+in memory and sends it to each new or reconnected participant. Images use bounded
+RGB pixels (at most 96 × 64). The service can read these stills. It forwards them
+only from the current publisher to opted-in room connections, without storing
+pixels or including them in directory listings. Preview delivery creates no media
+subscription or input permission.
+
 Stream switches tear down old input grants. Moderator status grants no mouse,
 keyboard or controller permission. Removing a member retires both media roles
 and their token. A room socket may reconnect for 90 seconds. A dropped publisher

@@ -151,9 +151,9 @@ Select the checked tile to stop. The room respects that choice while those
 same streams remain available. When the tiles no longer fit, a single screen picker takes
 their place. **Copy invite link** is on the right.
 
-While sharing, the first tile becomes **Your screen**. Select it to see your
-preview and control requests. Its arrow opens **Change shared screen…** and
-**Stop sharing**. Choose another window or display and select **Switch** to
+While sharing, select **Your screen** to edit the source or audio. The square
+button beside it stops sharing. Select the **You** tile to view your own screen.
+Choose another window or display and select **Save changes** to
 replace your outgoing source while everyone stays connected. Cancelling keeps
 your source and its input permissions. Switching requires fresh input grants.
 You can keep watching someone else throughout. The bottom settings gear shows
@@ -165,9 +165,12 @@ Use the chevron beside the online count to show or hide the member list. **Live*
 under a name means that person is sharing a screen. The list stays open or
 closed as you resize the window or switch streams.
 
-Tiles use a recent frame when one is available locally. An unopened
-screen or a hardware-only frame shows a monitor icon. The switcher does not
-download extra streams for thumbnails.
+Each tile shows a still of the shared window or display, including shares you
+haven’t watched. Switching the shared source replaces its still. The room service
+relays the small image to connected members, including people who join later.
+Receiving it does not start playback or add you to the viewer count. A monitor
+icon appears until an image is available. Older publishers may only show a
+preview after you watch them.
 
 The eye on each stream shows how many room members are watching. Select
 the eye count on **Your screen** to see their names, including while you watch
