@@ -12,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const executable = resolve(process.argv[2] ?? '');
 const fault = process.argv[5] ?? '';
+const preview = fault === 'shared-room-preview';
 const impairment = process.argv[4] === 'network-impairment';
 if (impairment ? !['collapse', 'loss2', 'loss5', 'reorder', 'duplicate', 'processes'].includes(fault) :
-    fault && !['shared-rooms', 'shared-rooms-capture', 'viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'fullscreen-escape', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
+    fault && !preview && !['shared-rooms', 'shared-rooms-capture', 'viewer-removal', 'mutation-ack-delay', 'controllers', 'desktop-input', 'fullscreen-escape', 'native-resolution', 'source-switch', 'delayed-viewer', 'socket-reconnect'].includes(fault)) throw new Error('Unknown native service scenario');
 if (!process.argv[2] || !process.argv[3]) throw new Error('Usage: node run-native-service.mjs <RoomServiceTests.exe> <artifact-root>');
 const artifact = join(resolve(process.argv[3]), 'native-service-' + randomUUID());
 await mkdir(artifact, { recursive: true });
@@ -81,25 +82,27 @@ try {
   ` }, bundle: true, write: false, format: 'esm', target: 'es2022' });
   report.workerBundleSha256 = createHash('sha256').update(bundle.outputFiles[0].text).digest('hex');
   mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, host: '127.0.0.1', port: 0, compatibilityDate: '2026-05-21', durableObjects: {
-    ...(['shared-rooms','shared-rooms-capture'].includes(fault) ? { SHARED_ROOMS: { className:'SharedRoom', useSQLite:true } } : {}),
+    ...(preview || ['shared-rooms','shared-rooms-capture'].includes(fault) ? { SHARED_ROOMS: { className:'SharedRoom', useSQLite:true } } : {}),
     V2_ROOMS: { className: 'V2Room', useSQLite: true }, V2_CONTROL: { className: 'V2Control', useSQLite: true }, V2_DIRECTORY: { className: 'V2Directory', useSQLite: true } } });
   const origin = (await mf.ready).origin;
   const extra = process.argv.slice(6);
   if (extra.some(value => !impairment || fault === 'processes' || !['--fast-audio-experiment', '--event-logs'].includes(value)) || new Set(extra).size !== extra.length)
     throw new Error('Unknown or duplicate impairment option');
   const nativeExtra = extra.flatMap(value => value === '--event-logs' ? [value, join(artifact, 'rtc-events')] : [value]);
-  child = spawn(executable, [origin, ...(fault ? [fault] : []), ...nativeExtra], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (preview) console.log(`For a second participant on this PC, run in PowerShell:\n& "${executable}" "${origin}" shared-room-preview`);
+  child = spawn(executable, [origin, ...(fault ? [fault] : []), ...nativeExtra], { windowsHide: !preview, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (preview) child.stdout.pipe(process.stdout);
   child.stdout.on('data', chunk => { stdout += chunk.toString(); });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => {
     log += chunk.toString();
     if (impairment) appendFileSync(join(artifact, 'progress.log'), chunk);
     if (log.length > 1024 * 1024) { report.logLimitExceeded = true; child.kill(); }
   });
-  timer = setTimeout(() => { report.timedOut = true; child.kill(); }, impairment ? 90000 : 60000);
+  if (!preview) timer = setTimeout(() => { report.timedOut = true; child.kill(); }, impairment ? 90000 : 60000);
   report.exitCode = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
   clearTimeout(timer);
   report.passed = report.exitCode === 0 && !report.timedOut && !report.logLimitExceeded;
-  if (report.passed) report.metrics = JSON.parse(impairment ? stdout.trim() : log.trim());
+  if (report.passed && !preview) report.metrics = JSON.parse(impairment ? stdout.trim() : log.trim());
 } catch (error) { report.passed = false; report.error = error.message; }
 finally {
   clearTimeout(timer);
