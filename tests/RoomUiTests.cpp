@@ -3935,7 +3935,41 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{auto* choice=previewAudience->findChild<QToolButton*>("audienceCapability");
         return choice && choice->isVisible() && !choice->isEnabled() && choice->accessibleName().startsWith("Off");});
     previewAudience->findChild<QMenu*>()->hide();
-    confirmRemoval(*blair,"Casey",true); Wait([&]{return !casey->browser()->inRoom();});
+    // Blair watches Casey while both Casey and Alice watch and control Blair.
+    Check(publish(*blair)==b);
+    watch(*casey,b);
+    alice->browser()->OpenJoin(id);button(*alice,"joinV2Room")->click();watch(*alice,b);
+    audience(*blair,{"Alice","Casey"});tileCount(*alice,b,2);
+    auto hostInput=media(*blair,true)->session().input();
+    auto* otherVideo=media(*alice,false);
+    const auto other=otherVideo->session().status().peerId;
+    for(const auto& who:{other,rejoined}){
+        Wait([&]{auto s=stateFor(hostInput,who);return s && s->ready;});
+        Check(hostInput->Grant(who,screenshare::input::Gamepad));
+    }
+    const auto removedPort=media(*casey,false)->session().input(),otherPort=otherVideo->session().input();
+    auto granted=[&](auto port){auto s=stateFor(port,peer);return s && s->granted==screenshare::input::Gamepad;};
+    Wait([&]{return granted(removedPort) && granted(otherPort);});
+    const auto removedGrant=stateFor(removedPort,peer)->permission,otherGrant=stateFor(otherPort,peer)->permission;
+    const auto releases=blairPad->released.load();
+    drop(rejoined,"outage"); // Only the room roster is offline. Both media sessions are still active.
+    Wait([&]{return button(*blair,"toggleSharedRoomPeople")->text()=="2 online";});
+    audience(*blair,{"Alice","Casey"});
+    confirmRemoval(*blair,"Casey",true);
+    audience(*blair,{"Alice"});tileCount(*alice,b,1);
+    Wait([&]{return !media(*blair,false) && !stateFor(hostInput,rejoined) && blairPad->released>releases;});
+    for(auto* app:{blair.get(),alice.get()})
+        for(auto* tile:app->window().findChildren<QPushButton*>("watchMember"))Check(tile->property("peer")!=QString::fromStdString(rejoined));
+    Check(otherVideo==media(*alice,false));
+    const auto frameBefore=otherVideo->session().frameStatistics().received;
+    screenshare::input::Event press;press.kind=screenshare::input::Kind::Pad;press.buttons=0x2000;
+    Wait([&]{Check(otherPort->SubmitIfCurrent(peer,otherGrant,press));return blairPad->buttons==press.buttons &&
+        otherVideo->session().frameStatistics().received>=frameBefore+3;});
+    Wait([&]{return !casey->browser()->inRoom();});
+    Check(!media(*casey,true) && !media(*casey,false) && !removedPort->SubmitIfCurrent(peer,removedGrant,press));
+    Wait([&]{for(auto* label:casey->window().findChildren<QLabel*>("ToastText"))
+        if(label->isVisible() && label->text()=="You were removed from the room.")return true;return false;});
+    button(*alice,"leaveSharedRoom")->click();Wait([&]{return !alice->browser()->inRoom();});
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     replacementWindow.closeWriteChannel();Check(replacementWindow.waitForFinished(5000));

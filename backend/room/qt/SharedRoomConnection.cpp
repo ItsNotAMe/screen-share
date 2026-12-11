@@ -71,6 +71,9 @@ void SharedRoomConnection::Leave() {
     if (ready_ && socket_) socket_->sendTextMessage(QStringLiteral("{\"type\":\"leave\"}"));
     Finish(Error::Cancelled, {});
 }
+void SharedRoomConnection::RemovedByHost() {
+    Finish(Error::Closed, "You were removed from the room.");
+}
 void SharedRoomConnection::Remove(const QString& peer) {
     if (ready_ && peer != self())
         socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","remove"},{"peer",peer}}).toJson(QJsonDocument::Compact)));
@@ -106,7 +109,9 @@ void SharedRoomConnection::Receive(const QString& text) {
     }
     if (obj["type"] == "settings.conflict" && ready_) { if (policyConflict) policyConflict(); return; }
     if (obj["type"] == "closed") {
-        Finish(Error::Closed, obj["reason"] == "kicked" ? "You were removed from the room." : "The room has closed."); return;
+        if (obj["reason"] == "kicked") RemovedByHost();
+        else Finish(Error::Closed, "The room has closed.");
+        return;
     }
     Roster roster{obj["name"].toString(), obj["moderator"].toString()};
     roster.limit = obj["limit"].toInt(); roster.publicRoom = obj["public"].toBool();

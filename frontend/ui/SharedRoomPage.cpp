@@ -701,6 +701,8 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     };
     panel->session().finished = [this,publishing,previous,instance,stream](const auto& status){
         if (previous) previous(status);
+        // Both media sockets receive the membership removal even when the room roster is offline.
+        if (status.removedByHost) connection_.RemovedByHost();
         // A terminal subscription must not loop while the room still advertises it.
         // A healthy subscription we left to watch another screen remains eligible.
         if (!publishing && !ending_ && instance->isEnabled()) skippedStreams_.insert(stream);

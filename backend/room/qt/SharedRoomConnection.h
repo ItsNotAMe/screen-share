@@ -12,6 +12,7 @@ public:
     explicit SharedRoomConnection(bool loopback, QObject* parent = nullptr);
     void Start(RoomAdmission::Request);
     void Leave();
+    void RemovedByHost();
     void Remove(const QString& peer);
     void Rename(const QString&);
     void SendPreview(const QString& stream,int width,int height,const QByteArray& rgb,const QList<qint64>& seats);
