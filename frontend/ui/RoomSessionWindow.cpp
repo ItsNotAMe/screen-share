@@ -111,6 +111,7 @@ QString Phase(RoomPhase phase) {
 RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Factory factory, bool loopback, RoomProfile* profile,
     RoomGamepadControl::Devices devices, RoomGamepadControl::Read read, FramePresentationFactory presentation)
     : session_(nullptr, std::move(factory), loopback) {
+    localCapturePreviewEnabled_ = !loopback;
     setWindowTitle(config.room.host ? "ScreenShare — Share room" : "ScreenShare — Watch room");
     setStyleSheet(uiStyleSheet()); resize(960, 720);
     setObjectName("RoomSession"); setAttribute(Qt::WA_StyledBackground);
@@ -569,18 +570,26 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         gamepad_->layout()->removeWidget(widget);layout->addWidget(widget);
     }
     if(config.room.host) {
-        auto* sourceTitle=new QLabel("You’re sharing"); sourceTitle->setObjectName("SectionHeading"); primary->addWidget(sourceTitle);
+        // A shared room already provides the people list, audience and sharing toolbar.
+        QVBoxLayout* hostControls = primary;
+        if (config.room.sharedStream) {
+            primary->setContentsMargins(0,0,0,0);
+            controlsScroll->hide();
+            hostControls = new QVBoxLayout;
+            form->addRow(hostControls);
+        }
+        auto* sourceTitle=new QLabel("You’re sharing"); sourceTitle->setObjectName("SectionHeading"); hostControls->addWidget(sourceTitle);
         hostPreview_=new SourcePreviewLabel;hostPreview_->setObjectName("HostSourcePreview");hostPreview_->setAlignment(Qt::AlignCenter);
         hostPreview_->setMinimumHeight(80);hostPreview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
         hostPreview_->setPixmap(uiIcon("display").pixmap(80,80));primary->addWidget(hostPreview_,1);
         auto* previewActivity=new QTimer(this);previewActivity->setInterval(100);
-        connect(previewActivity,&QTimer::timeout,this,[this,loopback] {
+        connect(previewActivity,&QTimer::timeout,this,[this] {
             previewCaptureSize_.Update(hostPreview_->size(),hostPreview_->devicePixelRatioF());
-            const bool active=!loopback&&!closing_&&hostPreview_->isVisible()&&window()->isActiveWindow()&&!window()->isMinimized()&&!session_.status().stream.preferences.videoPaused&&session_.status().stream.capture.state!=HostMediaState::SourceUnavailable;
+            const bool active=localCapturePreviewEnabled_&&!closing_&&hostPreview_->isVisible()&&window()->isActiveWindow()&&!window()->isMinimized()&&!session_.status().stream.preferences.videoPaused&&session_.status().stream.capture.state!=HostMediaState::SourceUnavailable;
             if(active!=previewActive_){previewActive_=active;RefreshHostPreview();}
         });previewActivity->start();
-        auto* sourceSummary=new QLabel; sourceSummary->setObjectName("SessionSourceSummary"); sourceSummary->setWordWrap(true); primary->addWidget(sourceSummary);
-        auto* sourceActions=new QHBoxLayout;primary->addLayout(sourceActions);
+        auto* sourceSummary=new QLabel; sourceSummary->setObjectName("SessionSourceSummary"); sourceSummary->setWordWrap(true); hostControls->addWidget(sourceSummary);
+        auto* sourceActions=new QHBoxLayout;hostControls->addLayout(sourceActions);
         hostSourceActions_=sourceActions;
         auto* changeSource=new QPushButton("Change source"); changeSource->setObjectName("sessionChangeSource"); changeSource->setIcon(uiIcon("display")); sourceActions->addWidget(changeSource);
         changeSource->setVisible(!config.room.sharedStream);
@@ -608,13 +617,13 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if(current.kind==AudioKind::None)session_.switchAudio(*previousAudio);
             else {*previousAudio=current;AudioSelection muted;muted.kind=AudioKind::None;session_.switchAudio(muted);}
         });
-        auto* healthRow=new QHBoxLayout;healthRow->setSpacing(8);primary->addLayout(healthRow);
+        auto* healthRow=new QHBoxLayout;healthRow->setSpacing(8);hostControls->addLayout(healthRow);
         auto metric=[healthRow](const QString& title){auto* group=new QWidget;auto* column=new QVBoxLayout(group);column->setContentsMargins(0,0,0,0);auto* caption=new QLabel(title);caption->setObjectName("MetricCaption");column->addWidget(caption);auto* value=new QLabel("—");value->setObjectName("MetricValue");column->addWidget(value);healthRow->addWidget(group,1);return value;};
         auto* health=metric("Stream health");health->setObjectName("SessionHealth");
         auto* bitrate=metric("Actual bitrate");auto* rtt=metric("Network RTT");auto* sentFps=metric("Encoded FPS");healthRow->addWidget(detailsButton);
         hostRttMetric_=rtt->parentWidget();hostFpsMetric_=sentFps->parentWidget();
         auto previous=session_.statusChanged;
-        session_.statusChanged=[this,previous,sourceTitle,sourceSummary,health,bitrate,rtt,sentFps,controlsTitle,muteAudio,pauseVideo,loopback,shared=bool(config.room.sharedStream)](const auto& status) {
+        session_.statusChanged=[this,previous,sourceTitle,sourceSummary,health,bitrate,rtt,sentFps,controlsTitle,muteAudio,pauseVideo,shared=bool(config.room.sharedStream)](const auto& status) {
             previous(status);
             const bool pausePending=session_.settingsPending()||std::any_of(status.stream.peers.begin(),status.stream.peers.end(),[&](const auto& peer){return !peer.rejected&&peer.appliedRevision<status.stream.requestedRevision;});
             pauseVideo->setEnabled(status.phase==RoomPhase::Active&&!pausePending);
@@ -628,7 +637,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             muteAudio->setToolTip(audioMuted?"Audio is muted. New viewers will join without shared audio. Click to share audio.":
                 "Mute shared audio for current and future viewers.");
             const auto& selected=status.capture.selected;
-            if(!loopback && (!previewRevision_ || selected.kind!=previewSource_.kind || selected.display!=previewSource_.display || selected.window!=previewSource_.window)) {
+            if(localCapturePreviewEnabled_ && (!previewRevision_ || selected.kind!=previewSource_.kind || selected.display!=previewSource_.display || selected.window!=previewSource_.window)) {
                 previewSource_=selected;previewSourceSize_={};RefreshHostPreview();
             }
             const auto sourceName=status.capture.selected.kind==CaptureKind::Window ? QString("Sharing a window") : QString("Display %1").arg(status.capture.selected.display+1);

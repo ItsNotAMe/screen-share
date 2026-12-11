@@ -507,6 +507,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     config.room.sharedStream = connection_.Select(owner);
     auto& panel = publishing ? publisher_ : viewer_;
     panel = std::make_unique<RoomSessionWindow>(std::move(config),factory_,loopback_,profile_);
+    if (publishing && enumerate_) panel->enableLocalCapturePreview();
     panel->openingDetails=[this]{settingsDrawer_->dismiss(false);};
     if (!publishing) {
         watching_ = owner; watchStream_ = stream;

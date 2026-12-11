@@ -35,6 +35,7 @@ public:
     std::function<void()> openingDetails;
     void setSettingsOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
+    void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
     void revokeControl();
     void setProfileNickname(const QString&);
     std::function<void(const QString&)> profileNicknameResult;
@@ -107,6 +108,7 @@ private:
     screenshare::media::CaptureSelection previewSource_;
     uint64_t previewRevision_ = 0;
     bool previewActive_ = false;
+    bool localCapturePreviewEnabled_ = false;
     QWidget* sharedAudioSettings_ = nullptr;
     void RefreshHostPreview();
     void ConfirmViewerRemoval(const QString& peerId);

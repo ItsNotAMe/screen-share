@@ -3293,7 +3293,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     Wait([&]{return requestPad->property("controlState").toString()=="off";});
     Check(gameMouse->isChecked());
     button(*blair,"shareRoomScreen")->click();Check(media(*blair,true)->isVisible());
-    openSettings(*blair,{"Playback","Sharing"},"Sharing");closeSettings(*blair);
+    auto* ownScreen = media(*blair,true);
+    Check(ownScreen->findChild<QLabel*>("HostSourcePreview")->isVisible());
+    Check(!ownScreen->inputControls()->isVisible());
+    auto* sharingTabs = openSettings(*blair,{"Playback","Sharing"},"Sharing");
+    auto* pauseShare = sharingTabs->currentWidget()->findChild<QPushButton*>("pauseSharedVideo");
+    Check(pauseShare && pauseShare->isVisible());
+    closeSettings(*blair);
+    Check(!pauseShare->isVisible());
     auto* dock=casey->window().findChild<QWidget*>("roomActionBar");
     auto* full=button(*casey,"sessionFullscreen"); Check(dock->isAncestorOf(full));
     full->click(); Wait([&]{return !dock->isVisible();});
