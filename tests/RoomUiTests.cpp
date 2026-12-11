@@ -2935,6 +2935,18 @@ void NativeResolutionScenario(const std::string& origin) {
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }
 static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    {
+        auto gpu=std::make_shared<D3dVideoDevice>();
+        std::vector<uint8_t> pixels(320*180*3/2,128);
+        for(int y=0;y<180;++y)std::fill_n(pixels.begin()+y*320,160,64);
+        RetainedRoomGpuFrame frame(gpu->UploadNv12(320,180,pixels));
+        const auto poster=frame.thumbnail(112,62);
+        Check(poster && poster->width()==112 && poster->height()==62 &&
+            std::abs(int(poster->DataY()[10])-64)<=1 && std::abs(int(poster->DataY()[100])-128)<=1 &&
+            gpu->scalingCount()==1 && gpu->readbackCount()==1);
+    }
+#endif
     QTemporaryDir profiles;
     Check(profiles.isValid());
     auto app = [&](const QString& name) {
@@ -3150,6 +3162,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             return tile->accessibleDescription().endsWith(QString("%1 %2").arg(count).arg(count==1?"viewer":"viewers"));return false;});
     };
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
+    // A decoded poster fills the icon; the outlined monitor fallback has
+    // transparent corners. Check the actual artwork exposed by the switcher.
+    auto* artworkMenu=button(*casey,"roomScreenPicker")->menu();
+    Wait([&]{
+        QMetaObject::invokeMethod(artworkMenu,"aboutToShow",Qt::DirectConnection);
+        for(auto* option:artworkMenu->actions())if(option->data()==a){
+            const auto icon=option->icon().pixmap(64,64).toImage();
+            return !icon.isNull() && icon.pixelColor(0,0).alpha()==255;
+        }
+        return false;
+    });
     auto* audienceButton=button(*alice,"roomAudience");auto* audienceMenu=audienceButton->findChild<QMenu*>();
     alignedPair(audienceButton,4);
     audienceButton->click();
@@ -3275,6 +3298,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     QKeyEvent firstTab(QEvent::KeyPress,Qt::Key_Tab,Qt::NoModifier);QApplication::sendEvent(viewerMenu,&firstTab);
     auto* firstChoice=viewerMenu->findChild<QToolButton*>("selectMouseInput");
     Check(firstChoice && firstChoice->hasFocus() && firstChoice->property("popupTabFocus").toBool());
+    viewerMenu->hide();controls->click();Check(QApplication::focusWidget()==viewerMenu);
     auto* gameMouse=viewerMenu->findChild<QCheckBox*>("gameMouseMode");Check(gameMouse && gameMouse->isVisible() && gameMouse->isEnabled());
     // The exit chord must be readable before a first-time viewer enables Game mouse or has any input grant.
     Check(!gameMouse->isChecked());

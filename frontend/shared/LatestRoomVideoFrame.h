@@ -19,6 +19,12 @@ public:
         std::shared_ptr<std::atomic<uint64_t>> readbacks = {})
         : buffer_(std::move(buffer)), frame_(buffer_->RetainedNv12()), readbacks_(std::move(readbacks)) {}
     ID3D11Texture2D* texture() const override { return frame_.nv12Texture.Get(); }
+    // Optional room artwork. Only map the downscaled texture, keeping the
+    // full-size frame available to the presenter without a CPU readback.
+    webrtc::scoped_refptr<webrtc::NV12BufferInterface> thumbnail(int width,int height) const {
+        auto scaledBuffer=buffer_->Scale(width,height,0,0,width,height);
+        return scaledBuffer ? scaledBuffer->ToNv12() : nullptr;
+    }
     std::span<const uint8_t> pixels() const override {
         std::call_once(readback_, [&] {
             auto nv12 = buffer_->ToNv12();

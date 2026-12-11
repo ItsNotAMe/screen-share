@@ -24,6 +24,10 @@
 #include <QKeyEvent>
 #include <QStyleOptionButton>
 #include <QElapsedTimer>
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QThreadPool>
+#include "libyuv/convert_argb.h"
 
 using namespace screenshare;
 
@@ -134,18 +138,45 @@ public:
     static constexpr int Width=80, Height=44;
     QString stream;
     QElapsedTimer sampled;
+    QElapsedTimer lastGpuAttempt;
+    quint64 previewGeneration=0;
+    bool gpuPending=false;
     QTimer expiry;
     QPixmap poster;
     QPixmap fallback=uiIcon("display","#a1c1b3").pixmap(18,18);
     QIcon eye=uiIcon("eye","#edf7f1");
     int viewers=-1;
     void clearPreview() {
-        expiry.stop(); sampled.invalidate(); poster={}; update();
+        ++previewGeneration;expiry.stop(); sampled.invalidate();lastGpuAttempt.invalidate();poster={};update();
     }
     void preview(const Nv12VideoFrame& frame) {
-        // Only sample existing CPU pixels. A switcher must never start a
-        // subscription or read a full hardware texture back from the GPU.
-        if (frame.native || (sampled.isValid() && sampled.elapsed()<4000)) return;
+        if (sampled.isValid() && sampled.elapsed()<4000) return;
+        if(frame.native){
+            if(gpuPending || (lastGpuAttempt.isValid() && lastGpuAttempt.elapsed()<4000))return;
+            auto native=std::dynamic_pointer_cast<const RetainedRoomGpuFrame>(frame.native);
+            if(!native)return;
+            const QSize fit=QSize(frame.width,frame.height).scaled(112,68,Qt::KeepAspectRatio);
+            const QSize size(qMax(2,fit.width()&~1),qMax(2,fit.height()&~1));
+            auto* work=new QFutureWatcher<QImage>(this);
+            connect(work,&QFutureWatcher<QImage>::finished,this,[this,work,generation=previewGeneration]{
+                gpuPending=false;const auto image=work->result();work->deleteLater();
+                if(generation!=previewGeneration || image.isNull())return;
+                poster=QPixmap::fromImage(image);sampled.start();expiry.start(20000);update();
+            });
+            QPromise<QImage> result;work->setFuture(result.future());gpuPending=true;lastGpuAttempt.start();
+            QThreadPool::globalInstance()->start([native=std::move(native),size,result=std::move(result)]() mutable {
+                result.start();QImage image;
+                try{
+                    if(auto scaledBuffer=native->thumbnail(size.width(),size.height())){
+                        QImage pixels(size,QImage::Format_RGB32);
+                        if(!pixels.isNull() && !libyuv::NV12ToARGB(scaledBuffer->DataY(),scaledBuffer->StrideY(),scaledBuffer->DataUV(),scaledBuffer->StrideUV(),
+                            pixels.bits(),int(pixels.bytesPerLine()),size.width(),size.height()))image=std::move(pixels);
+                    }
+                }catch(...){ /* An optional thumbnail must not interrupt playback. */ }
+                result.addResult(std::move(image));result.finish();
+            });
+            return;
+        }
         const int w=frame.width,h=frame.height; const auto bytes=frame.pixels();
         if (w<2 || h<2 || w%2 || h%2 || qsizetype(bytes.size())<qsizetype(w)*h*3/2) return;
         const QSize size=QSize(w,h).scaled(112,68,Qt::KeepAspectRatio);
@@ -422,7 +453,7 @@ void SharedRoomPage::Refresh() {
             streamCards_.insert(m.id,card); screens_->insertWidget(self?1:screens_->count()-1,card);
             connect(card,&QPushButton::clicked,this,[this,id=m.id,card]{SelectScreen(id,card->stream);});
         }
-        if (card->stream!=m.stream || (away && card->sampled.isValid())) { card->stream=m.stream; card->clearPreview(); }
+        if (card->stream!=m.stream || (away && (card->sampled.isValid() || card->gpuPending))) { card->stream=m.stream; card->clearPreview(); }
         const auto action=self ? QStringLiteral("Preview your screen") : (current ? QStringLiteral("Stop watching ") : QStringLiteral("Watch "))+display;
         card->setText(self ? QStringLiteral("You") : display);card->setChecked(current);
         if(card->viewers!=m.viewers) {card->viewers=m.viewers;card->update();}
@@ -561,10 +592,10 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
             auto* card=static_cast<ScreenCard*>(streamCards_.value(owner));
             const bool interrupted=status.phase==v2::RoomPhase::Reconnecting || status.phase==v2::RoomPhase::Failed ||
                 (state && *state!=media::HostShareState::Live);
-            if (interrupted && card && card->stream==stream && card->sampled.isValid()) card->clearPreview();
+            if (interrupted && card && card->stream==stream && (card->sampled.isValid() || card->gpuPending)) card->clearPreview();
         };
         panel->session().frameReady=[this,present,sampleAllowed,owner,stream](auto frame) {
-            if (!frame.native && *sampleAllowed && !ending_ && !fullscreen_) {
+            if (*sampleAllowed && !ending_ && !fullscreen_) {
                 auto* card=static_cast<ScreenCard*>(streamCards_.value(owner));
                 const auto* member=Member(owner);
                 if (member && member->connected && member->live && card && card->stream==stream) card->preview(frame);
