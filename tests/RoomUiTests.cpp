@@ -3914,11 +3914,13 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     liveFrames();
 #endif
     // When the watched publication ends, return to the only other live share, even if watched before.
-    Check(blairInput->Grant(c,screenshare::input::Gamepad));
-    Wait([&]{auto state=stateFor(blairInput,c);return state && state->granted==screenshare::input::Gamepad;});
+    auto verifyStopRelease=holdPublishedInput(3);
     const auto aliceStream=media(*alice,true)->session().status().roomId;
     const auto previousFrames=incoming->session().frameStatistics().received;
     button(*blair,"stopSharedScreen")->click();
+    auto ended=stateFor(blairInput,c);
+    Check((!ended || (!ended->ready && !ended->granted)) && !blairInput->Grant(c,screenshare::input::Gamepad));
+    verifyStopRelease();
     Wait([&]{auto* fallback=media(*casey,false);return !media(*blair,true) && fallback &&
         fallback->session().status().roomId==aliceStream && fallback->session().frameStatistics().received>=3;});
     Check(media(*blair,false)==incoming && incoming->isVisible());

@@ -52,6 +52,8 @@ public:
 class Port {
 public:
     virtual ~Port() = default;
+    // End this publication immediately. Ignore on a viewing session.
+    virtual void EndHostInput() = 0;
     // Requests accumulate independently of already granted controls.
     virtual bool Request(const std::string&, uint8_t) = 0;
     virtual bool Grant(const std::string&, uint8_t) = 0;
@@ -87,6 +89,7 @@ public:
     // Runtime-owner only (not concurrent with another Close/destruction).
     // Invalidates immediately; joins the input owner and releases sinks.
     void Close();
+    void EndHostInput() override;
     bool Request(const std::string&, uint8_t) override;
     bool Grant(const std::string&, uint8_t) override;
     void Deny(const std::string&, uint8_t capabilities = 7) override;

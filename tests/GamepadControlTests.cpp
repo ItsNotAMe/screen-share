@@ -48,6 +48,7 @@ public:
 class TestPort final : public Port {
 public:
     std::atomic_bool granted{true};
+    void EndHostInput() override {} // Viewer-only poller fixture.
     std::atomic<unsigned> submitted{0}, revoked{0};
     std::atomic<uint64_t> permission{1};
     bool Request(const std::string&, uint8_t) override { return false; }

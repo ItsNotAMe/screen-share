@@ -83,6 +83,11 @@ struct Service::Impl {
             slot=std::move(m);
         } else p.outgoing.push_back(std::move(m));
     }
+    void Invalidate() {
+        if(closed)return;
+        closed=true;
+        for(auto& [id,p]:peers){Revoke(p,Reason::Disconnected,false);p.status.ready=false;}
+    }
     void Revoke(Peer& p, Reason reason, bool notify = true) {
         work=true; wake.notify_one();
         const bool had=p.status.granted!=0;
@@ -269,15 +274,14 @@ Service::Service(bool host,std::shared_ptr<Sink> sink) : impl_(std::make_unique<
 }
 Service::~Service() { Close(); }
 void Service::Close() {
-    { std::lock_guard lock(impl_->mutex);
-      if(!impl_->closed) {
-          impl_->closed=true;
-          for(auto& [id,p]:impl_->peers) { impl_->Revoke(p,Reason::Disconnected,false); p.status.ready=false; }
-      }
-    }
+    { std::lock_guard lock(impl_->mutex);impl_->Invalidate(); }
     impl_->worker.request_stop();
     impl_->wake.notify_one();
     if(impl_->worker.joinable())impl_->worker.join();
+}
+void Service::EndHostInput() {
+    std::lock_guard lock(impl_->mutex);
+    if(impl_->host)impl_->Invalidate();
 }
 void Service::Bind(const std::string& id,const std::string& connection,bool ready,bool selectiveRelease) {
     std::lock_guard lock(impl_->mutex);

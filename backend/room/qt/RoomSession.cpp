@@ -74,6 +74,7 @@ struct RoomSession::Impl {
         void BeginStop(RoomError error = RoomError::None) {
             if (stopping) return;
             stopping = true;
+            if(runtime)if(auto port=runtime->Input())port->EndHostInput();
             if (playbackReply) {
                 playbackReply->set_value({media::AudioUpdateError::Cancelled}); playbackReply.reset();
                 std::lock_guard lock(mutex); playbackQueued = false;
@@ -523,6 +524,7 @@ std::shared_future<void> RoomSession::Stop() {
     std::lock_guard lock(state->mutex);
     if (!state->stopQueued) {
         state->stopQueued = true;
+        if(state->inputPort)state->inputPort->EndHostInput();
         impl_->executor.Post([state] { state->BeginStop(); });
     }
     return state->stopped;
