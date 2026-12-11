@@ -75,7 +75,7 @@ public:
         status->setObjectName("memberActivity"); labels->addWidget(status);
         for (auto* item : {static_cast<QLabel*>(name),avatar,status}) item->setTextFormat(Qt::PlainText);
         options->setObjectName("memberOptions"); options->setIcon(uiIcon("more")); options->setFixedSize(32,32);
-        auto* menu=new QMenu(options); remove=menu->addAction(uiIcon("user-minus"),"Remove from room…");
+        auto* menu=new RoomMenu(options); remove=menu->addAction(uiIcon("user-minus"),"Remove from room…");
         remove->setObjectName("removeMember"); options->setMenu(menu); card->addWidget(options);
     }
 };
@@ -116,7 +116,8 @@ class AudienceButton final : public IconLabelButton {
 public:
     AudienceButton():IconLabelButton({},5,6) {
         setObjectName("roomAudience");setIcon(uiIcon("eye","#b8d9cb"));setIconSize({16,16});setFixedHeight(32);
-        access=new RoomAudienceMenu(this);setMenu(access);
+        access=new RoomAudienceMenu(this);
+        connect(this,&QPushButton::clicked,this,[this]{access->showAudience(this);});
         setViewers({},false);
     }
     RoomAudienceMenu* access;
@@ -268,7 +269,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
         if(viewer_ && viewer_->isEnabled() && viewer_.get()==stage_->currentWidget() && !ending_)
             viewer_->inputControls()->viewerMenu()->openAbove(inputChevron_);
     });
-    auto* choices=new QMenu(screenPicker_); screenPicker_->setMenu(choices); screenPicker_->hide();
+    auto* choices=new RoomMenu(screenPicker_); screenPicker_->setMenu(choices); screenPicker_->hide();
     connect(choices,&QMenu::aboutToShow,this,[this,choices]{
         choices->clear();
         for(const auto& m:roster_.members) if(auto* card=static_cast<ScreenCard*>(streamCards_.value(m.id))) {
@@ -652,7 +653,7 @@ void SharedRoomPage::MediaClosed(bool publishing) {
     auto& panel = publishing ? publisher_ : viewer_;
     if (!panel) return;
     if(!publishing){gameMouse_=panel->inputControls()->gameMouse();panel->inputControls()->viewerMenu()->hide();}
-    else audience_->menu()->hide();
+    else static_cast<AudienceButton*>(audience_)->access->hide();
     auto* tabs=settingsDrawer_->tabs;
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
     stage_->removeWidget(panel.get()); mediaActions_->removeWidget(panel->sharedActions()); panel.reset();

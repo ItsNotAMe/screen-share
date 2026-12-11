@@ -34,9 +34,14 @@ public:
         connect(deny_,&QPushButton::clicked,this,[this]{if(pressedPeer_==peer() && pressedDeny_==denyCap_)act(denyCap_,Action::Deny);});
         connect(list_,&QListWidget::currentRowChanged,this,[this]{refreshActions();});
         refresh_.setInterval(120);connect(&refresh_,&QTimer::timeout,this,[this]{refreshActions();});
-        connect(this,&QMenu::aboutToShow,this,[this]{if(list_->currentRow()<0 && known_ && !viewers_.isEmpty())list_->setCurrentRow(0);refreshActions();refresh_.start();});
+        connect(this,&QMenu::aboutToShow,this,[this]{refresh_.start();});
         connect(this,&QMenu::aboutToHide,&refresh_,&QTimer::stop);
         setContent(content);setViewers({},false);
+    }
+    void showAudience(QWidget* anchor){
+        if(!isVisible() && known_ && !viewers_.isEmpty() && list_->currentRow()<0)list_->setCurrentRow(0);
+        refreshActions();openAbove(anchor);
+        if(isVisible())list_->setFocus(Qt::PopupFocusReason);
     }
     void setViewers(Viewers viewers,bool known){
         if(list_->count() && viewers_==viewers && known_==known)return;
@@ -51,7 +56,7 @@ public:
         }
         if(!selected.isEmpty() && nameFor(selected).isEmpty())list_->setCurrentRow(-1);
         list_->setFixedHeight(int(std::min<qsizetype>(list_->count(),6))*26+4);
-        list_->setMinimumWidth(220);refreshActions();if(isVisible())adjustSize();
+        list_->setMinimumWidth(220);refreshActions();if(isVisible())updatePopupSize();
     }
     QString nameFor(const QString& id) const{
         for(const auto& v:viewers_)if(v.first==id)return v.second;return {};
@@ -65,8 +70,10 @@ private:
     void refreshActions(){
         auto* p=publisher?publisher():nullptr;const auto id=peer(),name=nameFor(id);
         const bool valid=p && known_ && !id.isEmpty() && !name.isEmpty();
-        actions_->setVisible(valid);label_->setVisible(valid);if(!valid){deny_->hide();return;}
-        label_->setText(name+"’s access");label_->setToolTip(name.toHtmlEscaped());
+        const bool hadActions=!actions_->isHidden(),hadDeny=!deny_->isHidden();
+        actions_->setVisible(valid);label_->setVisible(valid);
+        if(!valid){deny_->hide();if(isVisible() && (hadActions || hadDeny))updatePopupSize();return;}
+        label_->setText("Input access");label_->setAccessibleName("Input access for "+name);
         auto port=p->session().input();const auto states=port?port->Read():std::vector<screenshare::input::Status>{};
         const auto it=std::find_if(states.begin(),states.end(),[&](const auto& s){return s.peer==id.toStdString();});
         const bool ready=it!=states.end() && it->ready;
@@ -85,6 +92,7 @@ private:
         }
         if(denyIndex>=0){denyCap_=caps_[denyIndex];deny_->setText(QString("Deny %1 request").arg(names_[denyIndex].toLower()));}
         deny_->setVisible(denyIndex>=0);
+        if(isVisible() && (!hadActions || hadDeny!=(!deny_->isHidden())))updatePopupSize();
     }
     QListWidget* list_;QWidget* actions_;QLabel* label_;QPushButton* deny_;
     const std::array<QString,3> names_{"Mouse","Keyboard","Controller"};

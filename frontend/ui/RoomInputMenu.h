@@ -1,7 +1,9 @@
 #pragma once
 #include <QApplication>
 #include <QKeyEvent>
-#include <QMenu>
+#include "RoomMenu.h"
+#include <QLayout>
+#include <QScreen>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -10,20 +12,36 @@
 #include <QWidgetAction>
 
 // Native popup above the dock, including above the native video surface.
-class RoomInputMenu : public QMenu {
+class RoomInputMenu : public RoomMenu {
 public:
-    explicit RoomInputMenu(QWidget* parent):QMenu(parent){setAttribute(Qt::WA_NoMouseReplay);setProperty("roomInputPopup",true);}
+    explicit RoomInputMenu(QWidget* parent):RoomMenu(parent){setAttribute(Qt::WA_NoMouseReplay);setProperty("roomInputPopup",true);}
     void setContent(QWidget* content){
         content->setObjectName("roomInputMenuBody");content->setAttribute(Qt::WA_StyledBackground);
+        content_=content;
         auto* item=new QWidgetAction(this);item->setDefaultWidget(content);addAction(item);
     }
     void openAbove(QWidget* anchor){
         if(isVisible()){hide();return;}
         if(!anchor || !anchor->isVisible())return;
-        anchor_=anchor;popup(anchor->mapToGlobal(QPoint(0,-sizeHint().height()-4)));
+        anchor_=anchor;updatePopupSize();popup(anchor->mapToGlobal(QPoint(0,-sizeHint().height()-4)));
+        updatePopupSize();
         if(auto* first=findChild<QToolButton*>();first && first->isEnabled())first->setFocus(Qt::PopupFocusReason);
     }
 protected:
+    void updatePopupSize(){
+        if(!content_)return;
+        content_->ensurePolished();content_->layout()->activate();
+        content_->setFixedSize(content_->layout()->sizeHint());
+        if(!isVisible())return;
+        const auto margins=contentsMargins();
+        resize(content_->size()+QSize(margins.left()+margins.right(),margins.top()+margins.bottom()));
+        if(!anchor_ || !anchor_->screen())return;
+        const auto area=anchor_->screen()->availableGeometry();
+        auto pos=anchor_->mapToGlobal(QPoint(0,-height()-4));
+        if(pos.y()<area.top())pos.setY(anchor_->mapToGlobal(QPoint(0,anchor_->height()+4)).y());
+        move(qBound(area.left(),pos.x(),qMax(area.left(),area.right()-width()+1)),
+             qBound(area.top(),pos.y(),qMax(area.top(),area.bottom()-height()+1)));
+    }
     void showEvent(QShowEvent* e) override{QMenu::showEvent(e);qApp->installEventFilter(this);}
     void hideEvent(QHideEvent* e) override{qApp->removeEventFilter(this);QMenu::hideEvent(e);}
     bool eventFilter(QObject* obj,QEvent* event) override{
@@ -54,6 +72,7 @@ protected:
         return QMenu::eventFilter(obj,event);
     }
     QPointer<QWidget> anchor_;
+    QWidget* content_=nullptr;
 };
 
 class RoomInputChoice final : public QToolButton {

@@ -451,7 +451,7 @@ void RoomGamepadControl::Tick() {
                         auto port=port_();if(!port)return;
                         for(const auto& state:port->Read()) if(state.peer==id.toStdString()) {
                             if(state.requested&cap) {
-                                auto* menu=new QMenu(button);menu->setObjectName("PeerRequestMenu");
+                                auto* menu=new RoomMenu(button);menu->setObjectName("PeerRequestMenu");
                                 const auto control=cap==input::Mouse?"mouse":cap==input::Keyboard?"keyboard":"controller";
                                 auto* allow=menu->addAction(QString("Allow %1").arg(control));allow->setObjectName("allowRequestedControl");
                                 auto* deny=menu->addAction(QString("Deny %1").arg(control));deny->setObjectName("denyRequestedControl");

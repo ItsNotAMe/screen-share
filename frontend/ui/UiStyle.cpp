@@ -341,11 +341,14 @@ QPushButton#PeerCapability:hover { background: #263c34; }
 QPushButton#PeerCapability[pendingRequest="true"] { background: #40351f; border-color: #d6ad59; }
 QPushButton#PeerCapability[pendingRequest="true"][requestPulse="true"] { background: #554423; border-color: #efc977; }
 QPushButton#PeerCapability[pendingRequest="true"]:hover { background: #655027; }
-QMenu#PeerRequestMenu { background: #191e1c; color: #edf5f2; border: 1px solid #3c4b45; padding: 5px; }
+QMenu#PeerRequestMenu { border-radius: 8px; background: #191e1c; color: #edf5f2; border: 1px solid #3c4b45; padding: 5px; }
 QMenu#PeerRequestMenu::item { padding: 9px 14px; border-radius: 4px; }
 QMenu#PeerRequestMenu::item:selected { background: #25584b; color: #c7fff2; }
-QMenu[roomInputPopup="true"], QWidget#roomInputMenuBody { background: #151d1a; color: #edf5f2; }
-QMenu[roomInputPopup="true"] { border: 1px solid #3c4b45; padding: 1px; }
+QMenu[roomMenu="true"] { background: #151d1a; color: #edf5f2; border: 1px solid #3c4b45; border-radius: 8px; padding: 4px; }
+QMenu[roomMenu="true"]::item { padding: 7px 14px; border-radius: 4px; }
+QMenu[roomMenu="true"]::item:selected { background: #254438; }
+QMenu[roomInputPopup="true"] { padding: 1px; }
+QWidget#roomInputMenuBody { background: transparent; color: #edf5f2; }
 QListWidget#roomAudienceNames { background: #151d1a; color: #edf5f2; border: none; }
 QListWidget#roomAudienceNames::item { padding: 2px 7px; border-radius: 4px; }
 QListWidget#roomAudienceNames::item:selected { background: #23463a; color: #b9f4dc; }
