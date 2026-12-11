@@ -27,7 +27,12 @@ public:
     bool Restrict(const std::string&,uint8_t) override;
     void Release(const std::string&) noexcept override;
 private:
-    struct Owner { uint8_t capabilities; uint64_t generation; std::unique_ptr<DesktopDevice> device; };
+    struct Owner {
+        uint8_t capabilities;
+        uint64_t generation, source;
+        bool window, padPaused;
+        std::unique_ptr<DesktopDevice> device;
+    };
     std::shared_ptr<DesktopTargetState> target_;
     std::shared_ptr<Sink> pads_;
     Factory factory_;

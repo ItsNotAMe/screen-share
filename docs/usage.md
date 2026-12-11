@@ -231,9 +231,9 @@ Focus loss releases held input and pauses forwarding without cancelling grants.
 Temporary input gaps neutralize held controls while keeping the host's grants;
 fresh updates resume control automatically. Disconnect and source changes still
 cancel grants. Keyboard
-control works for display and window sharing. Window mouse and keyboard input pauses
-while the shared window is not focused, releases held input, and resumes with the
-same permission when focus returns. See [controller support](controller-support.md).
+control works for display and window sharing. When a shared window loses focus,
+keyboard, mouse and controller input pause. Held input is released. Viewers keep
+their permissions when focus returns. See [controller support](controller-support.md).
 
 Hosts can choose the **Remove viewer** icon (a person with a minus) beside the
 mouse, keyboard and controller icons on a viewer's row, then confirm the name to

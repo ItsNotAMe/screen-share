@@ -2989,6 +2989,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     auto blairPad=std::make_shared<RecordingGamepadSink>();
     auto blairDesktop=std::make_shared<DesktopInputEvidence>();
     auto blairTarget=std::make_shared<screenshare::input::DesktopTargetState>();
+    blairTarget->Publish({1,0,0,0,0,320,180}); // Initial display for the recording input sink.
     auto app = [&](const QString& name) {
         const auto path = profiles.filePath(name + ".ini");
         RoomProfile profile(path); Check(profile.saveNickname(name));

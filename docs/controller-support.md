@@ -61,8 +61,8 @@ The viewer automatically detects a controller; a preferred device can be selecte
 in playback settings. Missing/unplugged devices send neutral state and retain
 permission, resuming when a device is available. Focus loss pauses forwarding and
 releases held input without cancelling permissions. Keyboard grants support display
-and window capture. For window capture, mouse and keyboard input pauses while the
-shared window is not focused; held input is released and permission is retained.
+and window capture. When a shared window loses focus, the host releases held keys
+and mouse buttons and sends a neutral controller state. Viewers keep their permissions.
 Returning focus resumes new input without replaying discarded events.
 Temporary capture-geometry staleness also releases held desktop input and blocks
 injection until fresh geometry returns, keeping ownership of the same source.

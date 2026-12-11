@@ -12,31 +12,42 @@ DesktopSink::DesktopSink(std::shared_ptr<DesktopTargetState> target,std::shared_
 }
 bool DesktopSink::Grant(const std::string& peer,uint8_t caps,int slot) {
     if(!caps || (caps&~7) || owners_.contains(peer))return false;
-    const auto target=target_->Read();std::unique_ptr<DesktopDevice> device;
-    if(caps&(Mouse|Keyboard)) {
-        if(!target.generation || ((caps&Mouse) && !target.target.mouseMapped && !target.target.window))return false;
+    const auto target=(caps&(Mouse|Keyboard))?target_->Read():target_->Identity();
+    if(!target.generation)return false;
+    std::unique_ptr<DesktopDevice> device;
+    if((caps&(Mouse|Keyboard)) || target.target.window) {
+        if((caps&Mouse) && !target.target.mouseMapped && !target.target.window)return false;
         for(const auto& [id,owner]:owners_)if(caps&owner.capabilities&(Mouse|Keyboard))return false;
         device=factory_(target.target,caps&3);
         if(!device || !device->Healthy())return false;
     }
     if((caps&Gamepad) && (!pads_ || !pads_->Grant(peer,Gamepad,slot)))return false;
-    owners_.emplace(peer,Owner{caps,target.generation,std::move(device)});return true;
+    owners_.emplace(peer,Owner{caps,target.generation,target.target.source,bool(target.target.window),false,std::move(device)});return true;
 }
 bool DesktopSink::Healthy(const std::string& peer) {
     const auto it=owners_.find(peer);if(it==owners_.end())return false;
-    const auto& owner=it->second;
-    const bool healthy=(!(owner.capabilities&Gamepad) || pads_->Healthy(peer)) &&
-        (!owner.device || (target_->Identity().generation==owner.generation && owner.device->Healthy()));
+    auto& owner=it->second;
+    const auto current=target_->Identity();
+    const bool healthy=current.generation && current.target.source==owner.source &&
+        (!(owner.capabilities&(Mouse|Keyboard)) || current.generation==owner.generation) &&
+        (!(owner.capabilities&Gamepad) || pads_->Healthy(peer)) && (!owner.device || owner.device->Healthy());
     // Release held input on focus loss or stale geometry, retaining identity and
     // ownership. Actual invalidation/generation changes still fail health.
-    if(healthy && owner.device && (!owner.device->Focused() || target_->Read().generation!=owner.generation))
-        owner.device->ReleaseHeldInput();
+    if(healthy && owner.device) {
+        const bool focused=owner.device->Focused();
+        if(!focused || ((owner.capabilities&(Mouse|Keyboard)) && target_->Read().generation!=owner.generation))
+            owner.device->ReleaseHeldInput();
+        if(owner.window && (owner.capabilities&Gamepad)) {
+            if(!focused && !owner.padPaused && !pads_->Pause(peer))return false;
+            owner.padPaused=!focused;
+        }
+    }
     return healthy;
 }
 bool DesktopSink::Apply(const std::string& peer,const Event& event) {
     const auto it=owners_.find(peer);if(it==owners_.end() || !Valid(event) || !Healthy(peer))return false;
     auto& owner=it->second;
-    if(event.kind==Kind::Pad)return (owner.capabilities&Gamepad) && pads_->Apply(peer,event);
+    if(event.kind==Kind::Pad)return (owner.capabilities&Gamepad) && (owner.padPaused || pads_->Apply(peer,event));
     const uint8_t required=event.kind==Kind::Key?Keyboard:Mouse;
     if(!owner.device || !(owner.capabilities&required) || event.sourceGeneration!=owner.generation)return false;
     if(!owner.device->Focused() || target_->Read().generation!=owner.generation) {
@@ -62,7 +73,7 @@ bool DesktopSink::Restrict(const std::string& peer,uint8_t caps) {
     auto& owner=it->second;
     if(!Pause(peer))return false;
     if(owner.device) {
-        if(caps&(Mouse|Keyboard)) {
+        if((caps&(Mouse|Keyboard)) || owner.window) {
             if(!owner.device->Restrict(caps&3))return false;
         } else {owner.device->Release();owner.device.reset();}
     }
@@ -127,7 +138,7 @@ public:
     }
     void Release() noexcept override {injector_.ReleaseAllInjectedInput();injector_.SetMouseMonitoringEnabled(false);}
     bool Restrict(uint8_t caps) override {
-        if(!caps || (caps&~caps_))return false;
+        if(caps&~caps_)return false; // Zero keeps only the window identity/focus check for a controller.
         injector_.ReleaseAllInjectedInput();injector_.SetMouseMonitoringEnabled(caps&Mouse);
         caps_=caps;return true;
     }

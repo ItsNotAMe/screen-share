@@ -241,6 +241,25 @@ void StaleCaptureKeepsOwnership() {
     state->Invalidate(target.source);Check(!sink.Healthy("viewer"));sink.Release("viewer");
     Check(evidence->released==1 && pads->released==1);
 }
+void WindowControllerFocus() {
+    auto state=std::make_shared<DesktopTargetState>();auto evidence=std::make_shared<Evidence>();
+    auto pads=std::make_shared<RecordingGamepadSink>();
+    DesktopSink sink(state,pads,[&](auto,uint8_t){return std::make_unique<Device>(evidence);});
+    Event pad;pad.kind=Kind::Pad;pad.buttons=0x1000;
+    Check(!sink.Grant("viewer",Gamepad,0));
+    for(int mode:{0,1,2}) {
+        state->Publish({12,123,42,0,0,640,360});
+        Check(sink.Grant("viewer",mode?7:Gamepad,0));
+        if(mode==2)Check(sink.Restrict("viewer",Gamepad));
+        Check(sink.Apply("viewer",pad) && pads->buttons==pad.buttons);
+        const auto pauses=pads->paused.load();
+        evidence->focused=false;Check(sink.Healthy("viewer") && !pads->buttons);
+        Check(sink.Apply("viewer",pad) && !pads->buttons && pads->paused==pauses+1);
+        evidence->focused=true;Check(sink.Apply("viewer",pad) && pads->buttons==pad.buttons);
+        state->Publish({13,456,42,0,0,640,360});Check(!sink.Apply("viewer",pad));
+        sink.Release("viewer");Check(!pads->buttons);
+    }
+}
 int main() {try {
     MouseMonitorDelayedStartup();
     MouseMonitorFullQueue();
@@ -253,6 +272,7 @@ int main() {try {
     MinimizedKeyboardGrant();
     WindowKeyboardWithoutMouseGeometry();
     StaleCaptureKeepsOwnership();
+    WindowControllerFocus();
     // Inspect Windows payloads without calling SendInput or changing local keys.
     for (const auto [key, scan] : {std::pair{VK_LEFT, 0x14b}, {VK_UP, 0x148},
             {VK_RIGHT, 0x14d}, {VK_DOWN, 0x150}, {VK_RCONTROL, 0x11d},
