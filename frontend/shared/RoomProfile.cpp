@@ -50,6 +50,15 @@ bool RoomProfile::saveNickname(const QString& value) {
     if (!canonical) return false;
     return saveValue("nickname", *canonical);
 }
+QRect RoomProfile::playerGeometry() const {
+    const auto area = settings_->value("player/geometry").toRect();
+    if (!area.isValid() || area.width()>32768 || area.height()>32768 ||
+        area.x() < -100000 || area.x()>100000 || area.y() < -100000 || area.y()>100000) return {};
+    return area;
+}
+bool RoomProfile::savePlayerGeometry(const QRect& area) {
+    return area.isValid() && saveValue("player/geometry",area);
+}
 QString RoomProfile::decoder() const {
     const auto value = settings_->value("decoder/v1").toString();
     return value == "software" ? value : QStringLiteral("auto");

@@ -339,6 +339,11 @@ void RoomGamepadControl::RespondToRequest(const QString& peer, uint8_t capabilit
     }
     Tick();
 }
+void RoomGamepadControl::SetViewingOnly(bool value) {
+    viewingOnly_ = value;
+    if(value) PauseInput();
+    Tick();
+}
 void RoomGamepadControl::SetVideoAvailable(bool available) {
     if(host_ || videoAllowed_==available)return;
     videoAllowed_=available;
@@ -414,6 +419,7 @@ bool RoomGamepadControl::eventFilter(QObject* watched, QEvent* event) {
             button->style()->unpolish(button);button->style()->polish(button);button->update();
         }
     }
+    if(viewingOnly_)return QWidget::eventFilter(watched,event);
     if(watched==window()) {
         if(event->type()==QEvent::WindowDeactivate || event->type()==QEvent::Hide)PauseInput();
         else if(event->type()==QEvent::WindowActivate)inputPaused_->store(false);
@@ -429,7 +435,7 @@ bool RoomGamepadControl::eventFilter(QObject* watched, QEvent* event) {
 }
 void RoomGamepadControl::Tick() {
     if(!host_) {
-        const bool available=videoAllowed_ && video_ && video_->hasFreshFrame();
+        const bool available=!viewingOnly_ && videoAllowed_ && video_ && video_->hasFreshFrame();
         if(videoAvailable_->exchange(available) && !available) {
             // Release held input before its old mapping is cleared. Preserve
             // focus/consent so fresh presentation can resume the same grant.

@@ -356,6 +356,9 @@ QPushButton#roomScreenPicker[joinedControls="true"] { border-top-right-radius: 0
 QPushButton#screenInputChevron { background: #1b342c; color: #bae4d4; border: 1px solid #578b77; border-left: 0; border-radius: 0; border-top-right-radius: 6px; border-bottom-right-radius: 6px; padding: 0; }
 QPushButton#screenInputChevron:hover, QPushButton#screenInputChevron[showKeyboardFocus="true"]:focus { background: #284c40; border-color: #87d9c4; }
 QWidget#roomActionBar { background: #121b18; border: 1px solid #2a3731; border-radius: 9px; }
+QWidget#roomActionBar QPushButton#sessionFullscreen { padding: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton#sessionPictureInPicture { padding: 0; border: 1px solid #345148; background: #1b332c; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#sessionPictureInPicture:hover, QPushButton#sessionPictureInPicture[showKeyboardFocus="true"]:focus { background: #295247; border-color: #6fbda9; }
 QLabel#roomHostBadge { background: #1a2c25; color: #9bd8ba; border: 1px solid #304b3c; border-radius: 5px; padding: 1px 5px; }
 QLabel#roomHostBadge { font-size: 9pt; }
 QPushButton#memberOptions { padding: 0; border-color: transparent; background: transparent; }

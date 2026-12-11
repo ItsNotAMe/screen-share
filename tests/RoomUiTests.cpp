@@ -1,5 +1,6 @@
 #include "QuietTestDesktop.h"
 #include "ui/RoomSessionWindow.h"
+#include "ui/PictureInPicture.h"
 #include "ui/RoomShareStill.h"
 #include "ui/SourcePickerDialog.h"
 #include "ui/SourcePreviewLabel.h"
@@ -826,6 +827,19 @@ void ControllerLagKeepsPermission() {
     room.stream.remoteShare.state=HostShareState::Live;buttons=3;controls->SetVideoAvailable(true);
     Wait([&]{return sink->buttons==2;}); // The old button is still physically held, the new one works.
     buttons=0;Wait([&]{return !sink->buttons;});buttons=1;Wait([&]{return sink->buttons==1;});
+    Check(viewer->Read().front().permission==epoch && sink->grants==1);
+    controls->SetViewingOnly(true);
+    Wait([&]{return !sink->buttons;});
+    // Dragging and clicking a floating video must not reactivate forwarding.
+    QMouseEvent press(QEvent::MouseButtonPress,QPointF(12,12),QPointF(12,12),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(video,&press);
+    buttons=4;
+    const auto until=std::chrono::steady_clock::now()+125ms;
+    Wait([&]{Check(!sink->buttons);return std::chrono::steady_clock::now()>=until;});
+    buttons=0;controls->SetViewingOnly(false);
+    QApplication::sendEvent(video,&press);
+    buttons=8;
+    Wait([&]{return sink->buttons==8;});
     Check(viewer->Read().front().permission==epoch && sink->grants==1);
     host->Revoke();Wait([&]{return !viewer->Read().front().granted && !grant->isChecked() && sink->released>0;});
 }
@@ -3109,6 +3123,102 @@ static void RoomStillPrivacy() {
     update({1,2,3,5,6},2);
     Check(delivered.size()==5 && delivered.value(6)==after);
 }
+static void PlayerWindowScenario() {
+    QTemporaryDir temp;
+    Check(temp.isValid());
+    const auto path=temp.filePath("profile.ini");
+    RoomProfile profile(path);
+    Check(profile.savePlayerGeometry({70000,50000,410,231}));
+    QWidget shell;
+    auto* stage=new QVBoxLayout(&shell);
+    auto* video=new VideoFrameWidget;
+    stage->addWidget(video);
+    auto* dock=new QHBoxLayout;
+    stage->addLayout(dock);
+    auto* mute=new QPushButton;
+    mute->setObjectName("sessionMute");mute->setIcon(uiIcon("volume"));
+    auto* volume=new QSlider(Qt::Horizontal);
+    volume->setObjectName("sessionVolume");volume->setValue(70);
+    dock->addWidget(mute);dock->addWidget(volume);
+    RoomGamepadControl input(false,[]{return std::shared_ptr<screenshare::input::Port>{};},
+        []{return RoomStatus{};},&shell,[]{return std::vector<screenshare::ViewerGamepadDevice>{};});
+    input.hide();
+    input.SetVideo(video);
+    shell.resize(640,400);shell.show();
+    PictureInPicture player(&profile,video,&input,stage,dock,mute,volume);
+    int stops=0;
+    player.stopWatching=[&]{++stops;};
+    player.open(&shell,"Alice");
+    auto* back=player.findChild<QPushButton*>("playerBack");
+    auto* pass=player.findChild<QPushButton*>("playerClickThrough");
+    auto* surface=video->findChild<QWidget*>("D3DVideoSurface");
+    Wait([&]{return player.isVisible() && shell.isMinimized() && back->isVisible();});
+    const auto work=player.screen()->availableGeometry();
+    Check(work.contains(player.geometry()) && !player.mask().isEmpty());
+    Check(player.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+    Check(!surface->mask().contains(back->geometry().center()));
+    Check(player.rect().contains(back->geometry()) && back->width()>85);
+    if(const auto dir=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");!dir.isEmpty())
+        Check(player.grab().save(QDir(dir).filePath("player.png")));
+    auto mouse=[&](QEvent::Type type,QPoint point,Qt::MouseButton button,Qt::MouseButtons buttons){
+        QMouseEvent event(type,QPointF(surface->mapFromGlobal(point)),QPointF(point),button,buttons,Qt::NoModifier);
+        QApplication::sendEvent(surface,&event);
+    };
+    auto drag=[&](QPoint point,QPoint delta){
+        mouse(QEvent::MouseButtonPress,point,Qt::LeftButton,Qt::LeftButton);
+        mouse(QEvent::MouseMove,point+delta,Qt::NoButton,Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease,point+delta,Qt::LeftButton,Qt::NoButton);
+    };
+    drag(player.geometry().center(),work.center()-player.geometry().center());
+    Check((player.geometry().center()-work.center()).manhattanLength()<=2);
+    const auto original=player.geometry();
+    drag(original.bottomRight()-QPoint(5,5),{-60,-30});
+    const auto resized=player.geometry();
+    Check(resized.width()==original.width()-60 && resized.height()==qRound(resized.width()*9./16));
+    mouse(QEvent::MouseButtonDblClick,resized.center(),Qt::LeftButton,Qt::LeftButton);
+    Wait([&]{return player.isFullScreen();});
+    QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+    QApplication::sendEvent(&player,&esc);
+    Wait([&]{return !player.isFullScreen() && player.geometry()==resized;});
+    back->click();
+    Check(!player.isVisible() && !shell.isMinimized() && video->window()==&shell && !stops);
+    Check(RoomProfile(path).playerGeometry()==resized);
+    QApplication::processEvents();
+    player.open(&shell,"Another very long nickname · 12345");
+    Check(player.geometry()==resized && player.findChild<QLabel*>("playerName")->geometry().right()<pass->x());
+    Wait([&]{return !back->isVisible();});
+    Check(player.isVisible() && shell.isMinimized());
+    Check(surface->mask().isEmpty());
+    mouse(QEvent::MouseMove,resized.center(),Qt::NoButton,Qt::NoButton);
+    Check(back->isVisible());
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    // Only the private desktop gets a native window or test shortcut.
+    Check(qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP"));
+    video->showVideoSurface();
+    auto hwnd=reinterpret_cast<HWND>(player.winId());
+    auto transparent=[&]{return (GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TRANSPARENT)!=0;};
+    auto hitsPlayer=[&]{
+        RECT r{};GetWindowRect(hwnd,&r);
+        return GetAncestor(WindowFromPoint({(r.left+r.right)/2,(r.top+r.bottom)/2}),GA_ROOT)==hwnd;
+    };
+    Check(hitsPlayer());
+    pass->click();Check(transparent() && !back->isVisible());
+    Check(!hitsPlayer());
+    SendMessageW(hwnd,WM_HOTKEY,0x5241,MAKELPARAM(MOD_CONTROL|MOD_ALT|MOD_SHIFT,'P'));
+    Check(!transparent() && back->isVisible() && hitsPlayer());
+    pass->click();Check(transparent());
+#endif
+    shell.showNormal();
+    Wait([&]{return !player.isVisible() && video->window()==&shell;});
+    Wait([&]{return !shell.isMinimized() && shell.isVisible();});
+    QApplication::processEvents();
+    player.open(&shell,"Alice");
+    Wait([&]{return player.isVisible() && shell.isMinimized() && back->isVisible();});
+    player.findChild<QPushButton*>("playerStop")->click();
+    Wait([&]{return stops==1;});
+    Check(!player.isVisible());
+    Wait([&]{return !shell.isMinimized();});
+}
 static void CheckFrameWakeup(QtRoomSession& viewer) {
     // Hold the UI thread across several decoded frames. Only one queued
     // callback should deliver the newest one, without running any Qt timers.
@@ -3537,6 +3647,43 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     if(qEnvironmentVariableIsSet("SCREENSHARE_MEASURE_FRAME_HANDOFF"))
         metrics["frameHandoff"]=MeasureFrameHandoff(media(*casey,false)->session());
     CheckFrameWakeup(media(*casey,false)->session());
+    {
+        // The same participant is sharing and watching. Moving their native
+        // video out must not open a second subscription or stop their share.
+        auto* panel=media(*blair,false);
+        auto* own=media(*blair,true);
+        auto* video=panel->findChild<QWidget*>("roomVideo");
+        auto* pop=button(*blair,"sessionPictureInPicture");
+        Check(pop && pop->isVisible() && video && own);
+        const auto peer=panel->session().status().peerId;
+        const auto frames=panel->session().frameStatistics().delivered;
+        pop->click();
+        auto* player=video->window();
+        Check(player->objectName()=="pictureInPicture" && player->isVisible() && blair->window().isMinimized());
+        Check(player->findChild<QLabel*>("playerName")->text()=="Alice");
+        auto* slider=player->findChild<QSlider*>("sessionVolume");
+        auto* mute=player->findChild<QPushButton*>("sessionMute");
+        Check(slider && mute && slider->isVisible() && mute->isVisible());
+        const auto level=slider->value();const auto muted=mute->isChecked();
+        slider->setValue(39);mute->click();
+        Wait([&]{const auto current=panel->session().status().playback.selected;
+            return current.volume==39 && current.muted!=muted && panel->session().frameStatistics().delivered>=frames+5;});
+        Check(media(*blair,true)==own && panel->session().status().peerId==peer);
+        audience(*alice,{"Blair","Casey"});
+        player->findChild<QPushButton*>("playerBack")->click();
+        Check(video->window()==&blair->window() && !blair->window().isMinimized() && !player->isVisible());
+        Check(slider->isVisible() && slider->value()==39 && mute->isChecked()!=muted);
+        slider->setValue(level);mute->click();
+        Wait([&]{const auto current=panel->session().status().playback.selected;
+            return current.volume==level && current.muted==muted;});
+        pop->click();
+        player->findChild<QPushButton*>("playerStop")->click();
+        Wait([&]{return !media(*blair,false);});
+        Check(media(*blair,true)==own && blair->browser()->inRoom());
+        audience(*alice,{"Casey"});
+        watch(*blair,a);
+        audience(*alice,{"Blair","Casey"});
+    }
     auto* watcherSettings=openSettings(*casey,{"Playback"},"Playback")->currentWidget();
     auto* watcherDetails=watcherSettings->findChild<QPushButton*>("sessionDetails");
     watcherDetails->click();Check(watcherSettings->findChild<QWidget*>("SharedStreamDetails")->isVisible());
@@ -3778,12 +3925,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{return surface->accessibleDescription()=="Reconnecting to stream…";});
         Check(!surface->hasFreshFrame() && !surface->gameMouseCaptured());
     };
+    button(*casey,"sessionPictureInPicture")->click();
+    auto* reconnectPlayer=surface->window();
+    Check(reconnectPlayer->objectName()=="pictureInPicture");
     drop(c,"watch");
     checkOutage();
     audience(*alice,{"Blair"});tileCount(*blair,a,1);
     audience(*alice,{"Blair","Casey"});tileCount(*blair,a,2);
     auto frames=caseyVideo->session().frameStatistics().received;
     Wait([&]{return caseyVideo->session().frameStatistics().received>=frames+5;});
+    Check(surface->window()==reconnectPlayer && reconnectPlayer->isVisible());
+    reconnectPlayer->findChild<QPushButton*>("playerBack")->click();
+    Check(surface->window()==&casey->window());
     grantCasey();
     drop(a.toStdString(),"publish");
     checkOutage(); // Casey's own subscription socket stays connected.
@@ -4009,7 +4162,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         for (auto* btn:dock->findChildren<QPushButton*>()) if (btn->isVisible()) {
             const QRect bounds(btn->mapTo(dock,QPoint()),btn->size()); Check(dock->rect().contains(bounds));
         }
-        for (auto name:{"sessionMute","sessionFullscreen","openSessionSettings","leaveSharedRoom"}) {
+        for (auto name:{"sessionMute","sessionPictureInPicture","sessionFullscreen","openSessionSettings","leaveSharedRoom"}) {
             auto* action=button(*casey,name);
             Check(action && action->isVisible() && action->text().isEmpty() && !action->icon().isNull() &&
                   action->size()==QSize(42,42) && !action->accessibleName().isEmpty() && !action->toolTip().isEmpty());
@@ -4440,6 +4593,10 @@ int main(int argc, char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs); // Deterministic file-picker interaction in UI proofs.
     QApplication application(argc, argv); application.setQuitOnLastWindowClosed(false);
     QApplication::setStyle("Fusion");
+    if(argc==2 && std::string(argv[1])=="--player-window") {
+        try { PlayerWindowScenario();std::cout<<"Player window passed\n";return 0; }
+        catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
+    }
     if(argc==2 && std::string(argv[1])=="--game-mouse-unlock") {
         try { GameMouseUnlockScenario();std::cout<<"Game mouse unlock and recapture passed\n";return 0; }
         catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

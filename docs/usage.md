@@ -180,6 +180,26 @@ the eye count on **Your screen** to see their names, including while you watch
 someone else. Previewing your own screen never adds you to its audience.
 Room members see totals. Only the sharer receives the viewer list for that stream.
 
+### Picture-in-picture
+
+While watching someone else's screen in a shared room, click the small inset
+rectangle beside **Fullscreen**. The room minimizes and the same video stays
+on top. Your own share continues. Remote input pauses while the player floats.
+
+Drag the video to move it or drag an edge or corner to resize it. ScreenShare
+remembers the floating size and position on this PC. Move the pointer over
+the video to show the volume controls. Double-click for fullscreen and press
+**Esc** to return to the player.
+
+The pointer button enables **Click-through** so clicks reach the app beneath
+the player. Press **Ctrl+Alt+Shift+P** to unlock it, or restore ScreenShare
+from the taskbar. Click-through starts off every time.
+
+Choose **Back to room** to keep watching in the room. **×** stops watching
+that stream and keeps you in the room.
+
+### Shared room controls
+
 While watching, click the [input controls chevron](design/08-shared-room-inputs.png) attached to the selected screen tile (or
 beside the screen picker in a narrow window). Choose **Mouse**, **Keyboard**,
 or **Controller** to request access. Select a pending input to cancel the

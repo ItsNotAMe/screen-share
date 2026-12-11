@@ -958,10 +958,10 @@ void VideoFrameWidget::setCornerRadius(int radius)
     updateCornerMask();
 }
 
-void VideoFrameWidget::setOverlayExclusion(const QRect& rect)
+void VideoFrameWidget::setOverlayExclusion(const QRegion& region)
 {
-    if (overlayExclusion_ == rect) return;
-    overlayExclusion_ = rect;
+    if (overlayExclusion_ == region) return;
+    overlayExclusion_ = region;
     updateCornerMask();
 }
 
@@ -979,7 +979,7 @@ void VideoFrameWidget::updateCornerMask()
     if (d3dSurface_) {
         if (!cornerRadius_ && overlayExclusion_.isEmpty())d3dSurface_->clearMask();
         else {
-            region -= QRegion(overlayExclusion_);
+            region -= overlayExclusion_;
             // An empty QWidget mask removes clipping instead of hiding it.
             d3dSurface_->setMask(region.isEmpty()?QRegion(-1,-1,1,1):region);
         }

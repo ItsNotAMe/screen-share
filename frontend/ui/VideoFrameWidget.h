@@ -46,7 +46,8 @@ public:
     void showVideoSurface();
     void setSmoothScaling(bool enabled);
     void setCornerRadius(int radius);
-    void setOverlayExclusion(const QRect& rect);
+    void setOverlayExclusion(const QRegion& region);
+    QSize videoSize() const { return {frameWidth_.load(), frameHeight_.load()}; }
     void setLowLatency(bool enabled);
     [[nodiscard]] std::uint64_t presentedFrameCount() const;
     [[nodiscard]] PresentationStats presentationStats() const;
@@ -84,7 +85,7 @@ private:
     void updateD3DTarget();
     void updateCornerMask();
     int cornerRadius_ = 0;
-    QRect overlayExclusion_;
+    QRegion overlayExclusion_;
     [[nodiscard]] bool mapToNormalized(const QPoint& pos, float& normX, float& normY) const;
     void emitMouseButton(QMouseEvent* event, bool pressed);
     void emitWheel(QWheelEvent* event);

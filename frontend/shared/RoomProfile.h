@@ -1,5 +1,6 @@
 #pragma once
 #include <QSettings>
+#include <QRect>
 #include <optional>
 #include <memory>
 #include "media/StreamPreferences.h"
@@ -16,6 +17,8 @@ public:
     struct Playback { int volume = 100; bool muted = false; };
     Playback playback() const;
     bool savePlayback(Playback);
+    QRect playerGeometry() const;
+    bool savePlayerGeometry(const QRect&);
     QString decoder() const;
     bool saveDecoder(const QString&);
     static std::optional<QString> normalizeNickname(const QString&);

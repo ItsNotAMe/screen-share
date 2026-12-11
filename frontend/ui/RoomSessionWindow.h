@@ -13,6 +13,7 @@ class QFileDialog;
 class QCheckBox;
 class QPushButton;
 class VideoFrameWidget;
+class PictureInPicture;
 class RoomProfile;
 class RoomGamepadControl;
 class QBoxLayout;
@@ -36,6 +37,8 @@ public:
     bool leaveSharedDetails(bool restoreFocus);
     void setVideoOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
+    void setWatchedName(const QString&);
+    std::function<void()> stopWatching;
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
     void revokeControl();
     void setProfileNickname(const QString&);
@@ -76,6 +79,8 @@ private:
     QCheckBox* bitrateLimit_;
     QPushButton *apply_, *stop_;
     VideoFrameWidget* video_;
+    std::unique_ptr<PictureInPicture> player_;
+    QString watchedName_;
     QPointer<QWidget> videoOverlay_;
     QLineEdit *nickname_, *name_;
     QLineEdit* roomLink_;

@@ -4,6 +4,7 @@
 #include "shared/RoomLink.h"
 #include "shared/RoomEntryError.h"
 #include "shared/RoomProfile.h"
+#include "ui/PictureInPicture.h"
 #include "ui/PeerDiagnosticsWidget.h"
 #include "ui/SessionDetailsWidget.h"
 #include "ui/SessionPopup.h"
@@ -523,6 +524,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     if (!config.room.host && config.preview) session_.frameReady = [this](screenshare::Nv12VideoFrame frame) {
         if(remoteVideoBlocked_)return;
         if(video_->setVideoFrame(std::move(frame)))gamepad_->SetVideoAvailable(true);
+        if(player_ && player_->isVisible())player_->syncVideoSize();
     };
     if (!config.room.host && config.preview) {
         auto* diagnostics = new QLabel(this); diagnostics->setObjectName("viewerPresentationDiagnostics");
@@ -950,7 +952,29 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         connect(playbackDevice_,&QComboBox::activated,this,queuePlayback);
         connect(playbackVolume_,&QSpinBox::valueChanged,this,[this,queuePlayback]{if(playbackVolume_->hasFocus())queuePlayback();});
         connect(playbackMuted_,&QCheckBox::clicked,this,queuePlayback);
-        auto* fullscreen=new QPushButton("Fullscreen"); fullscreen->setObjectName("sessionFullscreen");fullscreen->setIcon(uiIcon("fullscreen"));fullscreen->setFixedHeight(42);fullscreen->setIconSize(QSize(20,20));footer->addWidget(fullscreen);
+        auto* fullscreen=new QPushButton("Fullscreen"); fullscreen->setObjectName("sessionFullscreen");fullscreen->setIcon(uiIcon("fullscreen"));fullscreen->setFixedHeight(42);fullscreen->setIconSize(QSize(20,20));
+        if(config.room.sharedStream) {
+            auto* modes=new QHBoxLayout;
+            modes->setSpacing(0);
+            auto* pop=new QPushButton;
+            pop->setObjectName("sessionPictureInPicture");
+            pop->setIcon(uiIcon("picture-in-picture","#87e5d1"));
+            pop->setIconSize({21,21});
+            pop->setFixedSize(42,42);
+            pop->setAccessibleName("Picture-in-picture");
+            pop->setToolTip("Picture-in-picture");
+            modes->addWidget(pop);
+            modes->addWidget(fullscreen);
+            footer->addLayout(modes);
+            connect(pop,&QPushButton::clicked,this,[this,profile,primary,footer,mute,volume]{
+                if(streamFullscreen_ || closing_ || !isEnabled() || !session_.running())return;
+                if(!player_) {
+                    player_=std::make_unique<PictureInPicture>(profile,video_,gamepad_,primary,footer,mute,volume);
+                    player_->stopWatching=[this]{if(stopWatching)stopWatching();};
+                }
+                player_->open(window(),watchedName_);
+            });
+        } else footer->addWidget(fullscreen);
         fullscreenButton_=fullscreen;fullscreen->setToolTip("Toggle fullscreen: Ctrl+Alt+Shift+F.");
         auto* cinema=new QWidget;cinema->setObjectName("StreamFullscreen");auto* cinemaLayout=new QVBoxLayout(cinema);cinemaLayout->setContentsMargins(0,0,0,0);cinemaLayout->setSpacing(0);pages->addWidget(cinema);
         auto previousState=std::make_shared<Qt::WindowStates>();
@@ -964,6 +988,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             shell->setWindowState(*previousState);video_->setFocus();
         };
         connect(fullscreen,&QPushButton::clicked,this,[this,pages,cinema,cinemaLayout,previousState]{
+            if(player_ && player_->isVisible())return;
             if(streamFullscreen_){exitFullscreen_();return;}
             fullscreenEscHintShown_=false;
             *previousState=window()->windowState();streamFullscreen_=true;video_->setCornerRadius(0);cinemaLayout->addWidget(video_);pages->setCurrentWidget(cinema);video_->show();
@@ -1001,6 +1026,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     pages->setCurrentWidget(dashboard);
     session_.error = [this](const auto& message) { error_->setText(message);error_->setVisible(!message.isEmpty()); };
     session_.finished = [this,host=config.room.host](const auto& status) {
+        if(player_)player_->returnToRoom(false);
         apply_->setEnabled(false);
         // Leave remains usable after failures; a normal remote room shutdown
         // follows the same cleanup/navigation path as a local Leave.
@@ -1135,6 +1161,7 @@ void RoomSessionWindow::resizeEvent(QResizeEvent* event) {
 }
 RoomSessionWindow::~RoomSessionWindow() {
     qApp->removeEventFilter(this);
+    if(player_)player_->returnToRoom(false);
     if(previewWorker_) {previewWorker_->requestInterruption();previewWorker_->wait();delete previewWorker_;}
     // QWidget children otherwise outlive the session_ member they reference.
     delete gamepad_; gamepad_ = nullptr;
@@ -1150,8 +1177,13 @@ bool RoomSessionWindow::leaveSharedDetails(bool restoreFocus) {
     if(restoreFocus)sharedDetailsButton_->setFocus();
     return true;
 }
+void RoomSessionWindow::setWatchedName(const QString& name) {
+    watchedName_=name;
+    if(player_)player_->setViewerName(name);
+}
 void RoomSessionWindow::setVideoOverlay(QWidget* panel) {
     videoOverlay_=panel;
+    if(player_ && player_->isVisible())return;
     video_->setOverlayExclusion(panel?QRect(video_->mapFromGlobal(panel->mapToGlobal(QPoint())),panel->size()):QRect{});
 }
 void RoomSessionWindow::setCompactSharedActions(bool compact) {
@@ -1228,6 +1260,7 @@ StreamPreferences RoomSessionWindow::ReadPreferences() const {
     return p;
 }
 void RoomSessionWindow::closeEvent(QCloseEvent* event) {
+    if(player_)player_->returnToRoom(false);
     if(reportDialog_)reportDialog_->reject();
     if(exitFullscreen_)exitFullscreen_();
     if (session_.running()) { closing_ = true; session_.stop(); event->ignore(); }

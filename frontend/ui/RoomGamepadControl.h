@@ -27,6 +27,7 @@ public:
     void Revoke(const QString& explanation = {});
     void SetVideo(VideoFrameWidget*);
     void SetVideoAvailable(bool);
+    void SetViewingOnly(bool);
     RoomInputMenu* viewerMenu() const { return viewerMenu_; }
     bool gameMouse() const;
     void setGameMouse(bool);
@@ -45,6 +46,7 @@ private:
     void ReleaseHeldDesktopInput(uint8_t caps);
     std::shared_ptr<std::atomic_bool> inputPaused_ = std::make_shared<std::atomic_bool>(false);
     bool videoAllowed_ = true;
+    bool viewingOnly_ = false;
     std::shared_ptr<std::atomic_bool> videoAvailable_ = std::make_shared<std::atomic_bool>(false);
     std::map<int, std::pair<screenshare::input::Event,uint64_t>> heldInput_;
     QVBoxLayout* peerRows_ = nullptr;

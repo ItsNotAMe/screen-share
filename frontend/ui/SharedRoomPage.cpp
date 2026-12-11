@@ -471,6 +471,7 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 }
 void SharedRoomPage::Refresh() {
     const bool ready = connection_.Ready() && !ending_;
+    if(viewer_)viewer_->setWatchedName(memberLabels_.value(watching_));
     if(removal_ && (!Member(removal_->peer) || !CanManageRoom()))removal_->reject();
     invite_->setEnabled(ready); share_->setEnabled(publisher_ ? CanEditShare() : ready);
     SyncSettings();
@@ -653,6 +654,10 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
     if (publishing && enumerate_) panel->enableLocalCapturePreview();
     if (!publishing) {
         watching_ = owner; watchStream_ = stream;
+        panel->stopWatching=[this,owner,stream]{
+            if(!ending_ && viewer_ && watching_==owner && watchStream_==stream && viewer_->isEnabled())
+                SelectScreen(owner,stream);
+        };
         panel->inputControls()->setGameMouse(gameMouse_);
         auto* menu=panel->inputControls()->viewerMenu();
         connect(menu,&QMenu::aboutToShow,this,[this]{inputChevron_->setChecked(true);inputChevron_->setIcon(uiIcon("chevron-down"));});
