@@ -2,6 +2,7 @@
 #include "RoomInputMenu.h"
 #include "VideoFrameWidget.h"
 #include "UiStyle.h"
+#include "DeviceNameCombo.h"
 #include "Toast.h"
 #include "shared/MappedInput.h"
 #include "shared/RoomInputStatus.h"
@@ -64,7 +65,7 @@ RoomGamepadControl::RoomGamepadControl(bool host, std::function<std::shared_ptr<
     capabilities_->addItem("Controller",input::Gamepad); capabilities_->addItem("Mouse",input::Mouse);
     capabilities_->addItem("Keyboard",input::Keyboard); capabilities_->addItem("Mouse and keyboard",input::Mouse|input::Keyboard);
     layout->addWidget(capabilities_);
-    devices_ = new QComboBox(this); devices_->setObjectName("controllerDevice");
+    devices_ = new DeviceNameCombo(this); devices_->setObjectName("controllerDevice");
     devices_->setVisible(!host); layout->addWidget(devices_);
     auto* refresh = new QPushButton("Refresh controllers", this); refresh->setObjectName("refreshControllers");
     refresh->setVisible(!host); layout->addWidget(refresh);

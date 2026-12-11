@@ -8,6 +8,7 @@
 #include "ui/SessionDetailsWidget.h"
 #include "ui/SessionPopup.h"
 #include "ui/SessionSettingsDrawer.h"
+#include "ui/DeviceNameCombo.h"
 #include "shared/PresentationDiagnostics.h"
 #include "shared/PipelineDiagnostics.h"
 #include "shared/RoomDiagnosticReport.h"
@@ -78,7 +79,7 @@ public:
     QSize sizeHint() const override{return (layout()->sizeHint()+QSize(12,8)).expandedTo(QSize(0,36));}
     QSize minimumSizeHint() const override{return sizeHint();}
 };
-class OutputDeviceCombo final : public QComboBox {
+class OutputDeviceCombo final : public DeviceNameCombo {
 public:
     std::function<void()> refresh;
     void showPopup() override {if(refresh)refresh();QComboBox::showPopup();}
@@ -321,7 +322,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     audioKind_ = combo("Shared audio", {"System output", "Microphone", "Process output", "No shared audio", "Shared source audio"}, int(config.media.audio.source));
     audioKind_->setToolTip("Shared source audio follows the selected window's app, including child processes. Display sharing captures system audio.");
     audioKind_->setObjectName("liveAudioKind");
-    audioDevice_ = new QComboBox; audioDevice_->setObjectName("liveAudioDevice"); form->addRow("Audio device", audioDevice_);
+    audioDevice_ = new DeviceNameCombo; audioDevice_->setObjectName("liveAudioDevice"); form->addRow("Audio device", audioDevice_);
     audioDevice_->addItem(config.media.audio.deviceId.empty() ? "Default device" : "Current device", QString::fromStdWString(config.media.audio.deviceId));
     audioProcess_ = number("Audio process ID", 0, INT_MAX, int(config.media.audio.processId)); audioProcess_->setObjectName("liveAudioProcess");
     refreshAudio_ = new QPushButton("Refresh audio devices"); refreshAudio_->setObjectName("refreshAudioDevices"); form->addRow(refreshAudio_);
@@ -593,7 +594,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             hostControls = new QVBoxLayout;
             form->addRow(hostControls);
         }
-        auto* sourceTitle=new QLabel("You’re sharing"); sourceTitle->setObjectName("SectionHeading"); hostControls->addWidget(sourceTitle);
+        auto* sourceTitle=new QLabel("You’re sharing"); sourceTitle->setObjectName("SectionHeading");sourceTitle->setWordWrap(true); hostControls->addWidget(sourceTitle);
         hostPreview_=new SourcePreviewLabel;hostPreview_->setObjectName("HostSourcePreview");hostPreview_->setAlignment(Qt::AlignCenter);
         hostPreview_->setMinimumHeight(80);hostPreview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
         hostPreview_->setPixmap(uiIcon("display").pixmap(80,80));primary->addWidget(hostPreview_,1);
@@ -638,6 +639,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto* health=metric("Stream health");health->setObjectName("SessionHealth");
         auto* bitrate=metric("Actual bitrate");auto* rtt=metric("Network RTT");auto* sentFps=metric("Encoded FPS");healthRow->addWidget(detailsButton);
         hostRttMetric_=rtt->parentWidget();hostFpsMetric_=sentFps->parentWidget();
+        if(config.room.sharedStream){hostRttMetric_->hide();hostFpsMetric_->hide();}
         auto previous=session_.statusChanged;
         session_.statusChanged=[this,previous,sourceTitle,sourceSummary,health,bitrate,rtt,sentFps,controlsTitle,muteAudio,pauseVideo,shared=bool(config.room.sharedStream)](const auto& status) {
             previous(status);
@@ -656,27 +658,26 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if(localCapturePreviewEnabled_ && (!previewRevision_ || selected.kind!=previewSource_.kind || selected.display!=previewSource_.display || selected.window!=previewSource_.window)) {
                 previewSource_=selected;previewSourceSize_={};RefreshHostPreview();
             }
-            const auto sourceName=status.capture.selected.kind==CaptureKind::Window ? QString("Sharing a window") : QString("Display %1").arg(status.capture.selected.display+1);
-            sourceTitle->setText("You’re sharing "+sourceName);
+            QString title=status.capture.selected.kind==CaptureKind::Window ? QString("You’re sharing a window") : QString("You’re sharing Display %1").arg(status.capture.selected.display+1);
             const auto& streamPreferences = status.stream.preferences;
             auto frameRateLabel = QString("Auto");
             if (streamPreferences.fpsMode == SettingMode::Manual) {
                 frameRateLabel = streamPreferences.fps > kMaxEncodedFps
                     ? QString("%1 FPS limit").arg(kMaxEncodedFps) : QString("%1 FPS").arg(streamPreferences.fps);
             }
-            sourceSummary->setText(QString("%1  ·  %2").arg(status.stream.preferences.preset==StreamPreset::Gaming?"Gaming":"Quality",
-                frameRateLabel));
             QSize resolution=previewSourceSize_;bool streamResolution=false;
             if(!status.stream.peers.empty()&&status.stream.peers.front().width>0){resolution=QSize(status.stream.peers.front().width,status.stream.peers.front().height);streamResolution=true;}
-            sourceSummary->setText((resolution.isValid()?QString("%1 × %2  ·  ").arg(resolution.width()).arg(resolution.height()):QString("Resolution pending  ·  "))+sourceSummary->text());
-            if(audioMuted)sourceSummary->setText(sourceSummary->text()+"  ·  Audio muted");
+            QString summary=QString("%1  ·  %2  ·  %3").arg(resolution.isValid()?QString("%1 × %2").arg(resolution.width()).arg(resolution.height()):QString("Resolution pending"),
+                streamPreferences.preset==StreamPreset::Gaming?"Gaming":"Quality",frameRateLabel);
+            if(audioMuted)summary+="  ·  Audio muted";
             sourceSummary->setToolTip(streamResolution?"Observed stream resolution for the first viewer; per-viewer measurements are in Details.":"Captured source resolution; stream resolution appears when a viewer connects.");
             if (status.stream.capture.state == HostMediaState::SourceUnavailable) {
                 const auto message = status.stream.capture.failure == CaptureFailure::None ? "Shared window closed" : "Capture unavailable";
-                sourceTitle->setText(message);
-                sourceSummary->setText(shared?"Open Sharing options and choose Change shared screen to resume.":"Choose Change source to resume sharing. Everyone stays in the room.");
+                title=message;
+                summary=shared?"Choose Your screen to share another source.":"Choose Change source to resume sharing. Everyone stays in the room.";
                 hostPreview_->setText(message);
             }
+            sourceTitle->setText(title);sourceSummary->setText(summary);
             controlsTitle->setText(QString("Viewers · %1").arg(status.activePeers));
             uint64_t upload=0; bool sampled=false;
             for(const auto& peer:status.stream.peers) if(peer.transportSendBps){upload+=*peer.transportSendBps;sampled=true;}
@@ -1115,7 +1116,7 @@ void RoomSessionWindow::resizeEvent(QResizeEvent* event) {
     // Preserve the recovery action's complete label in a narrow host column.
     // Secondary measurements remain available in Details at compact widths.
     if(hostSourceActions_) {
-        const bool compact=event->size().width()<900;
+        const bool compact=sharedSettingsPage_ || event->size().width()<900;
         hostSourceActions_->setDirection(compact?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
         hostRttMetric_->setVisible(!compact);hostFpsMetric_->setVisible(!compact);
     }

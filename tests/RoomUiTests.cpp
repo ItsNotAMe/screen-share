@@ -3318,6 +3318,27 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         Wait([&]{return !overlay->isVisible();});
         openSettings(*alice,{"Playback","Sharing","Room"},"Playback");
     }
+    for(int i=0;i<3;++i){
+        combined->setCurrentIndex(i);auto* page=combined->currentWidget();
+        auto* more=page->findChild<QPushButton*>("sessionStreamAdvanced");if(more)more->click();
+        auto* budget=page->findChild<QCheckBox*>("uploadBudgetEnabled");const bool limited=budget && budget->isChecked();
+        if(budget)budget->setChecked(true);
+        auto* output=page->findChild<QComboBox*>("playbackDevice");const int device=output?output->currentIndex():-1;
+        if(output){output->addItem("Headphones (High Definition Audio Device on USB Audio Interface)");output->setCurrentIndex(output->count()-1);}
+        for(int width:{480,360}){
+            page->setMaximumWidth(width);QApplication::processEvents();
+            Check(page->width()<=width);
+            for(auto* area:page->findChildren<QScrollArea*>())if(area->isVisible())
+                Check(area->horizontalScrollBar()->maximum()==0 && area->widget()->width()<=area->viewport()->width());
+            for(auto* w:page->findChildren<QWidget*>())if(w->isVisible() && w->window()==page->window() &&
+                (qobject_cast<QAbstractButton*>(w) || qobject_cast<QComboBox*>(w) || qobject_cast<QAbstractSpinBox*>(w)))
+                Check(w->mapTo(page,QPoint()).x()>=0 && w->mapTo(page,QPoint(w->width(),0)).x()<=page->width());
+            if(!previews.isEmpty())Check(page->grab().save(QDir(previews).filePath(QString("settings-%1-%2.png").arg(i).arg(width))));
+        }
+        if(output){output->setCurrentIndex(device);output->removeItem(output->count()-1);}
+        if(budget)budget->setChecked(limited);
+        page->setMaximumWidth(QWIDGETSIZE_MAX);if(more)more->click();
+    }
     // Inspect both streams while the remote one stays on stage. The settings
     // drawer and its current tab stay in place through reporting and Back/Esc.
     for(const bool publishing:{true,false}){
