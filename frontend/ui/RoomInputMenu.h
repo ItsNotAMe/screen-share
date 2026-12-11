@@ -43,6 +43,9 @@ protected:
         if(!isVisible())return;
         const auto margins=contentsMargins();
         resize(content_->size()+QSize(margins.left()+margins.right(),margins.top()+margins.bottom()));
+        positionAtAnchor();
+    }
+    void positionAtAnchor(){
         if(!anchor_ || !anchor_->screen())return;
         const auto area=anchor_->screen()->availableGeometry();
         auto pos=anchor_->mapToGlobal(QPoint(0,-height()-4));
@@ -54,6 +57,8 @@ protected:
     void hideEvent(QHideEvent* e) override{qApp->removeEventFilter(this);QMenu::hideEvent(e);}
     bool eventFilter(QObject* obj,QEvent* event) override{
         auto* target=qobject_cast<QWidget*>(obj);
+        if((event->type()==QEvent::Move || event->type()==QEvent::Resize) && target && anchor_ &&
+           (target==anchor_ || target->isAncestorOf(anchor_)) && isVisible())positionAtAnchor();
         if(target && event->type()==QEvent::MouseButtonPress &&
            !rect().contains(mapFromGlobal(static_cast<QMouseEvent*>(event)->globalPosition().toPoint()))){
             setAttribute(Qt::WA_NoMouseReplay);hide();event->accept();return true;

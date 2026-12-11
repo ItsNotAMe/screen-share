@@ -3545,6 +3545,19 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
     }
     const auto menuSize=viewerMenu->size();
     checkMenuPadding(viewerMenu);
+    {
+        const auto roomSize=casey->window().size();
+        const int initialY=controls->mapToGlobal(QPoint()).y();
+        casey->window().resize(roomSize.width(),roomSize.height()-80);
+        Wait([&]{return controls->mapToGlobal(QPoint()).y()!=initialY;});
+        auto aligned=[&]{
+            const int above=controls->mapToGlobal(QPoint()).y()-viewerMenu->height()-4;
+            const int below=controls->mapToGlobal(QPoint(0,controls->height()+4)).y();
+            const auto area=controls->screen()->availableGeometry();
+            return viewerMenu->isVisible() && viewerMenu->y()==qBound(area.top(),above<area.top()?below:above,qMax(area.top(),area.bottom()-viewerMenu->height()+1));
+        };
+        Wait(aligned);casey->window().resize(roomSize);Wait([&]{return controls->mapToGlobal(QPoint()).y()==initialY && aligned();});
+    }
     gameMouse->setChecked(true);
     Check(viewerMenu->size()==menuSize && canvas->size()==originalSize);
     if(!previews.isEmpty())Check(viewerMenu->grab().save(QDir(previews).filePath("shared-room-input-controls.png")));
