@@ -295,7 +295,7 @@ void RoomGamepadControl::SetVideo(VideoFrameWidget* video) {
         const auto event=MappedInput(value);const auto port=port_();
         if(!event) {
             if(value.kind==RemoteInputKind::MouseButton && !value.pressed) {
-                const auto held=heldInput_.find(256+value.button);
+                const auto held=heldInput_.find(-1-value.button);
                 if(held!=heldInput_.end()) {
                     auto release=held->second.first;release.down=false;
                     if(port && !port->SubmitIfCurrent(requestedPeer_,held->second.second,release))
@@ -310,8 +310,9 @@ void RoomGamepadControl::SetVideo(VideoFrameWidget* video) {
         // that interval must not act on, or revoke, the replacement grant.
         const auto permission=capturePermission_;
         const bool transition=event->kind==input::Kind::Key || event->kind==input::Kind::Button || event->kind==input::Kind::RelativeButton;
-        const int id=event->kind==input::Kind::Key?event->key:256+event->button;
-        if(transition && !event->down){
+        // Include the physical scan code (e.g. main Enter vs keypad Enter).
+        const int id=event->kind==input::Kind::Key?(int(event->scan)<<8)|event->key:-1-event->button;
+        if(transition && (!event->down || value.keyRepeat)){
             const auto held=heldInput_.find(id);
             if(held==heldInput_.end() || held->second.second!=permission)return;
         }

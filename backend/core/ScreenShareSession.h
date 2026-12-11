@@ -246,6 +246,7 @@ struct RemoteInputEvent {
     uint32_t requestedCapabilities = 0; // for RequestControl
     RemoteGamepadState gamepad;
     input::FrameMapping sourceMapping; // Empty for the legacy transport.
+    bool keyRepeat = false; // Local keyboard event metadata; not transmitted.
 };
 
 struct SessionViewer {

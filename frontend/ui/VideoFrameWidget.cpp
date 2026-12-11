@@ -802,6 +802,7 @@ void VideoFrameWidget::emitKey(QKeyEvent* event, bool pressed)
     screenshare::RemoteInputEvent input;
     input.kind = screenshare::RemoteInputKind::Key;
     input.key = static_cast<int>(event->nativeVirtualKey());
+    input.keyRepeat = event->isAutoRepeat();
     input.scancode = static_cast<int>(event->nativeScanCode());
     // Qt's Windows mapper encodes extended scans as E0xx. The input protocol
     // uses the low scan byte plus bit 8, matching the Win32 preview path.

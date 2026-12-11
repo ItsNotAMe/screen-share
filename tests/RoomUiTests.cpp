@@ -730,7 +730,16 @@ void GameMouseUnlockScenario() {
     Check(host.Grant("viewer",Mouse|Keyboard));
     Wait([&]{return viewer->Read().front().granted==(Mouse|Keyboard) && video.hasMouseTracking();});
     const auto before=evidence->keys.load();
-    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier);Wait([&]{return evidence->keys>before;});
+    // Windows can deliver repeats for a key first pressed on a different
+    // stream. Only a fresh down in this grant may start typing here.
+    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier,true);
+    key(QEvent::KeyRelease,Qt::Key_W,Qt::NoModifier);
+    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier);
+    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier,true);
+    key(QEvent::KeyRelease,Qt::Key_W,Qt::NoModifier);
+    Wait([&]{return evidence->keyUps>=3;});
+    Check(evidence->keys==before+3);
+    key(QEvent::KeyPress,Qt::Key_W,Qt::NoModifier);Wait([&]{return evidence->keys==before+4;});
     tick.stop();
     Check(host.Grant("viewer",Mouse));host.Bind("second","handoff",true);Check(host.Grant("second",Keyboard));
     Wait([&]{auto s=host.Read();return s.size()==2 && s.front().granted==Keyboard && s.back().granted==Mouse;});
