@@ -5,6 +5,34 @@ Internet-latency guarantees. Backend comparisons controlled hardware/software,
 viewer counts and run order. Retain the modular backend; outstanding qualification is listed
 in [known limitations](known-limitations.md).
 
+## Decoded frame delivery to the Windows viewer (2026-12-12)
+
+The first decoded frame in an empty queue posts a wakeup to the Qt thread.
+Until the viewer handles it, newer frames replace the pending frame without
+posting additional events. The session timer now checks settings and state
+every 20 ms instead of polling for video every 5 ms.
+
+Three paired runs compared the previous polling build with queued delivery
+in a local three-person room with two simultaneous synthetic shares. The
+second pair ran in reverse order. Each run measured one viewer for about
+three seconds at 30 FPS with the normal Qt event loop on an offscreen desktop.
+
+| Median of three runs | Polling | Queued delivery |
+| --- | ---: | ---: |
+| Median wait for the UI thread | 2.512 ms | 0.051 ms |
+| 95th-percentile wait | 4.891 ms | 0.129 ms |
+| Frames delivered per run | 90 | 90 |
+
+Both builds delivered 271 frames across the three samples with zero pending
+frames replaced during measurement. Timing starts when the decoded frame
+enters the queue and ends when the UI thread takes it. It excludes transport,
+decoding, pixel conversion and display time.
+
+To repeat, set `SCREENSHARE_MEASURE_FRAME_HANDOFF=1` for the
+`shared-room-qt-ui` test and read `metrics.frameHandoff` in the local service
+report. A separate burst check holds the UI thread across three or more frames
+and verifies one queued callback per burst without processing timer events.
+
 ## Hardware encoding after a live source switch (2026-11-23)
 
 When a new capture source delivers frames on a different Direct3D device, a

@@ -43,6 +43,7 @@
 #include "rtc_base/win32_socket_init.h"
 #include "rtc_base/logging.h"
 #include <QApplication>
+#include <QEventLoop>
 #include <QFocusEvent>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -3108,7 +3109,50 @@ static void RoomStillPrivacy() {
     update({1,2,3,5,6},2);
     Check(delivered.size()==5 && delivered.value(6)==after);
 }
-static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool hostHandoff) {
+static void CheckFrameWakeup(QtRoomSession& viewer) {
+    // Hold the UI thread across several decoded frames. Only one queued
+    // callback should deliver the newest one, without running any Qt timers.
+    struct Calls final : QObject {
+        int count = 0;
+        bool eventFilter(QObject*,QEvent* event) override {
+            if(event->type()==QEvent::MetaCall)++count;
+            return false;
+        }
+    } calls;
+    viewer.installEventFilter(&calls);
+    for(int burst=0;burst<2;++burst) {
+        const auto before=viewer.frameStatistics();
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(viewer.frameStatistics().received<before.received+3) {
+            Check(std::chrono::steady_clock::now()<deadline);
+            std::this_thread::sleep_for(2ms);
+        }
+        const auto queued=viewer.frameStatistics();
+        Check(queued.pending==1 && queued.replaced>=before.replaced+2 && queued.delivered==before.delivered);
+        QCoreApplication::sendPostedEvents(&viewer,QEvent::MetaCall);
+        Check(calls.count==burst+1 && viewer.frameStatistics().delivered==before.delivered+1);
+    }
+}
+static QJsonObject MeasureFrameHandoff(QtRoomSession& viewer) {
+    std::vector<uint64_t> waits;
+    auto present=viewer.frameReady;
+    viewer.frameReady=[&](auto frame){
+        waits.push_back(viewer.frameStatistics().lastWaitUs.value());
+        present(std::move(frame));
+    };
+    // Run the normal Qt dispatcher instead of the test's 1 ms polling loop.
+    QEventLoop loop;
+    const auto before=viewer.frameStatistics();
+    QTimer::singleShot(3000,&loop,&QEventLoop::quit);
+    loop.exec();
+    viewer.frameReady=present;
+    const auto after=viewer.frameStatistics();
+    Check(!waits.empty() && after.delivered-before.delivered==waits.size());
+    std::sort(waits.begin(),waits.end());
+    return {{"delivered",int(waits.size())},{"replaced",int(after.replaced-before.replaced)},
+            {"medianUs",qint64(waits[waits.size()/2])},{"p95Us",qint64(waits[(95*waits.size()-1)/100])}};
+}
+static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool hostHandoff,QJsonObject& metrics) {
     RoomStillPrivacy();
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     {
@@ -3490,6 +3534,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     };
     selectOwn(*blair);audience(*alice,{});
     watch(*blair,a); watch(*casey,a); watch(*alice,b);
+    if(qEnvironmentVariableIsSet("SCREENSHARE_MEASURE_FRAME_HANDOFF"))
+        metrics["frameHandoff"]=MeasureFrameHandoff(media(*casey,false)->session());
+    CheckFrameWakeup(media(*casey,false)->session());
     auto* watcherSettings=openSettings(*casey,{"Playback"},"Playback")->currentWidget();
     auto* watcherDetails=watcherSettings->findChild<QPushButton*>("sessionDetails");
     watcherDetails->click();Check(watcherSettings->findChild<QWidget*>("SharedStreamDetails")->isVisible());
@@ -4436,9 +4483,10 @@ int main(int argc, char** argv) {
             proof::TestWindow capture; captureWindow = capture.handle();
             verifyPresentation = hostHandoff || std::string(argv[2]) == "shared-rooms";
 #endif
-            SharedRoomsScenario(QUrl(QString::fromUtf8(argv[1])),verifyPresentation,hostHandoff);
-            std::cout << "{\"passed\":true,\"participants\":3,\"simultaneousShares\":2,\"creatorLeft\":true,\"verifiedVisibleFrames\":"
-                      << (verifyPresentation?"true":"false") << "}\n";
+            QJsonObject metrics{{"passed",true},{"participants",3},{"simultaneousShares",2},{"creatorLeft",true},
+                {"verifiedVisibleFrames",verifyPresentation}};
+            SharedRoomsScenario(QUrl(QString::fromUtf8(argv[1])),verifyPresentation,hostHandoff,metrics);
+            std::cout<<QJsonDocument(metrics).toJson(QJsonDocument::Compact).constData()<<'\n';
             webrtc::CleanupSSL(); return 0;
         }
         CapturePreviewOwnership();

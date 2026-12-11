@@ -47,12 +47,14 @@ public:
     std::function<void(const screenshare::v2::RoomStatus&)> finished;
 private:
     void tick();
+    void deliverFrame();
     Factory factory_;
     bool loopback_;
     QTimer timer_;
     RoomSessionConfig config_;
     std::unique_ptr<screenshare::v2::RoomSession> session_;
     std::shared_ptr<LatestRoomVideoFrame> frames_;
+    bool waitingForFrameHandler_ = false;
     std::shared_ptr<screenshare::media::PresentationTelemetry> presentation_;
     std::future<screenshare::v2::RoomResult> admission_;
     std::future<screenshare::v2::StreamUpdateResult> applying_;

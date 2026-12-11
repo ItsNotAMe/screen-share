@@ -6,6 +6,7 @@
 #include "media/webrtc/D3dVideoFrameBuffer.h"
 #include "media/webrtc/MappedVideoBuffer.h"
 #include "libyuv/planar_functions.h"
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -49,6 +50,9 @@ private:
 // one frame; conversion happens only when the presentation owner consumes it.
 class LatestRoomVideoFrame final : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
 public:
+    // Runs under the queue lock so Stop() also fences the receiver's lifetime.
+    // Only post a wakeup here. Never consume the frame synchronously.
+    explicit LatestRoomVideoFrame(std::function<void()> postReady = {}) : postReady_(std::move(postReady)) {}
     struct Statistics { uint64_t received = 0, replaced = 0, delivered = 0, retained = 0, converted = 0, repacked = 0, rejectedAfterStop = 0,
         gpuRetained = 0, gpuReadbacks = 0, discardedOnStop = 0, expired = 0, failed = 0, inFlight = 0, pending = 0;
         std::optional<uint64_t> pendingAgeUs, lastWaitUs;
@@ -58,9 +62,12 @@ public:
         std::lock_guard lock(mutex_);
         if (stopped_) { ++stats_.rejectedAfterStop; return; }
         ++stats_.received;
-        if (pending_) ++stats_.replaced;
+        const bool replacing = pending_.has_value();
+        if (replacing) ++stats_.replaced;
         pending_ = frame;
         pendingAt_ = std::chrono::steady_clock::now();
+        // A queued wakeup will consume the newest frame, including replacements.
+        if (!replacing && postReady_) postReady_();
     }
     Statistics statistics() const {
         std::lock_guard lock(mutex_);
@@ -145,6 +152,7 @@ private:
             std::chrono::steady_clock::now() - began).count());
     }
     mutable std::mutex mutex_;
+    const std::function<void()> postReady_;
     std::optional<webrtc::VideoFrame> pending_;
     std::chrono::steady_clock::time_point pendingAt_;
     Statistics stats_;

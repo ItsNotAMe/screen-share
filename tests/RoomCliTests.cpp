@@ -263,6 +263,17 @@ void PresentationOwnership() {
     Check(stats.received == stats.delivered + stats.failed + stats.replaced + stats.discardedOnStop);
     Check(stats.lastWaitUs && stats.maxWaitUs >= *stats.lastWaitUs);
 
+    int wakeups = 0;
+    LatestRoomVideoFrame notified([&] { ++wakeups; });
+    for (int i = 1; i <= 100; ++i)
+        notified.OnFrame(webrtc::VideoFrame::Builder().set_video_frame_buffer(planar).set_timestamp_us(i).build());
+    const auto newest = notified.Take();
+    Check(wakeups == 1 && newest && newest->timestamp100ns == 1000);
+    notified.OnFrame(webrtc::VideoFrame::Builder().set_video_frame_buffer(planar).build());
+    notified.Stop();
+    notified.OnFrame(webrtc::VideoFrame::Builder().set_video_frame_buffer(planar).build());
+    Check(wakeups == 2 && !notified.Take());
+
     // Observe a conversion in flight, then retire while that consumer owns it.
     // Stop discards queued work; it cannot revoke a frame already taken.
     struct BlockingNv12 : CheckedNv12 {

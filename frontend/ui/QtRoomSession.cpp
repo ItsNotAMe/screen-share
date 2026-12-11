@@ -6,13 +6,18 @@ using namespace std::chrono_literals;
 
 QtRoomSession::QtRoomSession(QObject* parent, Factory factory, bool loopback)
     : QObject(parent), factory_(std::move(factory)), loopback_(loopback) {
-    timer_.setInterval(5); timer_.setTimerType(Qt::PreciseTimer);
+    // Only session state and settings need polling. Video has its own wakeup.
+    timer_.setInterval(20); timer_.setTimerType(Qt::PreciseTimer);
     connect(&timer_, &QTimer::timeout, this, [this] {
         try { tick(); }
         catch (...) { if (error) error(QStringLiteral("Room media operation failed.")); stop(); }
     });
 }
-QtRoomSession::~QtRoomSession() { timer_.stop(); session_.reset(); }
+QtRoomSession::~QtRoomSession() {
+    timer_.stop();
+    if (frames_) frames_->Stop();
+    session_.reset();
+}
 bool QtRoomSession::prepareInputGrant(uint8_t capabilities) {
     // The input owner validates the captured identity asynchronously. Granting
     // permission must never activate a game (which can change its capture size).
@@ -23,7 +28,10 @@ bool QtRoomSession::prepareInputGrant(uint8_t capabilities) {
 bool QtRoomSession::start(RoomSessionConfig config) {
     if (session_) return false;
     try {
-        frames_ = std::make_shared<LatestRoomVideoFrame>();
+        waitingForFrameHandler_ = false;
+        frames_ = std::make_shared<LatestRoomVideoFrame>([this] {
+            QMetaObject::invokeMethod(this, &QtRoomSession::deliverFrame, Qt::QueuedConnection);
+        });
         lastFrames_ = {};
         config.media.frames = frames_;
         presentation_ = std::make_shared<screenshare::media::PresentationTelemetry>();
@@ -40,9 +48,23 @@ bool QtRoomSession::start(RoomSessionConfig config) {
         nextChange_ = nextCaptureChange_ = nextAudioChange_ = nextPlaybackChange_ = 0; started_ = nextStatus_ = std::chrono::steady_clock::now();
         last_ = session_->Status(); timer_.start(); return true;
     } catch (...) {
+        if (frames_) frames_->Stop();
         session_.reset(); frames_.reset();
         if (error) error(QStringLiteral("Could not start the room session."));
         return false;
+    }
+}
+void QtRoomSession::deliverFrame() {
+    if (!session_ || stopping_.valid()) return;
+    // A handler may be installed after the first frame. Keep that frame in
+    // the replaceable slot until the handler is ready.
+    waitingForFrameHandler_ = !frameReady;
+    if (waitingForFrameHandler_) return;
+    try {
+        if (auto frame = frames_->Take()) frameReady(std::move(*frame));
+    } catch (...) {
+        if (error) error(QStringLiteral("Room media operation failed."));
+        stop();
     }
 }
 void QtRoomSession::stop() {
@@ -129,7 +151,7 @@ void QtRoomSession::tick() {
         if (pending_ && !applying_.valid() && current.phase == RoomPhase::Active) {
             submitted_ = pending_; pending_.reset(); applying_ = session_->UpdateStreamPreferences(*submitted_);
         }
-        if (frameReady) if (auto frame = frames_->Take()) frameReady(std::move(*frame));
+        if (waitingForFrameHandler_ && frameReady) deliverFrame();
     }
     if (publishStatus) {
         nextStatus_ = now + 100ms;
