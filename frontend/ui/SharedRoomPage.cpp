@@ -33,16 +33,34 @@
 using namespace screenshare;
 
 namespace {
+QString taggedName(const QString& name,const QString& id) {
+    return name+" · "+id.left(5);
+}
+QHash<QString,QString> roomLabels(const room::qt::SharedRoomConnection::Roster& roster) {
+    QHash<QString,int> counts;
+    for(const auto& m:roster.members)++counts[m.name.simplified().toCaseFolded()];
+    QHash<QString,QString> labels;
+    for(const auto& m:roster.members)
+        labels.insert(m.id,counts.value(m.name.simplified().toCaseFolded())>1?taggedName(m.name,m.id):m.name);
+    return labels;
+}
 class MemberName : public QLabel {
 public:
-    void setName(const QString& name) { if (name_!=name) { name_=name; elide(); updateGeometry(); } }
-    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(name_)+2,QLabel::sizeHint().height()}; }
-    QSize minimumSizeHint() const override { return {0,sizeHint().height()}; }
+    void setName(const QString& name,const QString& suffix={}) {
+        if(name_==name && suffix_==suffix)return;
+        name_=name;suffix_=suffix;elide();updateGeometry();
+    }
+    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(name_+suffix_)+2,QLabel::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {suffix_.isEmpty()?0:fontMetrics().horizontalAdvance("…"+suffix_)+2,sizeHint().height()}; }
 protected:
     void resizeEvent(QResizeEvent* event) override { QLabel::resizeEvent(event); elide(); }
 private:
-    QString name_;
-    void elide() { setText(fontMetrics().elidedText(name_,Qt::ElideRight,width())); }
+    QString name_,suffix_;
+    void elide() {
+        // Shorten the nickname first. Keep the room tag and requested control readable.
+        const int room=qMax(0,contentsRect().width()-fontMetrics().horizontalAdvance(suffix_)-2);
+        setText(fontMetrics().elidedText(name_,Qt::ElideRight,room)+suffix_);
+    }
 };
 // Center the title’s visible letters using the same ink measurements as the badge.
 class RoomHeading final : public MemberName {
@@ -304,13 +322,17 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     peopleButton_->setLayoutDirection(Qt::RightToLeft);header->addWidget(peopleButton_,0,Qt::AlignVCenter);header->addStretch(1);peopleButton_->hide();
     connect(peopleButton_,&QPushButton::clicked,this,[this](bool checked){peopleExpanded_=checked;LayoutPeople();});
     requestBar_=new QWidget;auto* requestRow=new QHBoxLayout(requestBar_);requestRow->setContentsMargins(0,0,0,0);requestRow->setSpacing(6);
-    requestLabel_=new MemberName;requestLabel_->setTextFormat(Qt::PlainText);requestRow->addWidget(requestLabel_,1);
+    requestLabel_=new MemberName;requestLabel_->setObjectName("roomInputRequest");requestLabel_->setTextFormat(Qt::PlainText);requestRow->addWidget(requestLabel_,1);
     allowRequest_=new QPushButton("Allow");allowRequest_->setObjectName("allowRoomInput");
     denyRequest_=new QPushButton("Deny");denyRequest_->setObjectName("denyRoomInput");
     requestRow->addWidget(allowRequest_);requestRow->addWidget(denyRequest_);header->addWidget(requestBar_);requestBar_->hide();
     for(auto* action:{allowRequest_,denyRequest_})connect(action,&QPushButton::clicked,this,[this,action]{
-        if(publisher_ && !ending_)publisher_->inputControls()->changePeerAccess(requestedPeer_,requestedInput_,
-            action==allowRequest_?RoomGamepadControl::PeerAction::Allow:RoomGamepadControl::PeerAction::Deny);
+        // The prompt stays still while pressed. A rename must require a fresh approval.
+        const auto currentName=static_cast<AudienceButton*>(audience_)->access->nameFor(requestedPeer_);
+        if(publisher_ && !ending_ && (action==denyRequest_ || (!currentName.isEmpty() && currentName==requestedName_))){
+            publisher_->inputControls()->changePeerAccess(requestedPeer_,requestedInput_,
+                action==allowRequest_?RoomGamepadControl::PeerAction::Allow:RoomGamepadControl::PeerAction::Deny);
+        }
         UpdateInputRequest();
     });
     bottom_=new QWidget; bottom_->setObjectName("roomActionBar");
@@ -401,6 +423,16 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     connection_.changed = [this](const auto& roster){
         previewSeats_.clear();for(const auto& m:roster.members)if(m.connected && m.previewSeat)previewSeats_.insert(m.previewSeat);
         roster_ = roster; static_cast<MemberName*>(title_)->setName(roster.name); title_->setToolTip(roster.name.toHtmlEscaped());
+        // A non-viewer joining, leaving or renaming can disambiguate a current
+        // viewer even when the publisher's media roster doesn't change.
+        auto labels=roomLabels(roster);
+        if(memberLabels_!=labels){
+            memberLabels_=std::move(labels);
+            if(publisher_){
+                UpdateAudience(publisher_->session().status());
+                UpdateInputRequest();
+            }
+        }
         if (notice_->property("reconnecting").toBool()) { notice_->hide(); notice_->setProperty("reconnecting",false); }
         if (viewer_) {
             const auto* member = Member(watching_);
@@ -464,9 +496,7 @@ void SharedRoomPage::Refresh() {
             connect(row->remove,&QAction::triggered,this,[this,id=m.id]{ConfirmRemoval(id);});
             memberRows_.insert(m.id,row); rows_->insertWidget(rows_->count()-1,row);
         }
-        QString display = m.name;
-        if (std::count_if(roster_.members.begin(), roster_.members.end(), [&](const auto& other){return other.name == m.name;}) > 1)
-            display += " · " + m.id.left(5);
+        QString display = memberLabels_.value(m.id);
         if (self) display += " (you)";
         if(removal_ && removal_->peer==m.id)removal_->sync(display,ready);
         const bool current = self ? publisher_ && stage_->currentWidget()==publisher_.get() :
@@ -474,7 +504,7 @@ void SharedRoomPage::Refresh() {
         const bool switching=!self && viewer_ && !viewer_->isEnabled() && pendingPeer_==m.id && pendingStream_==m.stream;
         const bool host=m.id==roster_.moderator;
         const bool away=!m.connected || (!m.live && !m.stream.isEmpty());
-        row->name->setName(display); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
+        row->name->setName(m.name,display.mid(m.name.size())); row->name->setToolTip(display.toHtmlEscaped()); row->host->setVisible(host);
         QTextBoundaryFinder boundary(QTextBoundaryFinder::Grapheme,m.name);
         row->avatar->setText(m.name.left(boundary.toNextBoundary()).toUpper());
         const bool liveShare=m.live && !away;
@@ -710,19 +740,7 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
             const bool available=status.phase==v2::RoomPhase::Active;
             share_->setEnabled(available && !ending_ && instance->isEnabled() && !instance->session().capturePending() && !instance->session().audioPending());
             if(available!=known || (available && revision!=status.revision)) {
-                RoomAudienceMenu::Viewers names;QHash<QString,int> counts;
-                if(available) {
-                    for(const auto& m:status.members)if(!m.host)++counts[QString::fromStdString(m.nickname)];
-                    for(const auto& m:status.members)if(!m.host) {
-                        auto name=QString::fromStdString(m.nickname);
-                        if(counts.value(name)>1)name+=" · "+QString::fromStdString(m.peerId).left(5);
-                        names.append({QString::fromStdString(m.peerId),name});
-                    }
-                    std::sort(names.begin(),names.end(),[](const auto& a,const auto& b){
-                        const int order=a.second.compare(b.second,Qt::CaseInsensitive);return order?order<0:a.first<b.first;
-                    });
-                }
-                static_cast<AudienceButton*>(audience_)->setViewers(std::move(names),available);
+                UpdateAudience(status);
                 known=available;revision=status.revision;
             }
             UpdateInputRequest();
@@ -902,35 +920,57 @@ void SharedRoomPage::LayoutScreens() {
         (selected?static_cast<QWidget*>(selected):streamCards_.constBegin().value())->setFocus(Qt::TabFocusReason);
     }
 }
+void SharedRoomPage::UpdateAudience(const v2::RoomStatus& status){
+    const bool available=status.phase==v2::RoomPhase::Active;
+    RoomAudienceMenu::Viewers names;
+    if(available){
+        for(const auto& m:status.members)if(!m.host){
+            const auto id=QString::fromStdString(m.peerId),name=QString::fromStdString(m.nickname);
+            const auto* member=Member(id);
+            // The media and room sockets can deliver renames in either order.
+            // Keep the peer tag until both agree on the name.
+            names.append({id,member && member->name==name?memberLabels_.value(id):taggedName(name,id)});
+        }
+        std::sort(names.begin(),names.end(),[](const auto& a,const auto& b){
+            const int order=a.second.compare(b.second,Qt::CaseInsensitive);return order?order<0:a.first<b.first;
+        });
+    }
+    static_cast<AudienceButton*>(audience_)->setViewers(std::move(names),available);
+}
 void SharedRoomPage::UpdateInputRequest(){
     if(allowRequest_->isDown() || denyRequest_->isDown())return;
     const auto port=publisher_ && !ending_ && publisher_->isEnabled()?publisher_->session().input():nullptr;
     if(port){
         const auto states=port->Read();
-        QString waitingId,waitingMessage,waitingHint;
+        const auto* audience=static_cast<AudienceButton*>(audience_)->access;
+        QString waitingId,waitingKind,waitingHint;
         uint8_t waitingCap=0;
-        auto show=[&](const QString& id,uint8_t cap,const QString& message,const QString& hint){
+        auto show=[&](const QString& id,uint8_t cap,const QString& kind,const QString& hint){
             requestedPeer_=id;requestedInput_=cap;
-            static_cast<MemberName*>(requestLabel_)->setName(message);requestLabel_->setToolTip(message.toHtmlEscaped());
+            requestedName_=audience->nameFor(id);
+            const auto message=requestedName_+" requested "+kind+" access";
+            const auto tag=" · "+id.left(5);
+            const auto length=requestedName_.size()-(requestedName_.endsWith(tag)?tag.size():0);
+            static_cast<MemberName*>(requestLabel_)->setName(requestedName_.left(length),message.mid(length));
+            requestLabel_->setToolTip(message.toHtmlEscaped());
             allowRequest_->setAccessibleName("Allow: "+message);denyRequest_->setAccessibleName("Deny: "+message);
             allowRequest_->setEnabled(hint.isEmpty());allowRequest_->setToolTip(hint);requestBar_->show();
         };
         for(const auto& s:states)if(s.ready && s.requested && !s.grantPending && !s.revokePending){
             const auto id=QString::fromStdString(s.peer);
-            const auto name=static_cast<AudienceButton*>(audience_)->access->nameFor(id);if(name.isEmpty())continue;
+            if(audience->nameFor(id).isEmpty())continue;
             for(const auto& [cap,kind]:{std::pair{input::Mouse,"mouse"},std::pair{input::Keyboard,"keyboard"},std::pair{input::Gamepad,"controller"}})if(s.requested&cap){
-                const auto message=name+" requested "+kind+" access";
                 QString hint;
                 if(!s.hostInputEnabled)hint="Remote input is off on this host";
                 else if(input::ExclusiveControlInUse(states,s.peer,cap))hint="Another viewer has this control";
                 else if(publisher_->session().status().stream.capture.state==media::HostMediaState::SourceUnavailable)hint="The shared source is unavailable";
-                else {show(id,cap,message,{});return;}
-                if(!waitingCap){waitingId=id;waitingCap=cap;waitingMessage=message;waitingHint=hint;}
+                else {show(id,cap,kind,{});return;}
+                if(!waitingCap){waitingId=id;waitingCap=cap;waitingKind=kind;waitingHint=hint;}
             }
         }
-        if(waitingCap){show(waitingId,waitingCap,waitingMessage,waitingHint);return;}
+        if(waitingCap){show(waitingId,waitingCap,waitingKind,waitingHint);return;}
     }
-    requestedPeer_.clear();requestedInput_=0;requestBar_->hide();
+    requestedPeer_.clear();requestedName_.clear();requestedInput_=0;requestBar_->hide();
 }
 void SharedRoomPage::resizeEvent(QResizeEvent* event) {
     LayoutPeople();

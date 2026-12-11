@@ -3780,6 +3780,84 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     audience(*alice,{"Blair"});audience(*blair,{"Alice","Casey"});tileCount(*casey,a,1);tileCount(*casey,b,2);
     Wait([&]{auto state=stateFor(input,c);return !state || !state->granted;});
     Wait([&]{auto state=stateFor(media(*blair,true)->session().input(),c);return state && state->ready && !state->granted;});
+    {
+        // Only Blair watches Alice. A different member's rename changes the
+        // room-wide identity shown for Blair without changing Alice's audience.
+        const auto viewer=media(*blair,false)->session().input();
+        const auto host=a.toStdString(),peer=b.toStdString();
+        Wait([&]{auto s=stateFor(viewer,host);return s && s->ready && !s->granted;});
+        Check(viewer->Request(host,screenshare::input::Gamepad));
+        auto* allow=button(*alice,"allowRoomInput");
+        Wait([&]{return allow->isVisible() && allow->isEnabled() && allow->accessibleName().contains("Blair requested controller");});
+        button(*casey,"TitleProfile")->click();
+        auto* name=casey->window().findChild<QLineEdit*>("profileNickname");Check(name && name->isVisible());
+        name->setText("Blair");
+        const auto tagged="Blair · "+b.left(5);
+        Wait([&]{for(auto* label:alice->window().findChildren<QLabel*>("memberName"))
+            if(label->toolTip()==tagged)return true;return false;});
+        Check(audienceList->count()==1 && audienceList->item(0)->data(Qt::UserRole)==b);
+        Check(audienceList->item(0)->text()==tagged);
+        Wait([&]{return allow->accessibleName().contains(tagged+" requested controller");});
+        // The name changes between pressing Allow and releasing it. The
+        // original click must not grant access under the new label.
+        QKeyEvent down(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier);
+        QKeyEvent up(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);
+        QApplication::sendEvent(allow,&down);Check(allow->isDown());
+        name->setText("Casey");
+        audience(*alice,{"Blair"});
+        Check(allow->isDown());
+        QApplication::sendEvent(allow,&up);
+        Wait([&]{return allow->accessibleName().contains("Blair requested controller");});
+        auto request=stateFor(input,peer);
+        Check(request && request->requested==screenshare::input::Gamepad && !request->granted && !request->grantPending);
+        audienceButton->click();
+        QToolButton* controller=nullptr;
+        for(auto* choice:audienceMenu->findChildren<QToolButton*>("audienceCapability"))
+            if(choice->property("capability").toUInt()==screenshare::input::Gamepad)controller=choice;
+        Wait([&]{return controller && controller->isVisible() && controller->isEnabled() && controller->accessibleName().contains("Allow");});
+        QApplication::sendEvent(controller,&down);Check(controller->isDown());
+        name->setText("bLAIR");
+        audience(*alice,{tagged});
+        Wait([&]{return allow->accessibleName().contains(tagged+" requested controller");});
+        Check(controller->isDown() && controller->accessibleName().contains(tagged));
+        QApplication::sendEvent(controller,&up);
+        request=stateFor(input,peer);
+        Check(request && request->requested==screenshare::input::Gamepad && !request->granted && !request->grantPending);
+        controller->click();
+        Wait([&]{return controller->isEnabled() && controller->accessibleName().contains("Revoke");});
+        // The same member must still lose access if their label changes during Revoke.
+        QApplication::sendEvent(controller,&down);Check(controller->isDown());
+        name->setText("Casey");
+        audience(*alice,{"Blair"});
+        Check(controller->isDown());QApplication::sendEvent(controller,&up);
+        Wait([&]{auto s=stateFor(viewer,host);return s && !s->granted && !s->revokePending && !s->requested;});
+        audienceMenu->hide();
+        Check(viewer->Request(host,screenshare::input::Gamepad));
+        // A long duplicate nickname must leave its distinguishing tag and the
+        // actual permission visible, even at the smallest app window size.
+        auto* prompt=alice->window().findChild<QLabel*>("roomInputRequest");Check(prompt);
+        const auto originalSize=alice->window().size();
+        alice->window().resize(740,600);
+        const QString longName(32,'W');
+        name->setText(longName);
+        button(*blair,"TitleProfile")->click();
+        auto* viewerName=blair->window().findChild<QLineEdit*>("profileNickname");Check(viewerName && viewerName->isVisible());
+        viewerName->setText(longName);
+        audience(*alice,{longName+" · "+b.left(5)});
+        // Qt posts the header layout update after changing the label's minimum width.
+        Wait([&]{return prompt->isVisible() && prompt->text().startsWith("W") &&
+            prompt->text().endsWith(" · "+b.left(5)+" requested controller access") &&
+            prompt->fontMetrics().horizontalAdvance(prompt->text())<=prompt->contentsRect().width();});
+        alice->window().resize(originalSize);
+        viewerName->setText("Blair");button(*blair,"preferencesBack")->click();
+        auto* editor=casey->window().findChild<QWidget*>("ProfilePreferences");Check(editor);
+        name->setText("Casey");button(*casey,"preferencesBack")->click();
+        // The manual event pump does not process deleteLater between profile visits.
+        QCoreApplication::sendPostedEvents(editor,QEvent::DeferredDelete);
+        audience(*alice,{"Blair"});
+        button(*alice,"denyRoomInput")->click();
+        Wait([&]{auto s=stateFor(input,peer);return s && !s->requested && !s->granted;});
+    }
     // The selected stream has its own disclosure; the video keeps its whole viewport.
     auto* controls=button(*casey,"screenInputChevron");Check(controls && controls->isVisible() && controls->text().isEmpty());
     Check(!button(*casey,"toggleSessionControls"));

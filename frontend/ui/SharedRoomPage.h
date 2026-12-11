@@ -33,6 +33,7 @@ private:
     void LayoutPeople();
     void LayoutScreens();
     void SyncScreenChoices();
+    void UpdateAudience(const screenshare::v2::RoomStatus&);
     void UpdateInputRequest();
     bool CanManageRoom() const;
     void SyncSettings();
@@ -53,6 +54,7 @@ private:
     RoomProfile* profile_;
     Connection connection_;
     Connection::Roster roster_;
+    QHash<QString,QString> memberLabels_;
     QSet<qint64> previewSeats_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;
     QSet<QString> skippedStreams_, stoppedStreams_;
@@ -72,7 +74,7 @@ private:
     QPushButton *share_, *stopShare_, *audience_, *screenPicker_, *invite_, *settings_, *peopleButton_;
     QPushButton *inputChevron_,*allowRequest_,*denyRequest_;
     QWidget* requestBar_;QLabel* requestLabel_;
-    QString requestedPeer_;uint8_t requestedInput_=0;
+    QString requestedPeer_,requestedName_;uint8_t requestedInput_=0;
     QLabel* peopleHeading_;
     SessionSettingsDrawer* settingsDrawer_;
     SharedRoomPolicyEditor* roomPolicy_;

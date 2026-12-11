@@ -195,6 +195,10 @@ watching another screen. To give or revoke control directly, click the eye
 beside **Your screen**, [choose the viewer by name](design/09-shared-room-viewer-access.png), then choose the input.
 Click outside the menu or press **Escape** to close it.
 
+If room members share a nickname, match the short tag beside the name in
+the request or viewer list with the tag in **People** before giving control.
+The tag identifies that room membership only.
+
 [See two people sharing](design/05-shared-room.png), [view the same room as
 its host](design/06-shared-room-host.png), or [see the host’s settings drawer](design/07-shared-room-settings.png).
 

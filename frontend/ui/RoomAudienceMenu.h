@@ -20,6 +20,7 @@ public:
         auto* content=new QWidget;auto* body=new QVBoxLayout(content);body->setContentsMargins(12,8,12,8);body->setSpacing(6);
         auto* title=new QLabel("Watching your screen");body->addWidget(title);
         list_=new QListWidget;list_->setObjectName("roomAudienceNames");list_->setAccessibleName(title->text());
+        list_->setTextElideMode(Qt::ElideMiddle);
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);list_->setFrameShape(QFrame::NoFrame);body->addWidget(list_);
         header_=new QWidget;auto* header=new QHBoxLayout(header_);header->setContentsMargins(0,0,0,0);body->addWidget(header_);
         label_=new QLabel;label_->setTextFormat(Qt::PlainText);label_->setWordWrap(true);header->addWidget(label_,1);
@@ -31,8 +32,14 @@ public:
         for(int i=0;i<3;++i){
             auto* button=new RoomInputChoice(names_[i],actions_);buttons_[i]=button;
             button->setObjectName("audienceCapability");button->setProperty("capability",int(caps_[i]));button->setIcon(uiIcon(icons_[i]));row->addWidget(button);
-            connect(button,&QToolButton::pressed,this,[this,i]{pressedPeer_=peer();pressedAction_=verbs_[i];});
-            connect(button,&QToolButton::clicked,this,[this,i]{if(pressedPeer_==peer()&&pressedAction_==verbs_[i])act(caps_[i],pressedAction_);});
+            connect(button,&QToolButton::pressed,this,[this,i]{
+                pressedPeer_=peer();pressedName_=nameFor(pressedPeer_);pressedAction_=verbs_[i];
+            });
+            connect(button,&QToolButton::clicked,this,[this,i]{
+                if(pressedPeer_!=peer() || pressedAction_!=verbs_[i])return;
+                // A rename requires a fresh grant, but must never block revocation.
+                if(pressedAction_==Action::Revoke || pressedName_==nameFor(pressedPeer_))act(caps_[i],pressedAction_);
+            });
         }
         connect(deny_,&QPushButton::pressed,this,[this]{pressedPeer_=peer();pressedDeny_=denyCap_;});
         connect(deny_,&QPushButton::clicked,this,[this]{if(pressedPeer_==peer() && pressedDeny_==denyCap_)act(denyCap_,Action::Deny);});
@@ -104,5 +111,5 @@ private:
     const std::array<QString,3> icons_{"mouse","keyboard","gamepad"};
     const std::array<uint8_t,3> caps_{screenshare::input::Mouse,screenshare::input::Keyboard,screenshare::input::Gamepad};
     std::array<RoomInputChoice*,3> buttons_{};std::array<Action,3> verbs_{};
-    Viewers viewers_;QString pressedPeer_;Action pressedAction_{};bool known_=false;uint8_t denyCap_=0,pressedDeny_=0;QTimer refresh_;
+    Viewers viewers_;QString pressedPeer_,pressedName_;Action pressedAction_{};bool known_=false;uint8_t denyCap_=0,pressedDeny_=0;QTimer refresh_;
 };
