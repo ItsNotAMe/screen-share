@@ -2071,6 +2071,16 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     QJsonArray steadySamples;
     RoomSessionConfig config; config.room.origin = origin; config.room.host = true;
     config.room.nickname = "Source host"; config.room.name = "Source switch";
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    // Keep the real Windows capture identity and input service; record the
+    // final driver calls instead of moving the user's mouse or typing.
+    auto target=std::make_shared<screenshare::input::DesktopTargetState>();
+    auto desktop=std::make_shared<DesktopInputEvidence>();
+    auto pad=std::make_shared<RecordingGamepadSink>();
+    config.media.inputTarget=target;
+    config.media.inputSink=std::make_shared<screenshare::input::DesktopSink>(target,pad,
+        [desktop](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(desktop);});
+#endif
     config.media.audio.source = screenshare::AudioCaptureSource::SystemOutput;
     config.media.preferences.resolution = ResolutionMode::Native;
     auto hostAudio = std::make_shared<proof::AudioEvidence>(); hostAudio->captureUnavailable = true;
@@ -2091,6 +2101,7 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
         throw;
     }
     config.room.host = false; config.room.roomId = host.session().status().roomId;
+    config.media.inputSink.reset();config.media.inputTarget.reset();
     auto audio = std::make_shared<proof::AudioEvidence>();
     RoomApplication viewerApp(config, Factory(audio), true,InputProofPresentation()); viewerApp.show();
     auto& viewer = *viewerApp.session();
@@ -2274,11 +2285,32 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     }
     const auto beforeClose=host.session().status();
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    using namespace screenshare::input;
+    const auto participant=viewer.session().status().peerId,publisher=beforeClose.peerId;
+    const auto hostPort=host.session().input(),viewerPort=viewer.session().input();
+    auto hold=[&] {
+        Check(hostPort->Grant(participant,Mouse|Keyboard|Gamepad));
+        Wait([&]{auto states=viewerPort->Read();return states.size()==1 && states.front().granted==7;});
+        const auto epoch=viewerPort->Read().front().permission;
+        Event key;key.kind=Kind::Key;key.key='W';key.scan=0x11;key.sourceGeneration=target->Read().generation;key.down=true;
+        Event button;button.kind=Kind::Button;button.sourceGeneration=key.sourceGeneration;button.down=true;
+        Event report;report.kind=Kind::Pad;report.buttons=0x1000;
+        Check(key.sourceGeneration && viewerPort->SubmitIfCurrent(publisher,epoch,key) && viewerPort->SubmitIfCurrent(publisher,epoch,button));
+        Wait([&]{Check(viewerPort->SubmitIfCurrent(publisher,epoch,report));return desktop->keyHeld && desktop->buttonHeld && pad->buttons==report.buttons;});
+        return epoch;
+    };
+    const auto retired=hold();
     replacement.Close();
 #else
     *closedSource=true;
 #endif
     Wait([&]{return host.session().status().stream.capture.state==HostMediaState::SourceUnavailable;});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Wait([&]{return !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons && !viewerPort->Read().front().granted;});
+    Event late;late.kind=Kind::Pad;late.buttons=0x1000;
+    Check(!hostPort->Grant(participant,Gamepad) && !viewerPort->SubmitIfCurrent(publisher,retired,late));
+    const auto oldDesktopEvents=desktop->applied.load();
+#endif
     Check(host.session().status().phase==RoomPhase::Active && host.session().status().activePeers==2);
     Wait([&]{return viewer.session().status().stream.remoteShare.state==HostShareState::SourceUnavailable &&
         secondViewer.session()->session().status().stream.remoteShare.state==HostShareState::SourceUnavailable;});
@@ -2310,6 +2342,10 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
     }
     // The same status path must distinguish a temporary minimized-window pause.
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Check(!viewerPort->Read().front().granted && !viewerPort->SubmitIfCurrent(publisher,retired,late) && desktop->applied==oldDesktopEvents);
+    hold();
+    const auto allocations=pad->grants.load();
+    const auto beforeMinimize=target->Identity();
     ShowWindow(captureWindow,SW_MINIMIZE);
 #else
     *minimizedSource=true;
@@ -2322,12 +2358,31 @@ QJsonArray SourceSwitchScenario(const std::string& origin) {
         Check(viewer.grab().save(QDir(output).filePath("viewer-source-minimized.png")));
     const auto beforeRestore=frames;
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Check(target->Identity().awaitingFrame);
+    Wait([&]{return !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons;});
+    Check(viewerPort->Read().front().granted==7 && pad->grants==allocations);
     ShowWindow(captureWindow,SW_RESTORE);
 #else
     *minimizedSource=false;
 #endif
     Wait([&]{return frames>beforeRestore+10 && viewer.session().status().stream.remoteShare.state==HostShareState::Live &&
         viewer.findChild<QWidget*>("roomVideo")->accessibleDescription().isEmpty();});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Check(!target->Identity().awaitingFrame && !desktop->keyHeld && !desktop->buttonHeld && !pad->buttons);
+    const auto postRestore=viewerPort->Read().front();
+    if(postRestore.granted!=7 || pad->grants!=allocations){
+        const auto restored=target->Identity();
+        for(auto s:hostPort->Read())if(s.peer==participant)std::cerr<<"Restore host caps "<<int(s.granted)<<" reason "<<int(s.reason)<<" applied "<<s.applied<<" rejected "<<s.rejected<<'\n';
+        std::cerr<<"Restore viewer caps "<<int(postRestore.granted)<<" target generations "<<beforeMinimize.generation<<" -> "<<restored.generation
+            <<" final geometry unchanged "<<(beforeMinimize.target==restored.target)<<" allocations "<<allocations<<" -> "<<pad->grants.load()<<'\n';
+    }
+    // The queue watchdog can renew its packet epoch without changing the grant.
+    Check(postRestore.granted==7 && pad->grants==allocations);
+    Event fresh;fresh.kind=Kind::Key;fresh.key='A';fresh.scan=0x1e;fresh.down=true;fresh.sourceGeneration=target->Read().generation;
+    Check(viewerPort->SubmitIfCurrent(publisher,postRestore.permission,fresh));Wait([&]{return desktop->keyHeld.load();});
+    fresh.down=false;Check(viewerPort->SubmitIfCurrent(publisher,postRestore.permission,fresh));Wait([&]{return !desktop->keyHeld;});
+    hostPort->Revoke(participant);
+#endif
 #ifndef SCREENSHARE_WINDOWS_UI_PROOF
     const auto beforeFailure=host.session().status();
     *failedSource=true;

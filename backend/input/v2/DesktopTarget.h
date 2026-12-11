@@ -37,7 +37,9 @@ public:
     void Touch(DesktopTarget target) {
         std::lock_guard lock(mutex_);
         if(target==current_.target)seen_=std::chrono::steady_clock::now();
-        else if(target.source==current_.target.source)current_.generation=0;
+        // During restore DWM can report animation bounds before WGC has new
+        // pixels. Input is already blocked. Only Publish can resume it.
+        else if(target.source==current_.target.source && !current_.awaitingFrame)current_.generation=0;
     }
     void Minimized(DesktopTarget target) {
         std::lock_guard lock(mutex_);

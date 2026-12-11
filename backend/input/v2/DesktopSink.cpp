@@ -29,7 +29,7 @@ bool DesktopSink::Grant(const std::string& peer,uint8_t caps,int slot) {
         if((caps&Mouse) && !target.target.mouseMapped && !target.target.window)return false;
         for(const auto& [id,owner]:owners_)if(caps&owner.capabilities&(Mouse|Keyboard))return false;
         device=factory_(target.target,caps&3);
-        if(!device || !device->Healthy())return false;
+        if(!device || !(target.awaitingFrame?device->HealthyWhileAwaitingFrame():device->Healthy()))return false;
     }
     if((caps&Gamepad) && (!pads_ || !pads_->Grant(peer,Gamepad,slot)))return false;
     owners_.emplace(peer,Owner{caps,target.generation,target.target.source,bool(target.target.window),false,std::move(device)});return true;
@@ -40,7 +40,8 @@ bool DesktopSink::Healthy(const std::string& peer) {
     const auto current=target_->Identity();
     const bool healthy=current.generation && current.target.source==owner.source &&
         (!(owner.capabilities&(Mouse|Keyboard)) || current.generation==owner.generation) &&
-        (!(owner.capabilities&Gamepad) || pads_->Healthy(peer)) && (!owner.device || owner.device->Healthy());
+        (!(owner.capabilities&Gamepad) || pads_->Healthy(peer)) &&
+        (!owner.device || (current.awaitingFrame?owner.device->HealthyWhileAwaitingFrame():owner.device->Healthy()));
     // Release held input on focus loss or stale geometry, retaining identity and
     // ownership. Actual invalidation/generation changes still fail health.
     if(healthy && owner.device) {
@@ -127,7 +128,9 @@ public:
         injector_.SetMouseMonitoringEnabled(caps&Mouse);
     }
     ~WindowsDesktopDevice() override {Release();}
-    bool Healthy() override {
+    bool Healthy() override {return CheckWindow(true);}
+    bool HealthyWhileAwaitingFrame() override {return CheckWindow(false);}
+    bool CheckWindow(bool checkBounds) {
         if(!target_.window)return true;
         const auto window=reinterpret_cast<HWND>(target_.window);
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);
@@ -136,7 +139,7 @@ public:
         // Minimize is a temporary input pause, including while the host grants
         // control from another window. Focused() prevents all injection here.
         if (IsIconic(window)) return true;
-        if (!(caps_&Mouse)) return true;
+        if (!checkBounds || !(caps_&Mouse)) return true;
         // Raw game input only needs identity. Absolute input below still needs
         // the exact pixel mapping and is discarded when it is unavailable.
         if (!target_.mouseMapped) return true;

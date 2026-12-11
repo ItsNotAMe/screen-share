@@ -197,10 +197,15 @@ void WindowKeyboardWithoutMouseGeometry() {
     sink->Release("keyboard");
     Check(!sink->Grant("keyboard", Keyboard, 0));
     // Matching geometry still allows mouse control, with exclusive ownership.
-    state->Publish(CapturedInputTarget(identity, identity.width, identity.height));
+    const auto mapped=CapturedInputTarget(identity, identity.width, identity.height);
+    state->Publish(mapped);
     Check(sink->Grant("combined", Mouse | Keyboard, 0));
-    sink->Release("combined");
+    state->Minimized(mapped);
+    Check(SetWindowPos(window.handle,nullptr,identity.left+40,identity.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE));
+    Check(sink->Healthy("combined")); // Bounds can differ before the restored capture frame.
     RemovePropW(window.handle, property.c_str());
+    Check(!sink->Healthy("combined")); // Window identity is still required, even during restore.
+    sink->Release("combined");
 }
 void RestrictKeepsDevices() {
     auto target=std::make_shared<DesktopTargetState>();
@@ -273,6 +278,9 @@ void RestoredWindowWaitsForPixels() {
     Event pad;pad.kind=Kind::Pad;pad.buttons=1;pad.leftTrigger=128;pad.axes[0]=-30000;
     Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad));
     state->Minimized(window);Check(sink.Healthy("viewer") && !evidence->held && !pads->buttons);
+    auto animation=window;animation.left+=50;animation.mouseMapped=false;
+    state->Touch(animation); // DWM animation bounds without new capture pixels.
+    Check(state->Identity().generation==generation && state->Identity().awaitingFrame && sink.Healthy("viewer"));
     state->Touch(window); // Windows has restored focus and bounds, but WGC has no new frame yet.
     Check(sink.Apply("viewer",key) && sink.Apply("viewer",pad) && !evidence->held && !pads->buttons);
     Check(state->Publish(window)==generation && sink.Apply("viewer",key) && evidence->held);

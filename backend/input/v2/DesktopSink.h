@@ -9,6 +9,7 @@ class DesktopDevice {
 public:
     virtual ~DesktopDevice()=default;
     virtual bool Healthy()=0;
+    virtual bool HealthyWhileAwaitingFrame() { return Healthy(); }
     // Focus is temporary availability, not a reason to revoke permission.
     virtual bool Focused()=0;
     virtual void ReleaseHeldInput() noexcept=0;
