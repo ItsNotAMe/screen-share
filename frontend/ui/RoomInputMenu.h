@@ -28,6 +28,14 @@ public:
         setFocus(Qt::PopupFocusReason);
     }
 protected:
+    // Interactive children handle their own clicks. An ignored click that
+    // bubbles up from padding or a label must not activate the QWidgetAction.
+    void mousePressEvent(QMouseEvent* e) override{
+        if(rect().contains(e->position().toPoint()))e->accept();else RoomMenu::mousePressEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override{
+        if(rect().contains(e->position().toPoint()))e->accept();else RoomMenu::mouseReleaseEvent(e);
+    }
     void updatePopupSize(){
         if(!content_)return;
         content_->ensurePolished();content_->layout()->activate();

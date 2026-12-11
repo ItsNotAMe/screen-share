@@ -3053,6 +3053,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             Check(softened && stroke);
         }
     };
+    auto checkMenuPadding=[](QMenu* menu){
+        auto* body=menu->findChild<QWidget*>("roomInputMenuBody");Check(body);
+        for(auto* target:{body,static_cast<QWidget*>(menu)}){
+            const QPoint at=target==body?QPoint(3,3):QPoint(1,1);
+            for(auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}){
+                QMouseEvent e(type,QPointF(at),QPointF(target->mapToGlobal(at)),Qt::LeftButton,
+                    type==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton,Qt::NoModifier);
+                QApplication::sendEvent(target,&e);
+                Check(menu->isVisible());
+            }
+        }
+    };
     auto confirmRemoval=[&](RoomApplication& app,const QString& name,bool confirm) {
         QPushButton* options=nullptr;
         for (auto* opt:app.window().findChildren<QPushButton*>("memberOptions"))
@@ -3236,6 +3248,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
         checkRoundedMenu(menu);
     };
     verifyAudienceLayout(audienceMenu,audienceList);
+    checkMenuPadding(audienceMenu);Check(audienceList->currentRow()==1);
     // A deliberate stop must survive the server's updated roster and media teardown.
     for(auto* tile:casey->window().findChildren<QPushButton*>("watchMember"))if(tile->isChecked())tile->click();
     Wait([&]{return !media(*casey,false);});
@@ -3531,6 +3544,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation) {
             hint->contentsRect().width()>=hint->fontMetrics().horizontalAdvance(hint->text()));
     }
     const auto menuSize=viewerMenu->size();
+    checkMenuPadding(viewerMenu);
     gameMouse->setChecked(true);
     Check(viewerMenu->size()==menuSize && canvas->size()==originalSize);
     if(!previews.isEmpty())Check(viewerMenu->grab().save(QDir(previews).filePath("shared-room-input-controls.png")));
