@@ -2968,14 +2968,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     QTemporaryDir profiles;
     Check(profiles.isValid());
     auto blairPad=std::make_shared<RecordingGamepadSink>();
+    auto blairTarget=std::make_shared<screenshare::input::DesktopTargetState>();
     auto app = [&](const QString& name) {
         const auto path = profiles.filePath(name + ".ini");
         RoomProfile profile(path); Check(profile.saveNickname(name));
         const auto art=qEnvironmentVariable(name=="Alice"?"SCREENSHARE_ROOM_DEMO_GAME":"SCREENSHARE_ROOM_DEMO_EDITOR");
         auto sample=art.isEmpty()?nullptr:roomPreview::source(art);
         Check(art.isEmpty() || sample);
-        auto createRuntime = [name,blairPad,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
-            if(name!="Casey")options.inputSink=name=="Blair"?blairPad:std::make_shared<RecordingGamepadSink>();
+        auto createRuntime = [name,blairPad,blairTarget,factory=Factory(std::make_shared<proof::AudioEvidence>(),QSize(320,180),{},{},{},sample)](WindowsRoomRuntimeOptions options) {
+            if(name=="Blair")options.inputSink=std::make_shared<screenshare::input::DesktopSink>(blairTarget,blairPad,
+                [](auto,uint8_t){return std::make_unique<RecordingDesktopDevice>(std::make_shared<DesktopInputEvidence>());});
+            else if(name!="Casey")options.inputSink=std::make_shared<RecordingGamepadSink>();
             options.useDefaultStun=false;
             return factory(std::move(options));
         };
@@ -3968,6 +3971,27 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     auto hostInput=media(*blair,true)->session().input();
     auto* otherVideo=media(*alice,false);
     const auto other=otherVideo->session().status().peerId;
+    {
+        using namespace screenshare::input;
+        auto ac=otherVideo->session().input(),cc=media(*casey,false)->session().input();
+        Wait([&]{auto x=stateFor(ac,peer),y=stateFor(cc,peer);return x && y && x->ready && y->ready;});
+        Check(ac->Request(peer,Mouse) && cc->Request(peer,Mouse|Gamepad));
+        Wait([&]{auto x=stateFor(hostInput,other),y=stateFor(hostInput,rejoined);
+            return x && y && x->requested==Mouse && y->requested==(Mouse|Gamepad);});
+        auto* manager=media(*blair,true)->inputControls();
+        const DesktopTarget geometry{1,0,0,0,0,320,180};blairTarget->Publish(geometry);
+        Check(manager->changePeerAccess(QString::fromStdString(other),Mouse,RoomGamepadControl::PeerAction::Allow));
+        Wait([&]{return stateFor(ac,peer)->granted==Mouse;});
+        // Casey's controller can be approved while their mouse request waits for Alice.
+        auto* allow=button(*blair,"allowRoomInput");
+        Wait([&]{return allow->isVisible() && allow->isEnabled() && allow->accessibleName().contains("Casey requested controller");});
+        allow->click();Wait([&]{return stateFor(cc,peer)->granted==Gamepad;});
+        Wait([&]{return !allow->isEnabled() && allow->accessibleName().contains("Casey requested mouse");});
+        Check(manager->changePeerAccess(QString::fromStdString(other),Mouse,RoomGamepadControl::PeerAction::Revoke));
+        Wait([&]{return allow->isEnabled();});blairTarget->Publish(geometry);allow->click();
+        Wait([&]{return stateFor(cc,peer)->granted==(Mouse|Gamepad) && !stateFor(ac,peer)->granted;});
+        hostInput->Revoke(rejoined);Wait([&]{return !stateFor(cc,peer)->granted;});
+    }
     for(const auto& who:{other,rejoined}){
         Wait([&]{auto s=stateFor(hostInput,who);return s && s->ready;});
         Check(hostInput->Grant(who,screenshare::input::Gamepad));

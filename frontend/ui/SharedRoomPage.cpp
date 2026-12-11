@@ -899,20 +899,28 @@ void SharedRoomPage::UpdateInputRequest(){
     const auto port=publisher_ && !ending_ && publisher_->isEnabled()?publisher_->session().input():nullptr;
     if(port){
         const auto states=port->Read();
+        QString waitingId,waitingMessage,waitingHint;
+        uint8_t waitingCap=0;
+        auto show=[&](const QString& id,uint8_t cap,const QString& message,const QString& hint){
+            requestedPeer_=id;requestedInput_=cap;
+            static_cast<MemberName*>(requestLabel_)->setName(message);requestLabel_->setToolTip(message.toHtmlEscaped());
+            allowRequest_->setAccessibleName("Allow: "+message);denyRequest_->setAccessibleName("Deny: "+message);
+            allowRequest_->setEnabled(hint.isEmpty());allowRequest_->setToolTip(hint);requestBar_->show();
+        };
         for(const auto& s:states)if(s.ready && s.requested && !s.grantPending && !s.revokePending){
             const auto id=QString::fromStdString(s.peer);
             const auto name=static_cast<AudienceButton*>(audience_)->access->nameFor(id);if(name.isEmpty())continue;
             for(const auto& [cap,kind]:{std::pair{input::Mouse,"mouse"},std::pair{input::Keyboard,"keyboard"},std::pair{input::Gamepad,"controller"}})if(s.requested&cap){
-                requestedPeer_=id;requestedInput_=cap;
                 const auto message=name+" requested "+kind+" access";
-                static_cast<MemberName*>(requestLabel_)->setName(message);requestLabel_->setToolTip(message.toHtmlEscaped());
-                allowRequest_->setAccessibleName("Allow: "+message);denyRequest_->setAccessibleName("Deny: "+message);
-                const bool busy=input::ExclusiveControlInUse(states,s.peer,cap);
-                allowRequest_->setEnabled(s.hostInputEnabled && !busy && publisher_->session().status().stream.capture.state!=media::HostMediaState::SourceUnavailable);
-                allowRequest_->setToolTip(s.hostInputEnabled ? QString{} : QStringLiteral("Remote input is off on this host"));
-                requestBar_->show();return;
+                QString hint;
+                if(!s.hostInputEnabled)hint="Remote input is off on this host";
+                else if(input::ExclusiveControlInUse(states,s.peer,cap))hint="Another viewer has this control";
+                else if(publisher_->session().status().stream.capture.state==media::HostMediaState::SourceUnavailable)hint="The shared source is unavailable";
+                else {show(id,cap,message,{});return;}
+                if(!waitingCap){waitingId=id;waitingCap=cap;waitingMessage=message;waitingHint=hint;}
             }
         }
+        if(waitingCap){show(waitingId,waitingCap,waitingMessage,waitingHint);return;}
     }
     requestedPeer_.clear();requestedInput_=0;requestBar_->hide();
 }
