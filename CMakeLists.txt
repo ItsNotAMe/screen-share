@@ -737,6 +737,10 @@ if(SCREENSHARE_BUILD_QT_UI)
                 target_compile_definitions(RoomUiWindowsTests PRIVATE SCREENSHARE_WINDOWS_UI_PROOF)
                 add_test(NAME shared-room-player COMMAND RoomUiTests --player-window)
                 set_tests_properties(shared-room-player PROPERTIES TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                add_test(NAME shared-room-player-monitors COMMAND RoomUiTests --player-monitors)
+                set_tests_properties(shared-room-player-monitors PROPERTIES TIMEOUT 35
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    ENVIRONMENT "QT_QPA_PLATFORM=offscreen:configfile=tests/fixtures/player-screens.json")
                 add_test(NAME shared-room-player-windows COMMAND RoomUiWindowsTests --player-window)
                 set_tests_properties(shared-room-player-windows PROPERTIES TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=windows;SCREENSHARE_VISIBLE_TESTS=0")
                 if(SCREENSHARE_NODE_EXECUTABLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/node_modules/miniflare/package.json")

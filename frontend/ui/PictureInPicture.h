@@ -28,6 +28,7 @@ protected:
     bool eventFilter(QObject*, QEvent*) override;
     bool nativeEvent(const QByteArray&, void*, qintptr*) override;
     void closeEvent(QCloseEvent*) override;
+    void moveEvent(QMoveEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
     void layoutControls();

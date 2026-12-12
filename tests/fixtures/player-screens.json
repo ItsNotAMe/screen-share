@@ -1,0 +1,6 @@
+{
+  "screens": [
+    {"name": "Main", "x": 0, "y": 0, "width": 1280, "height": 720, "dpr": 1},
+    {"name": "Left", "x": -1600, "y": 120, "width": 1600, "height": 1000, "logicalDpi": 144, "logicalBaseDpi": 96}
+  ]
+}

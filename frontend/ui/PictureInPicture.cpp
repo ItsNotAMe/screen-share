@@ -92,11 +92,19 @@ PictureInPicture::PictureInPicture(RoomProfile* profile, VideoFrameWidget* video
     });
     saveTimer_.setSingleShot(true);
     connect(&saveTimer_,&QTimer::timeout,this,[this]{ save(); });
-    connect(qApp,&QGuiApplication::screenRemoved,this,[this]{
-        QTimer::singleShot(0,this,[this]{
-            if(shell_ && !full_){dragStart_={};fit(floating_);}
-        });
-    });
+    auto refit=[this]{
+        if(!shell_ || full_ || isMinimized() || isMaximized())return;
+        dragStart_={};
+        fit(floating_);
+        saveTimer_.start(300);
+    };
+    auto watchScreen=[this,refit](QScreen* display){
+        connect(display,&QScreen::availableGeometryChanged,this,refit,Qt::QueuedConnection);
+        connect(display,&QScreen::geometryChanged,this,refit,Qt::QueuedConnection);
+    };
+    for(auto* display:QGuiApplication::screens())watchScreen(display);
+    connect(qApp,&QGuiApplication::screenAdded,this,watchScreen);
+    connect(qApp,&QGuiApplication::screenRemoved,this,refit,Qt::QueuedConnection);
 }
 PictureInPicture::~PictureInPicture() {
     qApp->removeEventFilter(this);
@@ -110,8 +118,20 @@ void PictureInPicture::setViewerName(const QString& name) {
 }
 void PictureInPicture::fit(QRect requested) {
     auto* monitor=requested.isValid()?QGuiApplication::screenAt(requested.center()):nullptr;
+    // Mixed scaling can leave gaps in Qt's virtual desktop. Keep a window
+    // straddling a gap on the display that still contains most of it.
+    if(!monitor && requested.isValid()){
+        int best=0;
+        for(auto* display:QGuiApplication::screens()){
+            const auto overlap=requested.intersected(display->availableGeometry());
+            const int visible=overlap.width()*overlap.height();
+            if(visible>best){monitor=display;best=visible;}
+        }
+    }
     if(!monitor)monitor=shell_?shell_->screen():screen();
+    if(!monitor)return;
     const auto area=monitor->availableGeometry();
+    if(area.isEmpty())return;
     const int limit=qMin(area.width(),int(area.height()*aspect_));
     const int w=qBound(qMin(300,limit),requested.isValid()?requested.width():400,limit);
     QRect next(QPoint(),QSize(w,qRound(w/aspect_)));
@@ -211,6 +231,15 @@ void PictureInPicture::layoutControls() {
     // of it, keeping the swap chain at the full viewport size.
     video_->setOverlayExclusion(holes);
 }
+void PictureInPicture::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    // Windows can move the window independently of our mouse drag handler.
+    if(shell_ && isVisible() && !full_ && !isFullScreen() && !isMaximized() && !isMinimized() &&
+       dragStart_.isNull() && floating_!=geometry()) {
+        floating_=geometry();
+        saveTimer_.start(300);
+    }
+}
 void PictureInPicture::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     if(full_)clearMask();else setMask(rounded(rect(),10));
@@ -224,9 +253,14 @@ void PictureInPicture::reveal() {
 void PictureInPicture::toggleFull() {
     if(through_)return;
     dragStart_={};
-    full_=!full_;
-    if(full_)showFullScreen();
-    else {showNormal();fit(floating_);}
+    if(!full_){full_=true;showFullScreen();}
+    else {
+        // Ignore intermediate Windows moves until the floating state is back.
+        showNormal();
+        full_=false;
+        fit(floating_);
+        setMask(rounded(rect(),10));
+    }
     layoutControls();reveal();
 }
 void PictureInPicture::setClickThrough(bool enable) {

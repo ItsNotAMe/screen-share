@@ -3123,12 +3123,12 @@ static void RoomStillPrivacy() {
     update({1,2,3,5,6},2);
     Check(delivered.size()==5 && delivered.value(6)==after);
 }
-static void PlayerWindowScenario() {
+static void PlayerWindowScenario(bool multipleScreens) {
     QTemporaryDir temp;
     Check(temp.isValid());
     const auto path=temp.filePath("profile.ini");
     RoomProfile profile(path);
-    Check(profile.savePlayerGeometry({70000,50000,410,231}));
+    Check(profile.savePlayerGeometry(multipleScreens?QRect(250,200,410,231):QRect(70000,50000,410,231)));
     QWidget shell;
     auto* stage=new QVBoxLayout(&shell);
     auto* video=new VideoFrameWidget;
@@ -3175,21 +3175,42 @@ static void PlayerWindowScenario() {
     drag(original.bottomRight()-QPoint(5,5),{-60,-30});
     const auto resized=player.geometry();
     Check(resized.width()==original.width()-60 && resized.height()==qRound(resized.width()*9./16));
-    mouse(QEvent::MouseButtonDblClick,resized.center(),Qt::LeftButton,Qt::LeftButton);
+    if(multipleScreens) {
+        Check(QGuiApplication::screens().size()==2);
+        auto* left=QGuiApplication::screenAt(QPoint(-1000,350));
+        Check(left);
+        const auto other=left->availableGeometry();
+        Check(other.right()<work.left() && left->devicePixelRatio()!=player.screen()->devicePixelRatio());
+        // Drop with the centre in the logical gap beside the scaled screen.
+        auto gap=QPoint(other.right()+20,other.center().y());
+        Check(!QGuiApplication::screenAt(gap));
+        drag(resized.center(),gap-resized.center());
+        Check(other.contains(player.geometry()));
+        drag(player.geometry().center(),other.center()-player.geometry().center());
+        QApplication::processEvents();
+        Check(other.contains(player.geometry()) && QGuiApplication::screenAt(player.geometry().center())==left);
+    }
+    // Windows can relocate the player without sending any of our drag events.
+    player.move(player.pos()+QPoint(35,-14));
+    QApplication::processEvents();
+    const auto relocated=player.geometry();
+    Check(relocated!=resized);
+    mouse(QEvent::MouseButtonDblClick,relocated.center(),Qt::LeftButton,Qt::LeftButton);
     Wait([&]{return player.isFullScreen();});
     QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
     QApplication::sendEvent(&player,&esc);
-    Wait([&]{return !player.isFullScreen() && player.geometry()==resized;});
+    Wait([&]{return !player.isFullScreen();});
+    Check(player.geometry()==relocated);
     back->click();
     Check(!player.isVisible() && !shell.isMinimized() && video->window()==&shell && !stops);
-    Check(RoomProfile(path).playerGeometry()==resized);
+    Check(RoomProfile(path).playerGeometry()==relocated);
     QApplication::processEvents();
     player.open(&shell,"Another very long nickname · 12345");
-    Check(player.geometry()==resized && player.findChild<QLabel*>("playerName")->geometry().right()<pass->x());
+    Check(player.geometry()==relocated && player.findChild<QLabel*>("playerName")->geometry().right()<pass->x());
     Wait([&]{return !back->isVisible();});
     Check(player.isVisible() && shell.isMinimized());
     Check(surface->mask().isEmpty());
-    mouse(QEvent::MouseMove,resized.center(),Qt::NoButton,Qt::NoButton);
+    mouse(QEvent::MouseMove,relocated.center(),Qt::NoButton,Qt::NoButton);
     Check(back->isVisible());
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     // Only the private desktop gets a native window or test shortcut.
@@ -4742,8 +4763,8 @@ int main(int argc, char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs); // Deterministic file-picker interaction in UI proofs.
     QApplication application(argc, argv); application.setQuitOnLastWindowClosed(false);
     QApplication::setStyle("Fusion");
-    if(argc==2 && std::string(argv[1])=="--player-window") {
-        try { PlayerWindowScenario();std::cout<<"Player window passed\n";return 0; }
+    if(argc==2 && (std::string_view(argv[1])=="--player-window" || std::string_view(argv[1])=="--player-monitors")) {
+        try { PlayerWindowScenario(std::string_view(argv[1])=="--player-monitors");std::cout<<"Player window passed\n";return 0; }
         catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
     }
     if(argc==2 && std::string(argv[1])=="--game-mouse-unlock") {
