@@ -1,5 +1,9 @@
 #include "QuietTestDesktop.h"
 #include "ui/AppShellWindow.h"
+#include "ui/RoomInputMenu.h"
+#include <QComboBox>
+#include <QAbstractItemView>
+#include <QVBoxLayout>
 #include "WindowPlacementChecks.h"
 #include <QApplication>
 #include <QPushButton>
@@ -40,6 +44,27 @@ int main(int argc,char** argv) {
                 }
             }
         }
-        std::cout<<"Caption button hit tests passed at scale "<<window.devicePixelRatioF()<<" (normal, maximized, restored)\n";
+        auto checkPopup=[&](QWidget* popup,const char* name){
+            Pump();Pump();
+            if(!popup || !popup->isVisible())throw std::runtime_error(std::string(name)+" did not stay open");
+            auto handle=reinterpret_cast<HWND>(popup->winId());
+            if(GetWindowLongPtrW(handle,GWL_EXSTYLE)&WS_EX_TOPMOST)
+                throw std::runtime_error(std::string(name)+" floats above unrelated applications");
+            SendMessageW(hwnd,WM_ACTIVATEAPP,FALSE,0);
+            Pump();
+            if(popup->isVisible())throw std::runtime_error("Popup stayed open after switching apps");
+        };
+        RoomInputMenu menu(&window);
+        auto* body=new QWidget;
+        (new QVBoxLayout(body))->addWidget(new QPushButton("Volume"));
+        menu.setContent(body);
+        menu.openBelowRight(window.findChild<QPushButton*>("TitleSettings"));
+        checkPopup(&menu,"Room menu");
+        SendMessageW(hwnd,WM_ACTIVATEAPP,TRUE,0);
+        QComboBox choice(&window);
+        choice.addItems({"First","Second"});
+        choice.move(80,100);choice.show();choice.setFocus();Pump();choice.showPopup();
+        checkPopup(choice.view()->window(),"Combo box");
+        std::cout<<"Caption and popup tests passed at scale "<<window.devicePixelRatioF()<<"\n";
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

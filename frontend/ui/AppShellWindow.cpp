@@ -35,6 +35,16 @@
 
 namespace {
 
+#ifdef _WIN32
+bool popupBelongsTo(QWidget* popup, const QWidget* shell)
+{
+    if (!popup || popup->windowType() != Qt::Popup) return false;
+    for (auto* owner = popup->parentWidget(); owner; owner = owner->parentWidget())
+        if (owner == shell) return true;
+    return false;
+}
+#endif
+
 QPixmap renderSvgResource(const QString& path, const QSize& size, const QString& color = QString())
 {
     QFile file(path);
@@ -384,6 +394,24 @@ void AppShellWindow::showEvent(QShowEvent* event)
 
 bool AppShellWindow::eventFilter(QObject* watched, QEvent* event)
 {
+#ifdef _WIN32
+    if (event->type() == QEvent::Show || event->type() == QEvent::Expose) {
+        auto* popup = qobject_cast<QWidget*>(watched);
+        if (auto* native = qobject_cast<QWindow*>(watched); native && native->type() == Qt::Popup && native->isExposed())
+            popup = QWidget::find(native->winId());
+        if (popupBelongsTo(popup, this)) {
+            // Qt promotes native popups to topmost while showing them. Keep
+            // the owner relationship, but don't cover other topmost apps.
+            QTimer::singleShot(0, popup, [popup] {
+                if (!popup->isVisible() || !popup->windowHandle()) return;
+                auto hwnd = reinterpret_cast<HWND>(popup->winId());
+                if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)
+                    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            });
+        }
+    }
+#endif
     if (watched == this && (event->type() == QEvent::Move || event->type() == QEvent::Resize ||
                            event->type() == QEvent::WindowStateChange)) captureWindowPlacement();
     if (event->type() == QEvent::MouseButtonPress) {
@@ -493,6 +521,12 @@ bool AppShellWindow::nativeEvent(const QByteArray& eventType, void* message, qin
     }
 
     switch (msg->message) {
+    case WM_ACTIVATEAPP:
+        if (!msg->wParam) {
+            auto* popup = QApplication::activePopupWidget();
+            if (popupBelongsTo(popup, this)) popup->close();
+        }
+        break;
     case WM_HOTKEY:
         if (msg->wParam == kPanicHotkeyId) {
             if (panicHotkeyHandler_) {
