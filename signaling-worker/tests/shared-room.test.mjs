@@ -11,7 +11,10 @@ async function roomFixture(t) {
     export { default, V2Room, V2Directory, V2Control } from './src/v2/worker.ts';
     import { SharedRoom as Base } from './src/shared/room.ts';
     export class SharedRoom extends Base {
+      saves = 0;
+      async save(state) { ++this.saves; return super.save(state); }
       async fetch(request) {
+        if (new URL(request.url).pathname === '/test/saves') return Response.json(this.saves);
         if (new URL(request.url).pathname !== '/test/expire-disconnected') return super.fetch(request);
         await this.lane.run(async () => {
           const state = await this.ctx.storage.get('room');
@@ -49,6 +52,30 @@ async function roomFixture(t) {
   const join = (nickname,password='friends') => request(path+'/join',{v:2,nickname,password});
   return {mf,request,create,a,path,auth,wait,open,join};
 }
+
+test('voice setup, leave and rejoin do not rewrite room storage', async t => {
+  const {mf,a,wait,open,join}=await roomFixture(t);
+  const ar=await open(a), b=await (await join('Blair')).json(), br=await open(b);
+  const ns=await mf.getDurableObjectNamespace('SHARED_ROOMS');
+  const saves=async ()=>(await ns.get(ns.idFromName(a.roomId)).fetch('https://internal/test/saves')).json();
+  const baseline=await saves();
+  assert.ok(baseline>0);
+  const seat=who=>ar.last().members.find(m=>m.id===who.peerId)?.voice;
+  ar.send({type:'voice',join:true});
+  br.send({type:'voice',join:true});
+  await wait(()=>seat(a) && seat(b));
+  const first=seat(b);
+  ar.send({type:'voice.sdp',from:seat(a),to:first,sdp:'offer'});
+  await wait(()=>br.last().sdp==='offer');
+  br.send({type:'voice',join:false});
+  await wait(()=>seat(b)===0);
+  br.send({type:'voice',join:true});
+  await wait(()=>seat(b) && seat(b)!==first);
+  assert.equal(await saves(),baseline);
+  // A normal room change must preserve the socket's join and publish it to late arrivals.
+  const late=await open(await (await join('Casey')).json());
+  assert.equal(late.last().members.find(m=>m.id===b.peerId).voice,seat(b));
+});
 
 test('voice only introduces current opted-in seats and never revives an old join', async t => {
   const {a,wait,open,join}=await roomFixture(t);
