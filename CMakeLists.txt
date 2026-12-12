@@ -743,7 +743,9 @@ if(SCREENSHARE_BUILD_QT_UI)
                     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                     ENVIRONMENT "QT_QPA_PLATFORM=offscreen:configfile=tests/fixtures/player-screens.json")
                 add_test(NAME shared-room-player-windows COMMAND RoomUiWindowsTests --player-window)
-                set_tests_properties(shared-room-player-windows PROPERTIES TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=windows;SCREENSHARE_VISIBLE_TESTS=0")
+                # RegisterHotKey and the native player both require real HWNDs on the private test desktop.
+                set_tests_properties(shared-room-player-windows global-shortcuts-windows PROPERTIES
+                    TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=windows;SCREENSHARE_VISIBLE_TESTS=0")
                 if(SCREENSHARE_NODE_EXECUTABLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/node_modules/miniflare/package.json")
                     add_test(NAME room-v2-qt-ui COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
