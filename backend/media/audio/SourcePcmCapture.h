@@ -28,6 +28,12 @@ public:
         bool attemptedCapture = false;
         try {
             const auto selected = Resolve();
+            if (selected.kind == AudioKind::Process && !selected.processId) {
+                // No safe process subtree. Keep the normal silence cadence
+                // without throwing on every block while the target is blocked.
+                Retire(); selected_.reset(); health_(false);
+                return silence_.Read(block, stop);
+            }
             ValidateAudioSelection(selected);
             if (selected.kind != AudioKind::System && selected.kind != AudioKind::Process)
                 throw std::invalid_argument("Shared-source audio must resolve to system or process audio");

@@ -98,10 +98,18 @@ struct WindowsApplicationAudioTarget::Impl {
     uint32_t Resolve() {
         if (!Live(owner.value)) throw std::runtime_error("Shared audio process exited");
         const auto now = std::chrono::steady_clock::now();
-        if (now < refresh && selected && Live(selected->value)) return target;
+        if (now < refresh && (!target || (selected && Live(selected->value)))) return target;
         const auto processes = Processes(root, created);
         const auto renderers = Renderers(processes);
-        const auto next = ApplicationAudioTarget(root, processes, renderers);
+        const auto next = ApplicationAudioTarget(root, processes, renderers, GetCurrentProcessId());
+        if (!next) {
+            // SourcePcmCapture rejects PID zero and sends silence. Cache the
+            // blocked result too, so a silent launcher isn't scanned at 100 Hz.
+            selected.reset();
+            refresh = now + std::chrono::milliseconds(500);
+            target = 0;
+            return target;
+        }
         const auto identity = std::find_if(processes.begin(), processes.end(), [next](const auto& p) { return p.id == next; });
         auto handle = std::make_unique<Handle>(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, next));
         if (identity == processes.end() || !Live(handle->value) || Created(handle->value) != identity->created)

@@ -23,6 +23,14 @@ void Policy() {
     Check(target({30, 50}) == 10); // Separate native helper branches retain app scope.
     Check(target({30, 30, 60, 70}) == 30); // Other apps and duplicate sessions excluded.
     Check(target({80, 60}) == 10); // Child predating root indicates parent PID reuse.
+    auto sharingLauncher = [&](std::initializer_list<uint32_t> renderers) {
+        return ApplicationAudioTarget(10, processes, {renderers.begin(), renderers.size()}, 20);
+    };
+    Check(sharingLauncher({}) == 0);
+    Check(sharingLauncher({20, 30}) == 0);
+    Check(sharingLauncher({10, 20}) == 0);
+    Check(sharingLauncher({20, 30, 50}) == 50); // Isolated sibling app stays audible.
+    Check(ApplicationAudioTarget(10, processes, {}, 80) == 10);
     processes.erase(processes.begin() + 1); // Missing/exited browser breaks ancestry.
     Check(target({30, 40}) == 10);
     processes.push_back({20, 10, 900}); // Recycled browser PID does not adopt old children.
@@ -47,7 +55,7 @@ void Transitions() {
     bool live = true, healthy = false;
     SourcePcmCapture capture([&] {
         if (!live) throw std::runtime_error("Window owner exited");
-        return AudioSelection{AudioKind::Process, {}, ApplicationAudioTarget(10, processes, renderers)};
+        return AudioSelection{AudioKind::Process, {}, ApplicationAudioTarget(10, processes, renderers, 50)};
     }, [&](AudioSelection source) {
         Check(source.kind == AudioKind::Process); opened.push_back(source.processId);
         return std::make_unique<MarkedCapture>(source.processId, change);
@@ -64,6 +72,10 @@ void Transitions() {
     change = [&] { processes.push_back({40, 20, 400}); renderers = {40}; };
     renderers.clear(); read(0); // Helper restarts during a read: discard old PCM.
     change = {}; read(40); Check(healthy && opened.back() == 40);
+    processes.push_back({50, 10, 500});
+    const auto opens = opened.size();
+    renderers = {50}; read(0); Check(!healthy && opened.size() == opens);
+    renderers = {40, 50}; read(40); Check(healthy && opened.back() == 40);
     live = false; read(0); Check(!healthy); // Never replace a vanished app with system audio.
 }
 void LiveApp(uint32_t process) {

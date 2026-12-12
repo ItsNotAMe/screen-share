@@ -11,7 +11,7 @@ public:
     ~WindowsApplicationAudioTarget();
     WindowsApplicationAudioTarget(const WindowsApplicationAudioTarget&) = delete;
     WindowsApplicationAudioTarget& operator=(const WindowsApplicationAudioTarget&) = delete;
-    uint32_t Resolve();
+    uint32_t Resolve(); // Zero if capturing this tree would include our own playback.
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
