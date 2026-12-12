@@ -69,7 +69,10 @@ export class SharedRoom {
   private async save(s: State) {
     const entered = s.members.filter(m => m.entered);
     const room = s.policy.visibility === 'public' && entered.length ? {
-      roomId: s.id, name: s.policy.name, viewerCount: s.members.length - 1, viewerLimit: s.policy.viewerLimit,
+      roomId: s.id, name: s.policy.name,
+      // Match the roster even when the first member is offline or no successor is online.
+      hostNickname: entered.find(m => m.id === s.moderator)?.name,
+      viewerCount: s.members.length - 1, viewerLimit: s.policy.viewerLimit,
       passwordProtected: !!s.verifier, status: s.members.length > s.policy.viewerLimit ? 'full' as const : 'open' as const
     } : null;
     const signature = JSON.stringify(room);

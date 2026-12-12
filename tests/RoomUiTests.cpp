@@ -5036,6 +5036,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
 #endif
         return;
     }
+    // Keep a separate Home subscription open during the live moderator handoff.
+    RoomApplication directoryGuest(origin, Factory(std::make_shared<proof::AudioEvidence>()),true,
+                             profiles.filePath("directory-guest.ini"),false,true);
+    directoryGuest.show();
+    auto* home=directoryGuest.home();
+    Wait([&]{return directoryGuest.browser()->supportsSharedRooms() && home->findChild<QFrame*>("HomeRoomRow");});
+    QPointer<QFrame> observedRow=home->findChild<QFrame*>("HomeRoomRow");
+    Check(observedRow->property("roomId").toString()==id);
+    Check(observedRow->findChild<QLabel*>("HomeHostNickname")->text()=="Hosted by Alice");
+    home->findChild<QLineEdit*>("roomSearch")->setText("Blair");
+    Check(observedRow->isHidden());
     auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
     tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
     choices->popup(switcher->mapToGlobal(QPoint()));auto* departed=choiceFor(a);Check(departed && departed->isEnabled());
@@ -5045,6 +5056,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{return choices->isVisible() && !departed->isEnabled() && departed->text().endsWith("(ended)");});
     Check(choiceFor(a)==departed && choiceFor(b)->isEnabled());choices->hide();tileArea->setMaximumWidth(QWIDGETSIZE_MAX);
     closeSettings(*blair);
+    Wait([&]{return observedRow && observedRow->isVisible() &&
+        observedRow->findChild<QLabel*>("HomeHostNickname")->text()=="Hosted by Blair";});
+    Check(observedRow->findChild<QLabel*>("HomeRoomAvatar")->text()=="B");
+    directoryGuest.window().close(); Wait([&]{return directoryGuest.finished();});
     audience(*blair,{"Casey"});tileCount(*casey,b,1);
     Wait([&]{return !stateFor(remainingInput,creator);});
     checkPlaybackAndControl();

@@ -53,6 +53,35 @@ async function roomFixture(t) {
   return {mf,request,create,a,path,auth,wait,open,join};
 }
 
+const hostNames = {'X-ScreenShare-Directory-Features':'host-nickname'};
+const listing = async (request, headers=hostNames) =>
+  (await (await request('/v3/rooms',undefined,headers)).json()).payload.rooms;
+
+test('public directory pushes the current moderator on rename and succession', async t => {
+  const {a,open,join,wait,request}=await roomFixture(t);
+  const host=await open(a);
+  await wait(async()=> (await listing(request)).length===1);
+  const response=await request('/v3/directory/events',undefined,{Upgrade:'websocket',...hostNames});
+  assert.equal(response.status,101);
+  const events=[], socket=response.webSocket;
+  socket.addEventListener('message',e=>events.push(JSON.parse(e.data)));
+  socket.accept(); t.after(()=>socket.close());
+  await wait(()=>events.length);
+  assert.equal(events[0].payload.rooms[0].hostNickname,'Alice');
+  assert.equal(Object.hasOwn((await listing(request,{}))[0],'hostNickname'),false);
+  const member=await (await join('Blair')).json(), next=await open(member);
+  await wait(()=>events.at(-1).payload.room?.viewerCount===1);
+  assert.equal(events.at(-1).payload.room.hostNickname,'Alice');
+  host.send({type:'rename',name:'Alice Cooper'});
+  await wait(()=>events.at(-1).payload.room?.hostNickname==='Alice Cooper');
+  host.send({type:'leave'});
+  await wait(()=>next.last().moderator===member.peerId && events.at(-1).payload.room?.hostNickname==='Blair');
+  assert.equal((await listing(request))[0].hostNickname,'Blair');
+  next.send({type:'settings',name:'Friends',public:false,limit:3,revision:1});
+  await wait(()=>events.at(-1).payload.op==='remove');
+  assert.deepEqual(await listing(request),[]);
+});
+
 test('voice setup, leave and rejoin do not rewrite room storage', async t => {
   const {mf,a,wait,open,join}=await roomFixture(t);
   const ar=await open(a), b=await (await join('Blair')).json(), br=await open(b);
@@ -261,6 +290,7 @@ for (const departure of ['leave','disconnect']) test('streams survive creator '+
     assert.equal((await ns.get(ns.idFromName(a.roomId)).fetch('https://internal/test/expire-disconnected')).status,204);
   }
   await wait(()=>cr.last().members.length===2 && cr.last().moderator===b.peerId);
+  await wait(async()=> (await listing(request)).find(row=>row.roomId===a.roomId)?.hostNickname==='Blair and friends');
   await wait(()=>bw.events.some(m=>m.type==='room.closed'));
   assert.equal(cr.last().members.find(m=>m.id===b.peerId).stream,bId);
   cNew.send({v:2,type:'signal.answer',roomId:bId,toPeerId:b.peerId,connectionId:'second',payload:{sdp:'fixture'}});
@@ -323,7 +353,7 @@ test('the same invite admits a removed publisher as a fresh member while the oth
 });
 
 test('when no successor is online, the first member back can manage the room', async t => {
-  const {a,open,join,wait}=await roomFixture(t);
+  const {a,open,join,wait,request}=await roomFixture(t);
   const host=await open(a);
   // A pending admission is not a participant. Its ID is absent from every client roster.
   const pending=await (await join('Pending')).json();
@@ -331,7 +361,9 @@ test('when no successor is online, the first member back can manage the room', a
   blair.socket.close();
   await wait(()=>host.last().members.some(m=>m.id===member.peerId && !m.connected));
   host.send({type:'leave'});await wait(()=>host.last().type==='closed');
+  await wait(async()=>{const [room]=await listing(request);return room?.viewerCount===1 && !Object.hasOwn(room,'hostNickname');});
   const back=await open(member);
+  await wait(async()=> (await listing(request))[0]?.hostNickname==='Blair');
   assert.equal(back.last().moderator,member.peerId);
   const late=await open(pending);
   assert.equal(late.last().moderator,member.peerId);
