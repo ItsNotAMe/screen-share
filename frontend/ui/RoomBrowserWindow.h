@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/RoomSessionWindow.h"
+#include "ui/GlobalShortcuts.h"
 #include "shared/RoomProfile.h"
 #include "room/qt/RoomDirectory.h"
 class QLineEdit;
@@ -61,6 +62,7 @@ private:
     screenshare::room::qt::RoomDirectory directory_;
     std::unique_ptr<RoomSessionWindow> active_;
     std::unique_ptr<SharedRoomPage> shared_;
+    GlobalShortcuts shortcuts_{profile_};
     bool sharedAvailable_ = false;
     bool checkingService_ = true;
     QLineEdit *name_, *roomId_, *password_;

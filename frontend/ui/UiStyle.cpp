@@ -686,7 +686,15 @@ QPushButton#HomeSecondary:hover {
 QScrollArea#PreferenceScroll, QWidget#PreferenceBody { background: transparent; border: 0; }
 QWidget#PreferenceGroup { background: #252c29; border: 1px solid #394640; border-radius: 9px; }
 QFrame#PreferenceDivider { background: #36423e; border: 0; }
-QLabel#PreferenceNote { color: #b5c6bf; }
+QLabel#PreferenceNote, QLabel#shortcutHelp { color: #b5c6bf; }
+QLabel#shortcutHelp[warning="true"] { color: #ffb5ab; }
+QWidget#ProfilePreferences QPushButton[recording] { padding: 0 4px; color: #83e8db; background: #1a2421; border: 1px solid #44544f; }
+QWidget#ProfilePreferences QPushButton[recording]:hover,
+QWidget#ProfilePreferences QPushButton[recording="true"],
+QWidget#ProfilePreferences QPushButton[recording][showKeyboardFocus="true"]:focus { background: #25433b; border-color: #68d9c5; }
+QWidget#ProfilePreferences QPushButton[clearShortcut="true"] { padding: 0; background: transparent; border: 0; }
+QWidget#ProfilePreferences QPushButton[clearShortcut="true"]:hover,
+QWidget#ProfilePreferences QPushButton[clearShortcut="true"][showKeyboardFocus="true"]:focus { background: #503933; }
 QWidget#ProfilePreferences QPushButton[preferenceNav="true"] {
     text-align: left; padding: 0 12px; background: transparent; border: 1px solid transparent; border-radius: 6px;
 }

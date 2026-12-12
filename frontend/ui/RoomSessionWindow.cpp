@@ -939,6 +939,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     if(config.room.host) {copyLink_->setText("Copy invite");copyLink_->setIcon(uiIcon("copy"));move(copyLink_,footer);}
     else {
         auto* mute=new QPushButton; mute->setObjectName("sessionMute"); mute->setCheckable(true); mute->setChecked(playbackMuted_->isChecked());mute->setFixedSize(42,42);mute->setIconSize(QSize(20,20));
+        muteButton_ = mute;
         auto syncMute=[mute](bool muted){mute->setIcon(uiIcon(muted?"mute":"volume"));mute->setToolTip(muted?"Unmute":"Mute");mute->setAccessibleName(muted?"Unmute audio":"Mute audio");};syncMute(mute->isChecked());
         footer->addWidget(mute);
         auto* volume=new SessionVolumeSlider; volume->setObjectName("sessionVolume"); volume->setRange(0,100);volume->setValue(playbackVolume_->value());volume->setMinimumWidth(90);volume->setMaximumWidth(160);footer->addWidget(volume);
@@ -963,6 +964,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             modes->setSpacing(0);
             auto* pop=new QPushButton;
             pop->setObjectName("sessionPictureInPicture");
+            playerButton_ = pop;
             pop->setIcon(uiIcon("picture-in-picture","#87e5d1"));
             pop->setIconSize({21,21});
             pop->setFixedSize(42,42);
@@ -1163,6 +1165,17 @@ void RoomSessionWindow::resizeEvent(QResizeEvent* event) {
         hostRttMetric_->setVisible(!compact);hostFpsMetric_->setVisible(!compact);
     }
     QWidget::resizeEvent(event);
+}
+void RoomSessionWindow::restorePlayer() {
+    if (player_ && player_->isVisible()) player_->returnToRoom();
+}
+void RoomSessionWindow::togglePlayer() {
+    if (closing_ || !isEnabled()) return;
+    if (player_ && player_->isVisible()) restorePlayer();
+    else if (playerButton_) playerButton_->click();
+}
+void RoomSessionWindow::togglePlaybackMute() {
+    if (!closing_ && isEnabled() && muteButton_) muteButton_->click();
 }
 RoomSessionWindow::~RoomSessionWindow() {
     qApp->removeEventFilter(this);

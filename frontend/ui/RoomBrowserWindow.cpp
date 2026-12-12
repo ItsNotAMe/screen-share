@@ -22,7 +22,6 @@
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QSpinBox>
-#include <QTabWidget>
 #include <QResizeEvent>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -390,7 +389,7 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
         static_cast<AppPreferences*>(existing)->openGeneral(!playback);
         return;
     }
-    auto* dialog = new AppPreferences(owner, profile_);
+    auto* dialog = new AppPreferences(owner, profile_, shortcuts_);
     auto* stack = owner->findChild<QStackedWidget*>("AppPageStack");
     QPointer<QWidget> previous = stack ? stack->currentWidget() : nullptr;
     QPointer<QWidget> previousFocus = QApplication::focusWidget();
@@ -654,10 +653,17 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
     shared_->admitted = [this,present]{
         if (closing_ || joinState_ == JoinState::Cancelling || joinState_ == JoinState::ReturningHome) return;
         SetJoinState(JoinState::Idle); present();
+        shortcuts_.triggered = [this](GlobalShortcuts::Action action, bool pressed) {
+            if (shared_ && (!closing_ || !pressed)) shared_->shortcut(action, pressed);
+        };
+        shortcuts_.setActive(true);
+        if (auto unavailable = shortcuts_.unavailable(); !unavailable.isEmpty())
+            Toast::show(shared_->window(), unavailable + ". Choose another in Settings.", 6500);
     };
     shared_->finished = [this,creating,suppliedPassword](SharedRoomPage::Error error, const QString& notice) {
         QTimer::singleShot(0,this,[this,creating,suppliedPassword,error,notice]{
             const auto joining = joinState_;
+            shortcuts_.setActive(false);
             shared_.reset(); SetJoinState(JoinState::Idle);
             if (closing_) { close(); return; }
             if (joining == JoinState::ReturningHome && back) { back(); return; }

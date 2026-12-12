@@ -149,10 +149,11 @@ void PictureInPicture::syncVideoSize() {
     if(!full_){dragStart_={};fit(floating_);}
 }
 void PictureInPicture::open(QWidget* shell,const QString& name) {
-    if(shell_ || !shell || shell->isMinimized())return;
+    if(shell_ || !shell)return;
     shell_=shell;
     controls_=false;keyboard_=false;
-    roomState_=shell->windowState() & ~Qt::WindowActive;
+    // A global shortcut can open the player while the room is already minimized.
+    roomState_=shell->windowState() & ~(Qt::WindowActive | Qt::WindowMinimized);
     input_->SetViewingOnly(true);
     setViewerName(name);
     aspect_=ratio(video_->videoSize());
@@ -171,7 +172,7 @@ void PictureInPicture::open(QWidget* shell,const QString& name) {
     volume_->setFixedHeight(32);
     mute_->show();volume_->show();
     qApp->installEventFilter(this);
-    shell->showMinimized();
+    if(!shell->isMinimized())shell->showMinimized();
     show();
     raise();
     setFocus(Qt::OtherFocusReason);

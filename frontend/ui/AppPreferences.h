@@ -3,6 +3,7 @@
 #include <QWidget>
 #include <functional>
 
+class GlobalShortcuts;
 class QComboBox;
 class QLineEdit;
 class QLabel;
@@ -18,7 +19,7 @@ struct StreamFields {
 
 class AppPreferences final : public QWidget {
   public:
-    AppPreferences(QWidget* owner, RoomProfile&);
+    AppPreferences(QWidget* owner, RoomProfile&, GlobalShortcuts&);
     void openGeneral(bool editName);
     std::function<void()> back;
     std::function<void(const QString&, QLabel*)> nicknameChanged;
@@ -28,6 +29,7 @@ class AppPreferences final : public QWidget {
     QVBoxLayout* page(const QString& title, const QString& icon);
     void general(RoomProfile&);
     void sharing(RoomProfile&);
+    void shortcuts(GlobalShortcuts&);
     void showError(const QString&);
     QLineEdit* nickname_;
     QStackedWidget* pages_;

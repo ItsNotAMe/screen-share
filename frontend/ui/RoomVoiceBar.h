@@ -23,6 +23,8 @@ public:
         if (loopbackDevices_ && !requested_) loopbackDevices_ = std::move(devices);
     }
     void setPreference(bool show);
+    void toggleMic();
+    void holdToTalk(bool pressed);
     void setCompact(bool compact);
     void sync(const Connection::Roster&, const QHash<QString, QString>& names);
     void disconnectVoice();
@@ -44,6 +46,7 @@ private:
     bool visible_, supported_ = false, requested_ = false, microphone_ = false;
     qint64 self_ = 0;
     bool compact_ = false;
+    bool shortcutHeld_ = false;
     qint64 retiring_ = 0;
     QMap<qint64, QString> names_;
     QHash<QString, int> volumeByMember_;

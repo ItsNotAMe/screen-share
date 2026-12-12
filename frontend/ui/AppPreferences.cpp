@@ -1,5 +1,9 @@
 #include "ui/AppPreferences.h"
 #include "ui/UiStyle.h"
+#include "ui/GlobalShortcuts.h"
+#include <QKeyEvent>
+#include <QPointer>
+#include <QStyle>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
@@ -124,7 +128,7 @@ QCheckBox* toggle(QVBoxLayout* rows, const QString& name, const QString& title, 
 }
 } // namespace
 
-AppPreferences::AppPreferences(QWidget* owner, RoomProfile& profile) : QWidget(owner) {
+AppPreferences::AppPreferences(QWidget* owner, RoomProfile& profile, GlobalShortcuts& bindings) : QWidget(owner) {
     setObjectName("ProfilePreferences");
     auto* outer = new QHBoxLayout(this);
     outer->setContentsMargins(24, 20, 24, 16);
@@ -162,6 +166,7 @@ AppPreferences::AppPreferences(QWidget* owner, RoomProfile& profile) : QWidget(o
     layout->addLayout(columns, 1);
     general(profile);
     sharing(profile);
+    shortcuts(bindings);
     navigation_->addStretch();
     error_ = new QLabel;
     error_->setObjectName("playbackError");
@@ -360,5 +365,128 @@ void AppPreferences::sharing(RoomProfile& profile) {
         }
         showError({});
     });
+    body->addStretch();
+}
+
+namespace {
+class ShortcutButton final : public QPushButton {
+  public:
+    ShortcutButton(QWidget* field, GlobalShortcuts& keys, GlobalShortcuts::Action action, QLabel* note)
+        : QPushButton(field), keys_(&keys), action_(action), note_(note), clear_(new QPushButton(field)) {
+        setFixedSize(164, 36);
+        setObjectName("bindShortcut" + QString::number(action));
+        clear_->setFixedSize(32, 34);
+        clear_->setObjectName("clearShortcut" + QString::number(action));
+        clear_->setProperty("clearShortcut", true);
+        clear_->setIcon(uiIcon("window-close"));
+        clear_->setAccessibleName("Clear " + keys.title(action));
+        clear_->setToolTip("Clear shortcut");
+        connect(clear_, &QPushButton::clicked, this, [this] { finish(keys_->clear(action_)); });
+        connect(this, &QPushButton::clicked, this, [this] {
+            if (recording_)
+                return finish();
+            setFocus();
+            keys_->setRecording(true);
+            recording_ = true;
+            refresh();
+        });
+        refresh();
+    }
+    QPushButton* clearButton() const { return clear_; }
+
+  private:
+    void refresh(const QString& error = {}) {
+        const QString keys = keys_->binding(action_);
+        setText(recording_ ? "Press keys…" : keys.isEmpty() ? "Set shortcut" : keys);
+        setAccessibleName(keys_->title(action_) + ", " + text());
+        clear_->setEnabled(!keys.isEmpty());
+        clear_->setVisible(!keys.isEmpty());
+        setProperty("recording", recording_);
+        style()->unpolish(this);
+        style()->polish(this);
+        const QString feedback = error.isEmpty() ? keys_->unavailable() : error;
+        note_->setText(!feedback.isEmpty() ? feedback
+                       : recording_
+                           ? "Use Ctrl or Alt with a letter or number, or F1–F11. Esc cancels."
+                           : "Select a shortcut to change it. Voice shortcuts only work after you join voice.");
+        note_->setProperty("warning", !feedback.isEmpty());
+        note_->style()->unpolish(note_);
+        note_->style()->polish(note_);
+    }
+    void finish(const QString& error = {}) {
+        if (recording_)
+            keys_->setRecording(false);
+        recording_ = false;
+        refresh(error);
+    }
+    void focusOutEvent(QFocusEvent* e) override {
+        if (recording_ && keys_)
+            finish();
+        QPushButton::focusOutEvent(e);
+    }
+    void hideEvent(QHideEvent* e) override {
+        if (recording_ && keys_)
+            finish();
+        QPushButton::hideEvent(e);
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        if (!recording_)
+            return QPushButton::keyPressEvent(e);
+        e->accept();
+        if (e->isAutoRepeat())
+            return;
+        switch (e->key()) {
+        case Qt::Key_Shift:
+        case Qt::Key_Control:
+        case Qt::Key_Alt:
+        case Qt::Key_Meta:
+            return;
+        case Qt::Key_Escape:
+            return finish();
+        case Qt::Key_Delete:
+        case Qt::Key_Backspace:
+            return finish(keys_->clear(action_));
+        }
+        // Windows registers virtual keys, even when a non-Latin layout or
+        // Shift changes the character produced by a letter or digit.
+        const auto vk = e->nativeVirtualKey();
+        const bool physical = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9');
+        const auto combination = physical ? QKeyCombination(e->modifiers(), Qt::Key(vk)) : e->keyCombination();
+        const auto error = keys_->assign(action_, combination);
+        if (error.isEmpty())
+            finish();
+        else
+            refresh(error);
+    }
+    QPointer<GlobalShortcuts> keys_;
+    GlobalShortcuts::Action action_;
+    QLabel* note_;
+    QPushButton* clear_;
+    bool recording_ = false;
+};
+} // namespace
+
+void AppPreferences::shortcuts(GlobalShortcuts& bindings) {
+    auto* body = page("Shortcuts", "keyboard");
+    heading(body, "Global shortcuts", "Work while you're in a shared room, even when another app is in front.");
+    auto* rows = group(body);
+    auto* note = new QLabel;
+    note->setWordWrap(true);
+    note->setTextFormat(Qt::PlainText);
+    note->setObjectName("shortcutHelp");
+    for (int i = 0; i < GlobalShortcuts::Count; ++i) {
+        const auto action = GlobalShortcuts::Action(i);
+        auto* field = new QWidget;
+        auto* layout = new QHBoxLayout(field);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(6);
+        auto* key = new ShortcutButton(field, bindings, action, note);
+        layout->addWidget(key);
+        layout->addWidget(key->clearButton());
+        field->setFixedWidth(202);
+        layout->setAlignment(Qt::AlignLeft);
+        row(rows, bindings.title(action), field);
+    }
+    body->addWidget(note);
     body->addStretch();
 }

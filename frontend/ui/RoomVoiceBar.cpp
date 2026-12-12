@@ -121,7 +121,7 @@ RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
     });
     connect(leave_, &QPushButton::clicked, this, [this] { leave(); });
     connect(mic_, &QPushButton::clicked, this, [this] {
-        if (!push_->isChecked()) microphone(!microphone_);
+        toggleMic();
     });
     connect(mic_, &QPushButton::pressed, this, [this] {
         if (push_->isChecked()) microphone(true);
@@ -155,13 +155,27 @@ RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
     render();
 }
 bool RoomVoiceBar::eventFilter(QObject* obj, QEvent* event) {
-    if (obj == mic_ && push_->isChecked() && microphone_ &&
+    if (obj == mic_ && push_->isChecked() && microphone_ && !shortcutHeld_ &&
         (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide ||
          event->type() == QEvent::WindowDeactivate || event->type() == QEvent::UngrabMouse))
         microphone(false);
     return QWidget::eventFilter(obj, event);
 }
+void RoomVoiceBar::toggleMic() {
+    if (!push_->isChecked()) microphone(!microphone_);
+}
+void RoomVoiceBar::holdToTalk(bool pressed) {
+    // A hold only owns a microphone it opened. Never carry a release across
+    // a manual mute, device failure, or a fresh voice session.
+    if (!pressed) {
+        if (shortcutHeld_) microphone(false);
+    } else if (session_ && !microphone_ && visible_ && connection_.Ready()) {
+        shortcutHeld_ = true;
+        microphone(true);
+    }
+}
 void RoomVoiceBar::microphone(bool enabled) {
+    if (!enabled) shortcutHeld_ = false;
     if (!session_ || enabled == microphone_) return;
     microphone_ = enabled;
     session_->SetMicrophone(enabled);

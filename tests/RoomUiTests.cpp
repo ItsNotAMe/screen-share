@@ -24,6 +24,7 @@
 #include "shared/PresentationDiagnostics.h"
 #include <QClipboard>
 #include "ui/RoomBrowserWindow.h"
+#include "ui/SharedRoomPage.h"
 #include "ui/RoomApplication.h"
 #include "ui/Toast.h"
 #include <QScreen>
@@ -98,6 +99,77 @@ template<class F> void Wait(F condition, std::source_location where = std::sourc
         QCoreApplication::processEvents(); std::this_thread::sleep_for(1ms);
     }
 }
+struct ShortcutChecks {
+    static void run() {
+        Check(qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP"));
+        QTemporaryDir folder;
+        Check(folder.isValid());
+        RoomProfile profile(folder.filePath("shortcuts.ini"));
+        using Keys = GlobalShortcuts;
+        Keys keys(profile);
+        int toggles=0;
+        keys.triggered=[&](Keys::Action action,bool pressed){Check(action==Keys::Playback && pressed);++toggles;};
+        const QKeyCombination mute(Qt::ControlModifier|Qt::ShiftModifier, Qt::Key_M);
+        Check(keys.assign(Keys::Playback,mute).isEmpty());
+        Check(!keys.assign(Keys::Talk,mute).isEmpty());
+        Check(!keys.assign(Keys::Talk,QKeyCombination(Qt::Key_W)).isEmpty());
+        Check(!keys.assign(Keys::Talk,QKeyCombination(Qt::ShiftModifier,Qt::Key_F1)).isEmpty());
+        for(auto key:{Qt::Key_P,Qt::Key_F,Qt::Key_Q,Qt::Key_F12})
+            Check(!keys.assign(Keys::Share,QKeyCombination(Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier,key)).isEmpty());
+        // Reserve the same key in a different window, then simulate Windows
+        // delivering the registered thread message without generating keystrokes.
+        QWidget other;
+        const auto hwnd=reinterpret_cast<HWND>(other.winId());
+        constexpr auto mods=MOD_CONTROL|MOD_SHIFT;
+        Check(RegisterHotKey(hwnd,12,mods,'M'));
+        keys.setActive(true);
+        Check(!keys.unavailable().isEmpty());
+        Check(UnregisterHotKey(hwnd,12));
+        keys.setActive(false);
+        keys.setActive(true);
+        Check(keys.unavailable().isEmpty() && !RegisterHotKey(hwnd,12,mods,'M'));
+        auto post=[&](int id){Check(PostThreadMessageW(GetCurrentThreadId(),WM_HOTKEY,id,MAKELPARAM(mods,'M')));};
+        const int id=keys.entries_[Keys::Playback].registration;
+        post(id);
+        Wait([&]{return toggles==1;});
+        keys.setRecording(true);
+        Check(RegisterHotKey(hwnd,12,mods,'M'));
+        Check(!keys.assign(Keys::Playback,mute).isEmpty());
+        Check(UnregisterHotKey(hwnd,12));
+        keys.setRecording(false);
+        post(id);
+        post(keys.entries_[Keys::Playback].registration);
+        QApplication::processEvents();
+        Check(toggles==2);
+        // Only simulate the physical hold. Use the actual dispatcher and release
+        // timer so that the test never has to press keys on the interactive desktop.
+        bool held=true;
+        int starts=0,stops=0;
+        keys.held_=[&](QKeyCombination keys){Check(keys.key()==Qt::Key_F8);return held;};
+        keys.triggered=[&](Keys::Action action,bool pressed){
+            Check(action==Keys::Talk);
+            if(pressed)++starts;else ++stops;
+        };
+        Check(keys.assign(Keys::Talk,QKeyCombination(Qt::Key_F8)).isEmpty());
+        auto talk=[&]{Check(PostThreadMessageW(GetCurrentThreadId(),WM_HOTKEY,
+            keys.entries_[Keys::Talk].registration,MAKELPARAM(0,VK_F8)));};
+        talk();talk();
+        Wait([&]{return starts==1;});
+        held=false;
+        Wait([&]{return stops==1;});
+        talk();QApplication::processEvents();
+        Check(starts==1 && !keys.release_.isActive());
+        held=true;talk();Wait([&]{return starts==2;});
+        keys.setActive(false);
+        Check(stops==2 && !keys.release_.isActive());
+        Check(RegisterHotKey(hwnd,12,mods,'M'));
+        Check(UnregisterHotKey(hwnd,12));
+        Keys reopened(profile);
+        Check(reopened.binding(Keys::Playback)==keys.binding(Keys::Playback));
+        Check(reopened.clear(Keys::Playback).isEmpty());
+        Check(Keys(profile).binding(Keys::Playback).isEmpty());
+    }
+};
 void RespondToInputRequest(RoomSessionWindow& host, uint8_t capability, bool allow=true, const std::string& peer={}) {
     QPushButton* control=nullptr;
     Wait([&] {
@@ -1231,6 +1303,28 @@ void NormalHomeScenario(const QUrl& origin) {
         include->click(); Check(!RoomProfile(hostFile).includeAudio());
         snapshot(QString("sharing-defaults-%1").arg(size.width()));
         include->click(); Check(RoomProfile(hostFile).includeAudio());
+        settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
+        settingsPage->findChild<QPushButton*>("preferencesShortcuts")->click();
+        auto bind=[&](int index,int key,Qt::KeyboardModifiers modifiers=Qt::NoModifier) {
+            auto* button=settingsPage->findChild<QPushButton*>("bindShortcut"+QString::number(index));
+            Check(button && button->isVisible());
+            button->click();
+            QKeyEvent press(QEvent::KeyPress,key,modifiers);
+            QApplication::sendEvent(button,&press);
+            return button;
+        };
+        auto* talk=bind(1,Qt::Key_F8);
+        Check(talk->text()=="F8" && RoomProfile(hostFile).shortcut("talk")!=0);
+        auto* conflict=bind(2,Qt::Key_F8);
+        Check(settingsPage->findChild<QLabel*>("shortcutHelp")->text().contains("Already used"));
+        QKeyEvent cancel(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(conflict,&cancel);
+        Check(conflict->text()=="Set shortcut" && RoomProfile(hostFile).shortcut("playback")==0);
+        bind(0,Qt::Key_M,Qt::ControlModifier|Qt::ShiftModifier);
+        bind(3,Qt::Key_P,Qt::ControlModifier|Qt::ShiftModifier);
+        snapshot(QString("shortcuts-%1").arg(size.width()));
+        for(int i:{0,1,3})settingsPage->findChild<QPushButton*>("clearShortcut"+QString::number(i))->click();
+        Check(RoomProfile(hostFile).shortcut("talk")==0 && talk->text()=="Set shortcut");
         settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
         if (!previews.isEmpty()) {
             auto* volume = settingsPage->findChild<QSpinBox*>("profileVolume");
@@ -3578,7 +3672,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto* video=panel->findChild<QWidget*>("roomVideo"); Check(video && video->isVisible());
         Check(roomPreview::save(app.window(),*video,*frame,QDir(previews).filePath(filename)));
     };
-    button(*casey,"shareRoomScreen")->click();
+    auto roomPage=[](RoomApplication& app){
+        auto* stack=app.window().findChild<QStackedWidget*>("AppPageStack");
+        auto* page=dynamic_cast<SharedRoomPage*>(stack->currentWidget());
+        Check(page);
+        return page;
+    };
+    auto* shortcuts=roomPage(*casey);
+    shortcuts->shortcut(GlobalShortcuts::Share,true);
     auto* draftSource=casey->window().findChild<QDialog*>("SourcePickerDialog");Check(draftSource && draftSource->isVisible());
     const auto a=publish(*alice);
     {
@@ -3764,16 +3865,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         // Playback changes in the floating player also belong to the next stream.
         auto* panel=media(*casey,false);
         auto* video=panel->findChild<QWidget*>("roomVideo");
-        button(*casey,"sessionPictureInPicture")->click();
+        casey->window().showMinimized();
+        shortcuts->shortcut(GlobalShortcuts::Player,true);
         auto* player=video->window();
         auto* gain=player->findChild<QSlider*>("sessionVolume");
         auto* mute=player->findChild<QPushButton*>("sessionMute");
         Check(gain && mute);
         const auto initial=panel->session().status().playback.selected;
-        gain->setValue(32);mute->click();
+        gain->setValue(32);shortcuts->shortcut(GlobalShortcuts::Playback,true);
         Wait([&]{const auto applied=panel->session().status().playback.selected;
             return applied.volume==32 && applied.muted!=initial.muted;});
-        player->findChild<QPushButton*>("playerBack")->click();
+        shortcuts->shortcut(GlobalShortcuts::Player,true);
+        Check(video->window()==&casey->window() && !casey->window().isMinimized());
         watch(*casey,b);
         const auto switched=media(*casey,false)->session().status().playback.selected;
         Check(switched.volume==32 && switched.muted!=initial.muted);
@@ -3962,6 +4065,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto* joined=button(*casey,"voiceMic");
         auto* enter=button(*casey,"joinVoice");
         Check(enter && enter->isVisible() && joined && !joined->isVisible());
+        shortcuts->shortcut(GlobalShortcuts::Microphone,true);
+        shortcuts->shortcut(GlobalShortcuts::Talk,true);
+        Check(enter->isVisible() && !joined->isVisible());
         for(auto* app:{alice.get(),blair.get()}) {
             // The synthetic publisher starts on System, which could include
             // other callers. Check the guard before switching to shared source.
@@ -3986,6 +4092,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         };
         Wait([&]{return joined->isVisible() && indicators("Muted")==3;});
         Check(joined->text()=="Muted" && !joined->icon().isNull());
+        shortcuts->shortcut(GlobalShortcuts::Talk,false);
+        Check(joined->text()=="Muted");
+        shortcuts->shortcut(GlobalShortcuts::Microphone,true);
+        Check(joined->text()=="Mic on");
+        shortcuts->shortcut(GlobalShortcuts::Talk,true);
+        shortcuts->shortcut(GlobalShortcuts::Talk,false);
+        Check(joined->text()=="Mic on");
+        shortcuts->shortcut(GlobalShortcuts::Microphone,true);
+        Check(joined->text()=="Muted");
         auto* hangup=button(*casey,"leaveVoice");
         Check(hangup->accessibleName()=="Leave voice" && !hangup->icon().pixmap(hangup->iconSize()).isNull());
         if(!previews.isEmpty())Check(hangup->grab().save(QDir(previews).filePath("leave-voice.png")));
@@ -4001,6 +4116,12 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         if(!previews.isEmpty())Check(mixer->grab().save(QDir(previews).filePath("voice-mixer.png")));
         checkRoundedMenu(mixer);checkMenuPadding(mixer);
         mixer->hide();
+        Check(joined->text()=="Hold to talk");
+        shortcuts->shortcut(GlobalShortcuts::Microphone,true);
+        Check(joined->text()=="Hold to talk");
+        shortcuts->shortcut(GlobalShortcuts::Talk,true);
+        Check(joined->text()=="Mic on");
+        shortcuts->shortcut(GlobalShortcuts::Talk,false);
         Check(joined->text()=="Hold to talk");
         const QPointF center=joined->rect().center();
         QMouseEvent hold(QEvent::MouseButtonPress,center,joined->mapToGlobal(center),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
@@ -4477,6 +4598,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto port=observer->session().input();const auto peer=b.toStdString();
         Check(blairInput->Grant(c,Mouse|Keyboard|Gamepad));
         Wait([&]{blairTarget->Touch(geometry);auto s=stateFor(port,peer);return s && s->granted==7;});
+        // Injected keyboard input can generate a Windows shortcut too.
+        roomPage(*blair)->shortcut(GlobalShortcuts::Share,true);
+        Check(outgoing->isEnabled() && outgoing->session().running());
         const auto epoch=stateFor(port,peer)->permission;
         Event key;key.kind=Kind::Key;key.key='W';key.scan=0x11;key.down=true;key.sourceGeneration=generation;
         Event mouse;mouse.kind=Kind::Button;mouse.down=true;mouse.sourceGeneration=generation;
@@ -4689,7 +4813,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Check(rejoined!=c);audience(*blair,{"Casey"});tileCount(*casey,b,1);
     Wait([&]{auto state=stateFor(remainingInput,rejoined);return !stateFor(remainingInput,c) && state && state->ready && !state->granted;});
     openSettings(*casey,{"Playback"},"Playback");
-    button(*blair,"stopSharedScreen")->click();
+    roomPage(*blair)->shortcut(GlobalShortcuts::Share,true);
     Wait([&]{return !media(*casey,false) && !media(*blair,true);});
     Check(!tabsFor(*casey)->isVisible() && !button(*casey,"openSessionSettings")->isVisible());
     openSettings(*blair,{"Room"},"Room");closeSettings(*blair);
@@ -4837,6 +4961,10 @@ int main(int argc, char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs); // Deterministic file-picker interaction in UI proofs.
     QApplication application(argc, argv); application.setQuitOnLastWindowClosed(false);
     QApplication::setStyle("Fusion");
+    if(argc==2 && std::string_view(argv[1])=="--shortcuts"){
+        try { ShortcutChecks::run(); std::cout<<"Global shortcut registration passed\n";return 0; }
+        catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }
     if(argc==2 && (std::string_view(argv[1])=="--player-window" || std::string_view(argv[1])=="--player-monitors")) {
         try { PlayerWindowScenario(std::string_view(argv[1])=="--player-monitors");std::cout<<"Player window passed\n";return 0; }
         catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

@@ -19,6 +19,8 @@ public:
     bool savePlayback(Playback);
     bool includeAudio() const { return settings_->value("sharing/includeAudio", true).toBool(); }
     bool saveIncludeAudio(bool include) { return saveValue("sharing/includeAudio", include); }
+    int shortcut(const QString& action) const { return settings_->value("shortcuts/" + action).toInt(); }
+    bool saveShortcut(const QString& action, int keys) { return saveValue("shortcuts/" + action, keys); }
     bool showVoice() const;
     bool saveShowVoice(bool);
     QRect playerGeometry() const;

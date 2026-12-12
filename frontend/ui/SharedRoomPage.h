@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomSessionWindow.h"
+#include "GlobalShortcuts.h"
 #include "input/StreamGamepadReader.h"
 #include "room/qt/SharedRoomConnection.h"
 #include <QHash>
@@ -19,6 +20,7 @@ public:
     using Error = screenshare::room::qt::RoomAdmission::Error;
     SharedRoomPage(RoomSessionConfig, QtRoomSession::Factory, bool loopback, bool enumerate, RoomProfile*);
     void revokeControl();
+    void shortcut(GlobalShortcuts::Action, bool pressed);
     void setVoiceVisible(bool);
     void setNickname(const QString& name) { connection_.Rename(name); }
     std::function<void()> admitted;

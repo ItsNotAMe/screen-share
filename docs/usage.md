@@ -48,6 +48,27 @@ with the name selected for editing. Changes save automatically on this PC.
 audio checkbox for the next screen you share in a shared room. You can override
 audio in the source picker. To adjust a running stream, use the bottom room gear.
 
+### Global shortcuts
+
+Open **Settings → Shortcuts** and select **Set shortcut**. Press Ctrl or Alt
+with a letter or digit, or a function key from F1 to F11. Shift can be added.
+Esc cancels. Use × to remove a binding. Duplicate, reserved or unavailable
+combinations leave the old assignment intact.
+
+All five shortcuts start unassigned. They work while you are in a shared room,
+including when another application is active. They are suspended while recording
+a new binding. Room commands are ignored while a viewer has keyboard control of
+your share. The existing emergency revoke and player unlock shortcuts stay separate.
+
+- **Toggle microphone** mutes or unmutes after you join voice. The room's
+  push-to-talk mode prevents toggling the mic open.
+- **Push to talk** temporarily opens a muted voice mic while the keys are held.
+  It works with either mic mode and leaves an already-open mic alone.
+- **Mute stream audio** toggles the stream you hear, including in PiP.
+- **Picture-in-picture** moves the selected stream into or out of the player.
+- **Share or stop sharing** opens the source picker or stops your current share.
+  You always confirm what to share.
+
 ## Command line
 
 The CLI creates and joins single-host v2 rooms. Use the Windows UI to choose a
@@ -208,7 +229,7 @@ button so it doesn't intercept keys in a shared game.
 The red phone leaves voice without interrupting your stream, controls or
 room membership. A room connection loss also leaves voice. Rejoin explicitly
 when the room reconnects. To hide it altogether, turn off **Show voice chat
-in rooms** under the top **Settings → Playback**. This leaves any current
+in rooms** under the top **Settings → General**. This leaves any current
 voice chat and saves the preference on this PC.
 
 Use **Shared source audio** or **No shared audio** while talking. This keeps

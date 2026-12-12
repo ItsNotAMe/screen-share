@@ -39,6 +39,9 @@ public:
     void setVideoOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
     void setWatchedName(const QString&);
+    void togglePlayer();
+    void togglePlaybackMute();
+    void restorePlayer();
     std::function<void()> stopWatching;
     std::function<bool()> voiceActive;
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
@@ -82,6 +85,7 @@ private:
     QPushButton *apply_, *stop_;
     VideoFrameWidget* video_;
     std::unique_ptr<PictureInPicture> player_;
+    QPushButton *playerButton_ = nullptr, *muteButton_ = nullptr;
     QString watchedName_;
     QPointer<QWidget> videoOverlay_;
     QLineEdit *nickname_, *name_;

@@ -485,6 +485,45 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
     return nullptr;
 }
 void SharedRoomPage::setVoiceVisible(bool show) { voice_->setPreference(show); }
+void SharedRoomPage::shortcut(GlobalShortcuts::Action action, bool pressed) {
+    if (!pressed) {
+        if (action == GlobalShortcuts::Talk) voice_->holdToTalk(false);
+        return;
+    }
+    if (ending_ || !entered_ || !connection_.Ready() || !isEnabled()) return;
+    // Windows also delivers registered shortcuts for injected keystrokes.
+    // A remote keyboard grant must never authorize global room commands.
+    if (publisher_) {
+        if (auto port = publisher_->session().input()) {
+            for (const auto& peer : port->Read())
+                if ((peer.granted & input::Keyboard) || peer.grantPending) return;
+        }
+    }
+    if (action == GlobalShortcuts::Talk) return voice_->holdToTalk(true);
+    if (action == GlobalShortcuts::Microphone) return voice_->toggleMic();
+    if (action == GlobalShortcuts::Playback) {
+        if (viewer_) viewer_->togglePlaybackMute();
+        return;
+    }
+    if (action == GlobalShortcuts::Share && publisher_) {
+        stopShare_->click();
+        return;
+    }
+    if (!isVisible() || fullscreen_ || settingsDrawer_->isVisible() || QApplication::activeModalWidget()) return;
+    for (auto* popup : findChildren<QDialog*>())
+        if (popup->isVisible()) return;
+    if (action == GlobalShortcuts::Player && viewer_ && stage_->currentWidget() == viewer_.get()) {
+        viewer_->togglePlayer();
+    } else if (action == GlobalShortcuts::Share && share_->isEnabled()) {
+        // Always require a fresh source selection. Never share the last display silently.
+        if (viewer_) viewer_->restorePlayer();
+        auto* shell = window();
+        shell->setWindowState(shell->windowState() & ~Qt::WindowMinimized);
+        shell->raise();
+        shell->activateWindow();
+        ChooseSource();
+    }
+}
 void SharedRoomPage::RefreshVoiceIndicators() {
     for(const auto& member:roster_.members){
         auto* row=static_cast<MemberRow*>(memberRows_.value(member.id));
