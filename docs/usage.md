@@ -223,9 +223,8 @@ and echo cancellation. A ring highlights each person speaking, including you.
 
 In **Settings → Audio**, **Voice output** follows the Windows default
 communications device. **Stream output** follows the regular playback device.
-You can change either during a call. For SteelSeries ChatMix, choose **Chat**
-for voice and **Game** (or **Sonar - Gaming**) for streams. The ChatMix dial
-then balances the two. A previous output selection applies to streams only.
+Choose either output independently, even during a call. Changing your
+microphone mutes you until you unmute again.
 
 Open **Voice** to adjust each person's volume from 0% to 200% without changing
 stream volume. Start at 100%, raise a quiet voice above 100%, or set it to 0%

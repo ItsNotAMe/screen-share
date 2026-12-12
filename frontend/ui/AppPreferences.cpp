@@ -77,16 +77,10 @@ void StreamFields::apply(media::StreamPreferences& p) const {
 }
 
 namespace {
-void heading(QVBoxLayout* body, const QString& title, const QString& hint = {}) {
+void heading(QVBoxLayout* body, const QString& title) {
     auto* label = new QLabel(title);
     label->setObjectName("SectionHeading");
     body->addWidget(label);
-    if (!hint.isEmpty()) {
-        auto* note = new QLabel(hint);
-        note->setObjectName("PreferenceNote");
-        note->setWordWrap(true);
-        body->addWidget(note);
-    }
 }
 
 QVBoxLayout* group(QVBoxLayout* body) {
@@ -335,7 +329,7 @@ void AppPreferences::audio(RoomProfile& profile) {
             if (role == Device::Output && outputChanged) outputChanged(id,combo->currentText());
         });
     };
-    heading(body, "Voice chat", "Changing microphones mutes you until you unmute.");
+    heading(body, "Voice chat");
     auto* chat = group(body);
     auto* voice = toggle(chat, "profileShowVoice", "Show voice chat in rooms", profile.showVoice());
     voice->setToolTip("Turning this off also leaves your current voice chat.");
@@ -352,7 +346,7 @@ void AppPreferences::audio(RoomProfile& profile) {
     addDevice(chat, Device::Microphone);
     addDevice(chat, Device::VoiceOutput);
     body->addSpacing(2);
-    heading(body, "Playback", "For ChatMix, choose Chat for voice and Game for streams.");
+    heading(body, "Playback");
     auto* playback = group(body);
     addDevice(playback, Device::Output);
     auto* volumeRow = new QWidget;
@@ -399,7 +393,7 @@ void AppPreferences::audio(RoomProfile& profile) {
 
 void AppPreferences::sharing(RoomProfile& profile) {
     auto* body = page("Sharing", "display");
-    heading(body, "Sharing defaults", "Applies the next time you share a screen.");
+    heading(body, "Sharing defaults");
     auto* video = group(body);
     StreamFields fields{new QComboBox, new QComboBox, new QComboBox, new QComboBox};
     fields.preset->addItems({"Gaming", "Quality"});
@@ -541,7 +535,7 @@ class ShortcutButton final : public QPushButton {
 
 void AppPreferences::shortcuts(GlobalShortcuts& bindings) {
     auto* body = page("Shortcuts", "keyboard");
-    heading(body, "Global shortcuts", "Work while you're in a shared room, even when another app is in front.");
+    heading(body, "Global room shortcuts");
     auto* rows = group(body);
     auto* note = new QLabel;
     note->setWordWrap(true);
