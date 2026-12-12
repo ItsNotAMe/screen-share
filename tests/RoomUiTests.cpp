@@ -77,9 +77,9 @@
 #include <iostream>
 #include <deque>
 #include <source_location>
+#include "core/WindowsMediaRuntime.h"
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
 #include "../tools/webrtc-proof/CaptureTestWindow.h"
-#include "core/WindowsMediaRuntime.h"
 #include "render/Nv12D3D11Presenter.h"
 #include "shared/LatestRoomVideoFrame.h"
 #include <dxgi.h>
@@ -3303,6 +3303,9 @@ static void CheckFrameWakeup(QtRoomSession& viewer) {
         Check(calls.count==burst+1 && viewer.frameStatistics().delivered==before.delivered+1);
     }
 }
+#ifndef SCREENSHARE_WINDOWS_UI_PROOF
+#include "RoomPerformance.h"
+#endif
 static QJsonObject MeasureFrameHandoff(QtRoomSession& viewer) {
     std::vector<uint64_t> waits;
     auto present=viewer.frameReady;
@@ -4840,6 +4843,14 @@ int main(int argc, char** argv) {
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
     int result = 0;
     try {
+#ifndef SCREENSHARE_WINDOWS_UI_PROOF
+        if((argc==3 || argc==4) && std::string_view(argv[2])=="room-performance") {
+            Check(qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP"));
+            const auto result=room_performance::Run(QUrl(QString::fromUtf8(argv[1])),argc==4);
+            std::cout<<QJsonDocument(result).toJson(QJsonDocument::Compact).constData()<<'\n';
+            webrtc::CleanupSSL();return 0;
+        }
+#endif
         if(argc==3 && std::string(argv[2])=="source-switch") {
             CapturePreviewOwnership();
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF

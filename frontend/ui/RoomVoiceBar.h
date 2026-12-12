@@ -19,6 +19,9 @@ class RoomVoiceBar final : public QWidget {
 
 public:
     RoomVoiceBar(Connection&, bool loopback, bool visible);
+    void setLoopbackAudio(screenshare::media::PcmEndpointFactories devices) {
+        if (loopbackDevices_ && !requested_) loopbackDevices_ = std::move(devices);
+    }
     void setPreference(bool show);
     void setCompact(bool compact);
     void sync(const Connection::Roster&, const QHash<QString, QString>& names);
@@ -37,7 +40,8 @@ private:
     void updateMixer(const QHash<qint64, QString>& members);
     bool eventFilter(QObject*, QEvent*) override;
     Connection& connection_;
-    bool loopback_, visible_, supported_ = false, requested_ = false, microphone_ = false;
+    std::optional<screenshare::media::PcmEndpointFactories> loopbackDevices_;
+    bool visible_, supported_ = false, requested_ = false, microphone_ = false;
     qint64 self_ = 0;
     bool compact_ = false;
     qint64 retiring_ = 0;

@@ -5,6 +5,57 @@ Internet-latency guarantees. Backend comparisons controlled hardware/software,
 viewer counts and run order. Retain the modular backend; outstanding qualification is listed
 in [known limitations](known-limitations.md).
 
+## Voice and picture-in-picture during a two-way share (2026-12-12)
+
+Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with
+shared audio while watching the other participant. The measured participant
+switched between the room and the floating player. Both participants joined
+voice with distinct generated microphone signals. The test checked for audible
+voice on both ends and fed the watched stream into echo cancellation. All media
+and signaling stayed local.
+
+| Mode | Median CPU | Median CPU ms/s | Median delivered FPS | Lowest eight-second FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Sharing and watching | 1.42% | 226.5 | 59.87 | 53.38 |
+| With picture-in-picture | 1.34% | 214.8 | 60.00 | 59.25 |
+| With voice | 1.57% | 251.0 | 59.94 | 53.37 |
+| With both | 1.50% | 239.2 | 60.00 | 51.88 |
+
+With both features on, five runs delivered at least 59.8 FPS. The slowest
+sample received and delivered 415 frames in eight seconds. Across all six
+combined samples the UI received all 2,814 decoded frames without replacing
+a waiting frame. The slower run also dipped with both features off. These
+results do not isolate the source of the slowdown.
+
+Each row summarizes six eight-second samples with three seconds of settling
+before each sample. Three runs started with voice off and three ran in reverse
+order. CPU is the measured participant's kernel and user time divided by elapsed
+time and 16 logical processors on a Ryzen 7 9800X3D. The other participant and
+the local service share the PC but their CPU time is excluded. Background
+activity varied during these runs.
+
+The test uses preloaded Direct3D textures and real hardware encoding, WebRTC,
+decoding and Qt delivery. It excludes Windows capture, physical audio devices
+and internet conditions. Windows reported the unshown desktop as occluded.
+The delivery rate counts decoded frames passed to the UI. Visible display FPS
+and input latency require a separate test.
+
+To repeat from the repository root with a Release build of `RoomUiTests`,
+run the following in a fresh PowerShell session. The benchmark requires
+a private desktop and a working hardware encoder.
+
+```powershell
+$env:SCREENSHARE_VISIBLE_TESTS = "0"
+$env:QT_QPA_PLATFORM = "windows"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/room-load media room-performance
+$env:SCREENSHARE_REVERSE_LOAD = "1"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/room-load media room-performance
+```
+
+Each run writes its measurements under `metrics.samples` in the local service
+report. [Saved measurements](benchmarks/room-load-2026-12-12.json) include
+per-run FPS, CPU time, 95th-percentile frame gaps and audio checks.
+
 ## Decoded frame delivery to the Windows viewer (2026-12-12)
 
 The first decoded frame in an empty queue posts a wakeup to the Qt thread.

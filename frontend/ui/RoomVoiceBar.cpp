@@ -64,7 +64,10 @@ public:
 } // namespace
 
 RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
-    : connection_(connection), loopback_(loopback), visible_(visible) {
+    : connection_(connection), visible_(visible) {
+    if (loopback)
+        loopbackDevices_ = PcmEndpointFactories{[] { return std::make_unique<SilentPcmCapture>(); },
+                                              [] { return std::make_unique<DiscardPcmPlayout>(); }};
     setObjectName("roomVoice");
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
@@ -249,11 +252,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
         deadline_.stop();
         self_ = seat;
         try {
-            std::optional<PcmEndpointFactories> devices;
-            if (loopback_)
-                devices = PcmEndpointFactories{[] { return std::make_unique<SilentPcmCapture>(); },
-                                               [] { return std::make_unique<DiscardPcmPlayout>(); }};
-            session_ = std::make_unique<Session>(seat, devices, echo_);
+            session_ = std::make_unique<Session>(seat, loopbackDevices_, echo_);
             poll_.start(80);
             rebuild = true;
         } catch (...) {

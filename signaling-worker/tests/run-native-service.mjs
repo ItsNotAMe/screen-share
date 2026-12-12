@@ -15,7 +15,7 @@ const executable = resolve(process.argv[2] ?? '');
 const fault = process.argv[5] ?? '';
 const preview = fault === 'shared-room-preview';
 const hostHandoff = fault === 'shared-host-handoff';
-const testSharedRecovery = hostHandoff || fault === 'shared-rooms' || fault === 'shared-rooms-capture';
+const testSharedRecovery = hostHandoff || fault === 'shared-rooms' || fault === 'shared-rooms-capture' || fault === 'room-performance';
 const previewLauncher = preview ? await openPreviewLauncher(executable) : null;
 if (preview && !previewLauncher) process.exit(0);
 const impairment = process.argv[4] === 'network-impairment';
