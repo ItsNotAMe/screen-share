@@ -291,7 +291,9 @@ if(MSVC)
             set_tests_properties(room-voice PROPERTIES TIMEOUT 75) # Includes the real WebRTC disconnect timeout.
             target_link_libraries(NativePcmAudioTests PRIVATE ScreenShareCore ScreenShareMediaAdapters)
             add_test(NAME native-pcm-audio COMMAND NativePcmAudioTests)
-            set_tests_properties(native-pcm-audio PROPERTIES TIMEOUT 90)
+            # This measures real 10 ms audio deadlines. Keep concurrent media
+            # workloads out of the measurement without relaxing its limits.
+            set_tests_properties(native-pcm-audio PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
             add_executable(StreamSettingsTests tools/webrtc-proof/StreamSettingsTest.cpp)
             target_link_libraries(StreamSettingsTests PRIVATE ScreenShareCore ScreenShareMediaAdapters)
             add_test(NAME stream-settings-and-adaptation COMMAND StreamSettingsTests)
@@ -750,11 +752,13 @@ if(SCREENSHARE_BUILD_QT_UI)
                     add_test(NAME room-v2-qt-ui COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
                         "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/room-ui-evidence" media)
-                    set_tests_properties(room-v2-qt-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                    # Both end-to-end suites drive multiple live media clients.
+                    # Running them together can exhaust their real-time deadlines.
+                    set_tests_properties(room-v2-qt-ui PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
                     add_test(NAME shared-room-qt-ui COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
                         "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/shared-room-evidence" media shared-rooms)
-                    set_tests_properties(shared-room-qt-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+                    set_tests_properties(shared-room-qt-ui PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
                     add_test(NAME shared-room-host-handoff COMMAND "${SCREENSHARE_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/signaling-worker/tests/run-native-service.mjs"
                         "$<TARGET_FILE:RoomUiTests>" "${CMAKE_CURRENT_BINARY_DIR}/host-handoff-evidence" media shared-host-handoff)
