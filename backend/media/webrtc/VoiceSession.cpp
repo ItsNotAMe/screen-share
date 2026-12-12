@@ -20,10 +20,31 @@ using Clock = std::chrono::steady_clock;
 using Seat = VoiceSession::Seat;
 using MicrophoneIssue = VoiceSession::MicrophoneIssue;
 
+// Measure the same short-term level on the processed mic and decoded peers.
+// Tag activity with the mic permission epoch so a quick mute/unmute cannot
+// reuse a speech burst from the previous device or push-to-talk press.
+class VoiceActivity {
+    std::atomic<Clock::time_point> until_{Clock::time_point{}};
+    std::atomic<uint64_t> epoch_{0};
+public:
+    void Observe(const int16_t* pcm, size_t samples, uint64_t epoch = 1) {
+        int64_t energy = 0;
+        for (size_t i = 0; i < samples; ++i) energy += int(pcm[i]) * pcm[i];
+        if (energy > int64_t(samples) * 350 * 350) {
+            until_ = Clock::now() + 300ms;
+            epoch_ = epoch;
+        }
+    }
+    bool Speaking(Clock::time_point now, uint64_t epoch = 1) const {
+        return (epoch & 1) && epoch_ == epoch && now < until_.load();
+    }
+};
+
 // Odd epochs allow recording. Recheck after each blocking read, so even a
 // mute/unmute within a single packet cannot forward audio from before mute.
 struct Gate {
     std::atomic<uint64_t> epoch{0};
+    VoiceActivity activity;
     std::atomic<MicrophoneIssue> issue{MicrophoneIssue::None};
     std::mutex mutex;
     decltype(PcmEndpointFactories::capture) open;
@@ -70,6 +91,7 @@ class VoiceCapture final : public PcmCaptureEndpoint {
             processor_->set_stream_delay_ms(int(mic_->DelayMs())) != 0 ||
             processor_->ProcessStream(input.data(), mono, mono, input.data()) != 0)
             throw std::runtime_error("Voice processing failed");
+        gate_->activity.Observe(input.data(), input.size(), active_);
         for (size_t i = 0; i < input.size(); ++i) block[2*i] = block[2*i+1] = input[i];
     }
 public:
@@ -118,8 +140,8 @@ class VoicePeer final : public webrtc::DataChannelObserver, public webrtc::Audio
     webrtc::scoped_refptr<webrtc::DataChannelInterface> control_;
     webrtc::scoped_refptr<webrtc::AudioTrackInterface> audio_;
     std::future<NegotiationResult> operation_;
-    Clock::time_point started_ = Clock::now(), gatherUntil_, speakingUntil_{};
-    std::atomic<bool> sound_{false};
+    Clock::time_point started_ = Clock::now(), gatherUntil_;
+    VoiceActivity activity_;
     bool muted_ = true;
     std::optional<bool> sent_;
     int volume_ = -1;
@@ -130,11 +152,7 @@ class VoicePeer final : public webrtc::DataChannelObserver, public webrtc::Audio
     }
     void OnData(const void* data, int bits, int, size_t channels, size_t frames) override {
         if (bits != 16 || !data || !frames || !channels) return;
-        auto* pcm = static_cast<const int16_t*>(data);
-        int64_t energy = 0;
-        for (size_t i = 0; i < frames * channels; ++i)
-            energy += int(pcm[i]) * pcm[i];
-        if (energy > int64_t(frames * channels) * 350 * 350) sound_ = true;
+        activity_.Observe(static_cast<const int16_t*>(data), frames * channels);
     }
     void Create() {
         operation_ = peer_.Negotiation().CreateLocal(remote_, offerer_);
@@ -238,9 +256,8 @@ public:
             const uint8_t value = mic;
             if (control_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(&value, 1), true))) sent_ = mic;
         }
-        if (sound_.exchange(false)) speakingUntil_ = now + 300ms;
         report.muted = muted_;
-        report.speaking = report.connected && !muted_ && volume && now < speakingUntil_;
+        report.speaking = report.connected && !muted_ && volume && activity_.Speaking(now);
     }
 };
 } // namespace
@@ -395,6 +412,7 @@ VoiceSession::Status VoiceSession::Poll() {
     std::lock_guard lock(state_->mutex);
     auto result = state_->latest;
     state_->latest.outgoing.clear();
+    result.localSpeaking = state_->gate->activity.Speaking(Clock::now(), state_->gate->epoch.load());
     result.microphoneIssue = state_->gate->issue.exchange(MicrophoneIssue::None);
     return result;
 }

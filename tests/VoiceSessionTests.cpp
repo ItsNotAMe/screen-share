@@ -125,7 +125,9 @@ void TestCall() {
         if (user->audio->captureStarts) throw std::runtime_error("Muted join opened microphone");
     a.voice.SetMicrophone(true);
     wait("A to B audio", [&] { return b.audio->audibleBlocks >= 6; });
-    wait("A speaking indicator", [&] { return b.state.peers[1].speaking; });
+    wait("local and remote speaking indicators", [&] { return a.state.localSpeaking && b.state.peers[1].speaking; });
+    if (b.state.localSpeaking || c.state.localSpeaking || c.state.peers[1].speaking)
+        throw std::runtime_error("Muted participant showed speaking activity");
     if (a.audio->captureStarts != 1 || c.audio->audibleBlocks)
         throw std::runtime_error("Voice gain or capture isolation");
     c.voice.SetPeers({{1, 100}, {2, 100}});
@@ -166,6 +168,7 @@ void TestCall() {
     // A headset disconnect must not silently move the call to another mic.
     ++a.audio->captureRoute;
     wait("device change reported", [&] { return a.state.microphoneIssue == VoiceSession::MicrophoneIssue::DeviceChanged; });
+    if (a.state.localSpeaking) throw std::runtime_error("Speech survived device change");
     wait("changed microphone muted", [&] {
         return !a.audio->liveCaptures && b.state.peers[1].muted && c.state.peers[1].muted &&
                b.audio->quietStreak >= 12 && c.audio->quietStreak >= 12;
@@ -194,6 +197,9 @@ void TestCall() {
     const double echo = remoteRms();
     *c.talking = true;
     const double speech = remoteRms();
+    wait("local speech over stream", [&] { return c.state.localSpeaking; });
+    *c.talking = false;
+    wait("local ring clears during silence", [&] { return !c.state.localSpeaking && c.audio->liveCaptures; });
     std::cout << "Remote RMS: echo " << echo << ", talking over stream " << speech << '\n';
     if (echo > 500 || speech < 1000) throw std::runtime_error("Stream echo or local speech suppression");
     c.voice.SetMicrophone(false);

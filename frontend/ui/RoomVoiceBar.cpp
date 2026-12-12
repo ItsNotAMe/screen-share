@@ -195,6 +195,7 @@ void RoomVoiceBar::microphone(bool enabled) {
     if (!enabled) shortcutHeld_ = false;
     if (!session_ || enabled == microphone_) return;
     microphone_ = enabled;
+    status_.localSpeaking = false;
     session_->SetMicrophone(enabled);
     render();
     if (indicatorsChanged) indicatorsChanged();
@@ -353,7 +354,7 @@ void RoomVoiceBar::updateMixer(const QHash<qint64, QString>& members) {
 }
 QString RoomVoiceBar::indicator(qint64 seat) const {
     if (!session_ || !seat) return {};
-    if (seat == self_) return microphone_ ? "Mic on" : "Muted";
+    if (seat == self_) return !microphone_ ? "Muted" : status_.localSpeaking ? "Speaking" : "Mic on";
     if (!volumes_.contains(seat)) return {};
     if (retrying_.contains(seat)) return "Connecting";
     auto found = status_.peers.find(seat);
@@ -383,7 +384,7 @@ void RoomVoiceBar::poll() {
     if (next.playbackFailed && !status_.playbackFailed) Toast::show(window(), "Voice output unavailable. Retrying…");
     for (auto& [to, sdp] : next.outgoing)
         if (volumes_.contains(to)) connection_.SendVoice(self_, to, QString::fromStdString(sdp), next.peers.at(to).round);
-    bool changed = status_.peers != next.peers;
+    bool changed = status_.localSpeaking != next.localSpeaking || status_.peers != next.peers;
     for (const auto& [id, peer] : next.peers) {
         if (!peer.failed || !volumes_.contains(id)) continue;
         if (retrying_.contains(id)) {

@@ -25,6 +25,7 @@
 #include <QClipboard>
 #include "ui/RoomBrowserWindow.h"
 #include "ui/SharedRoomPage.h"
+#include "ui/RoomVoiceBar.h"
 #include "ui/RoomApplication.h"
 #include "ui/Toast.h"
 #include <QScreen>
@@ -4335,6 +4336,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{return enter->accessibleName().contains("2 in voice");});
         casey->window().resize(1024,720);showPeople(*casey);QApplication::processEvents();
         if(!previews.isEmpty())snapshot(*casey,"voice-join.png");
+        auto* localVoice=dynamic_cast<RoomVoiceBar*>(casey->window().findChild<QWidget*>("roomVoice"));
+        Check(localVoice);
+        localVoice->setLoopbackAudio(proof::SyntheticAudio(std::make_shared<proof::AudioEvidence>()));
+        QLabel* ownAvatar=nullptr;
+        for(auto* avatar:casey->window().findChildren<QLabel*>("SharedAvatar"))
+            if(avatar->isVisible() && avatar->text()=="C")ownAvatar=avatar;
+        Check(ownAvatar);
+        auto ring=[&]{return ownAvatar->property("speaking").toBool();};
         enter->click();
         auto indicators=[&](const QString& name){
             int count=0;
@@ -4343,16 +4352,19 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
             return count;
         };
         Wait([&]{return joined->isVisible() && indicators("Muted")==3;});
+        Check(!ring());
         Check(joined->text()=="Muted" && !joined->icon().isNull());
         shortcuts->shortcut(GlobalShortcuts::Talk,false);
         Check(joined->text()=="Muted");
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
         Check(joined->text()=="Mic on");
+        Wait([&]{return ring() && indicators("Speaking")==1;});
+        if(!previews.isEmpty())snapshot(*casey,"voice-speaking.png");
         shortcuts->shortcut(GlobalShortcuts::Talk,true);
         shortcuts->shortcut(GlobalShortcuts::Talk,false);
         Check(joined->text()=="Mic on");
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
-        Check(joined->text()=="Muted");
+        Check(joined->text()=="Muted" && !ring());
         auto* hangup=button(*casey,"leaveVoice");
         Check(hangup->accessibleName()=="Leave voice" && !hangup->icon().pixmap(hangup->iconSize()).isNull());
         if(!previews.isEmpty())Check(hangup->grab().save(QDir(previews).filePath("leave-voice.png")));
@@ -4372,9 +4384,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
         Check(joined->text()=="Hold to talk");
         shortcuts->shortcut(GlobalShortcuts::Talk,true);
-        Check(joined->text()=="Mic on");
+        Check(joined->text()=="Mic on" && !ring());
+        Wait(ring);
         shortcuts->shortcut(GlobalShortcuts::Talk,false);
-        Check(joined->text()=="Hold to talk");
+        Check(joined->text()=="Hold to talk" && !ring());
         const QPointF center=joined->rect().center();
         QMouseEvent hold(QEvent::MouseButtonPress,center,joined->mapToGlobal(center),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
         QApplication::sendEvent(joined,&hold);Check(joined->text()=="Mic on");

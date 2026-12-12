@@ -22,6 +22,7 @@ public:
     };
     struct Status {
         bool failed = false, playbackFailed = false;
+        bool localSpeaking = false;
         MicrophoneIssue microphoneIssue = MicrophoneIssue::None;
         std::map<Seat, Peer> peers;
         std::map<Seat, std::string> outgoing;
