@@ -86,14 +86,20 @@ void TestCall() {
     a.voice.SetPeers({{2, 100}, {3, 100}});
     b.voice.SetPeers({{1, 100}, {3, 100}});
     c.voice.SetPeers({{1, 0}, {2, 100}});
-    auto wait = [&](const char* what, auto condition) {
-        const auto until = std::chrono::steady_clock::now() + 7s;
+    std::string oldOffer;
+    int retryMessages = 0;
+    auto wait = [&](const char* what, auto condition, std::chrono::seconds timeout = 7s) {
+        const auto until = std::chrono::steady_clock::now() + timeout;
         do {
             for (auto [id, user] : call) {
                 user->state = user->voice.Poll();
                 if (user->state.failed) throw std::runtime_error("Voice engine failed");
-                for (auto& [to, sdp] : user->state.outgoing)
-                    call.at(to)->voice.Receive(id, sdp);
+                for (auto& [to, sdp] : user->state.outgoing) {
+                    const auto round = user->state.peers.at(to).round;
+                    if (!round && id == 1 && to == 2) oldOffer = sdp;
+                    if (round) ++retryMessages;
+                    call.at(to)->voice.Receive(id, sdp, round);
+                }
             }
             if (condition()) return;
             std::this_thread::sleep_for(10ms);
@@ -124,6 +130,39 @@ void TestCall() {
         throw std::runtime_error("Voice gain or capture isolation");
     c.voice.SetPeers({{1, 100}, {2, 100}});
     wait("C volume restore", [&] { return c.audio->audibleBlocks >= 3; });
+    // Rebuild only A-B during live audio. Delay the old offer until the new
+    // exchange and repeat the restart notification to exercise both guards.
+    if (oldOffer.empty()) throw std::runtime_error("No initial voice exchange");
+    const auto toC = c.audio->audibleBlocks.load();
+    b.voice.SetPeers({{3, 100}}); // Lose one endpoint without retiring A's seat.
+    wait("lost transport detected", [&] {
+        if (!c.state.peers.at(1).connected || !c.state.peers.at(2).connected)
+            throw std::runtime_error("One outage disconnected the third caller");
+        const auto& ab = a.state.peers.at(2);
+        return ab.failed && ab.canRetry && b.audio->quietStreak >= 15 && c.audio->audibleBlocks >= toC + 15;
+    }, 40s);
+    b.voice.SetPeers({{1, 100}, {3, 100}});
+    constexpr int64_t retry = 1800000000123;
+    a.voice.Restart(2, retry);
+    b.voice.Restart(1, retry);
+    b.voice.Receive(1, oldOffer);
+    a.voice.Restart(2, retry);
+    b.voice.Restart(1, retry - 1);
+    wait("one voice link recovered", [&] {
+        if (!c.state.peers.at(1).connected || !c.state.peers.at(2).connected ||
+            c.state.peers.at(1).round || c.state.peers.at(2).round || a.audio->captureStarts != 1)
+            throw std::runtime_error("Retry disturbed a healthy voice link");
+        auto& ab = a.state.peers[2];
+        auto& ba = b.state.peers[1];
+        return ab.round == retry && ba.round == retry && ab.connected && ba.connected && !ba.muted &&
+               !ab.canRetry && !ba.canRetry;
+    });
+    const auto afterB = b.audio->audibleBlocks.load(), afterC = c.audio->audibleBlocks.load();
+    wait("audio after retry", [&] {
+        return b.audio->audibleBlocks >= afterB + 15 && c.audio->audibleBlocks >= afterC + 15;
+    });
+    if (retryMessages != 2 || b.audio->captureStarts || c.audio->captureStarts)
+        throw std::runtime_error("Duplicate voice negotiation or microphone activation");
     // A headset disconnect must not silently move the call to another mic.
     ++a.audio->captureRoute;
     wait("device change reported", [&] { return a.state.microphoneIssue == VoiceSession::MicrophoneIssue::DeviceChanged; });

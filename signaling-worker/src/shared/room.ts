@@ -25,7 +25,7 @@ type State = {
   publication?: Publication; nextPublish: number;
 };
 type Attachment = { id: string; lane: Lane; serial: number; opened: number; minute?: number; count?: number; bytes?: number;
-  voice?: number; joins?: number; introduced?: number[] };
+  voice?: number; joins?: number; introduced?: number[]; voiceRetry?: boolean; rounds?: [number, number][] };
 type Job = { id: string; action: 'renew' | 'release' } | { id: string; action: 'publish'; value: Publication };
 const encoder = new TextEncoder();
 const GRACE = 90000;
@@ -121,6 +121,7 @@ export class SharedRoom {
     const members = s.members.filter(m => m.entered).map(m => ({ id: m.id, name: m.name,
       connected: sockets.has(m.id), stream: m.publish?.stream ?? '', live: !!this.socket(m, 'publish'), viewers: 0,
       voice: sockets.get(m.id)?.attachment.voice ?? 0,
+      voiceRetry: sockets.get(m.id)?.attachment.voiceRetry || undefined,
       previewSeat: m.room?.previews ? m.room.serial : 0, previewPublication: m.publish?.serial ?? 0 }));
     // Share only totals across the room. Viewer identities are already sent privately to their publisher.
     const publishers = new Map(members.map(m => [m.id, m]));
@@ -287,28 +288,51 @@ export class SharedRoom {
           // Attachments survive hibernation and expire with this socket. No
           // room storage write, directory refresh or alarm is needed for voice.
           a.voice = command.join ? next : 0;
+          a.voiceRetry = command.join && command.retry === true;
           if (command.join) a.joins = (a.joins ?? 0) + 1;
           delete a.introduced;
+          delete a.rounds;
           ws.serializeAttachment(a);
           sockets.set(m.id, {ws, attachment:a});
           this.roster(s, sockets);
           return;
         }
-        if (command?.type === 'voice.sdp') {
+        if (command?.type === 'voice.sdp' || command?.type === 'voice.retry') {
           if (!a.voice || a.voice !== command.from || !Number.isSafeInteger(command.to) ||
-              command.to <= 0 || command.to === command.from || typeof command.sdp !== 'string' || bytes.length > 24576) return;
+              command.to <= 0 || command.to === command.from || bytes.length > 24576) return;
           const other = s.members.find(member => member.room?.serial === command.to % VOICE_STRIDE);
           const dest = other && this.connection(other, 'room');
+          if (!dest || dest.attachment.voice !== command.to) return;
+          const round = a.rounds?.find(([seat]) => seat === command.to)?.[1] ?? 0;
+          if ((command.round ?? 0) !== round) return;
+          if (command.type === 'voice.retry') {
+            // Serialize simultaneous requests into a single fresh exchange for
+            // this pair. Never renew a seat, disturb a third peer or save SDP.
+            const now = Date.now();
+            // Even the initial offer may have been lost before reaching us.
+            if (!a.voiceRetry || !dest.attachment.voiceRetry || now - round < 30000) return;
+            const live = new Set([...this.roomSockets(s).values()].map(c => c.attachment.voice));
+            const restart = (socket: WebSocket, attachment: Attachment, remote: number) => {
+              attachment.rounds = (attachment.rounds ?? []).filter(([seat]) => seat !== remote && live.has(seat));
+              attachment.rounds.push([remote, now]);
+              attachment.introduced = attachment.introduced?.filter(seat => seat !== remote);
+              socket.serializeAttachment(attachment);
+              send(socket, {v:3, type:'voice.retry', from:remote, to:attachment.voice, round:now});
+            };
+            restart(ws, a, command.to);
+            restart(dest.ws, dest.attachment, a.voice);
+            return;
+          }
           // Only introductions use the roster socket. No audio, ICE trickle,
           // microphone activity or volume changes go through the service.
-          if (!dest || dest.attachment.voice !== command.to || a.introduced?.includes(command.to)) return;
-          // Each direction gets just one description per pair of live seats.
+          if (typeof command.sdp !== 'string' || a.introduced?.includes(command.to)) return;
+          // Each direction gets just one description per exchange.
           // Keep the bounded list of seat numbers on the socket, never the SDP.
           a.introduced = (a.introduced ?? []).filter(seat => seat % VOICE_STRIDE !== dest.attachment.serial &&
             s.members.some(member => member.room?.serial === seat % VOICE_STRIDE));
           a.introduced.push(command.to);
           ws.serializeAttachment(a);
-          send(dest.ws, {v:3, type:'voice.sdp', from:a.voice, to:command.to, sdp:command.sdp});
+          send(dest.ws, {v:3, type:'voice.sdp', from:a.voice, to:command.to, round, sdp:command.sdp});
           return;
         }
         if (command?.type === 'preview' && m.room?.previews) {

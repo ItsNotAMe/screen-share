@@ -5,6 +5,8 @@
 #include <QWidget>
 #include <QTimer>
 #include <QHash>
+#include <QDeadlineTimer>
+#include <QSet>
 #include <QMap>
 class QPushButton;
 class QCheckBox;
@@ -41,6 +43,8 @@ private:
     qint64 retiring_ = 0;
     QMap<qint64, QString> names_;
     QHash<QString, int> volumeByMember_;
+    QSet<qint64> retrySupported_;
+    QHash<qint64, QDeadlineTimer> retrying_;
     Session::Volumes volumes_;
     Session::Status status_;
     std::unique_ptr<Session> session_;

@@ -16,6 +16,8 @@ public:
     enum class MicrophoneIssue { None, Unavailable, DeviceChanged };
     struct Peer {
         bool connected = false, failed = false, muted = true, speaking = false;
+        int64_t round = 0;
+        bool canRetry = false;
         bool operator==(const Peer&) const = default;
     };
     struct Status {
@@ -29,7 +31,8 @@ public:
     ~VoiceSession();
     void SetMicrophone(bool enabled);
     void SetPeers(Volumes);
-    void Receive(Seat from, std::string sdp);
+    void Receive(Seat from, std::string sdp, int64_t round = 0);
+    void Restart(Seat remote, int64_t round);
     Status Poll();
 
 private:

@@ -4004,11 +4004,30 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{return button(*casey,"joinVoice")->isVisible() && button(*casey,"joinVoice")->isEnabled();});
         Check(!button(*casey,"voiceMic")->isVisible());
         Wait([&]{return !gainFor(*alice,"Casey");});
+        drop(c,"voice");
+        QElapsedTimer retry; retry.start();
         button(*casey,"joinVoice")->click();
         Wait([&]{return button(*casey,"voiceMic")->isVisible() && gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
         Check(button(*casey,"voiceMic")->text()=="Muted");
         Check(gainFor(*alice,"Casey")->value()==0);
         Check(gainFor(*casey,"Alice")->value()==36);
+        auto hasVoiceStatus=[](RoomApplication& app,const QString& status) {
+            for (auto* label:app.window().findChildren<QLabel*>("memberVoice"))
+                if(label->accessibleName()==status)return true;
+            return false;
+        };
+        // The lost setup message must time out and recover without leaving
+        // voice, unmuting the mic or losing a locally muted caller.
+        const auto beforeRetry=caseyVideo->session().frameStatistics().received;
+        while(!hasVoiceStatus(*alice,"Muted for you") || hasVoiceStatus(*casey,"Connecting")){
+            Check(retry.elapsed()<35000 && button(*casey,"voiceMic")->text()=="Muted");
+            QCoreApplication::processEvents();std::this_thread::sleep_for(5ms);
+        }
+        Check(retry.elapsed()>=19000 && caseyVideo->session().frameStatistics().received>beforeRetry+5);
+        button(*alice,"voiceMic")->click();
+        Wait([&]{return hasVoiceStatus(*casey,"Mic on");});
+        Check(gainFor(*alice,"Casey")->value()==0 && gainFor(*casey,"Alice")->value()==36);
+        metrics["voiceRetry"]=true;
         button(*casey,"leaveVoice")->click();
         button(*alice,"leaveVoice")->click();
     }

@@ -288,7 +288,7 @@ if(MSVC)
             add_executable(VoiceSessionTests tests/VoiceSessionTests.cpp)
             target_link_libraries(VoiceSessionTests PRIVATE ScreenShareCore ScreenShareRoomSession)
             add_test(NAME room-voice COMMAND VoiceSessionTests)
-            set_tests_properties(room-voice PROPERTIES TIMEOUT 45)
+            set_tests_properties(room-voice PROPERTIES TIMEOUT 75) # Includes the real WebRTC disconnect timeout.
             target_link_libraries(NativePcmAudioTests PRIVATE ScreenShareCore ScreenShareMediaAdapters)
             add_test(NAME native-pcm-audio COMMAND NativePcmAudioTests)
             set_tests_properties(native-pcm-audio PROPERTIES TIMEOUT 90)

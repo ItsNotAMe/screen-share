@@ -51,12 +51,21 @@ references stay on the device and are never mixed into outgoing voice.
 
 For each pair of live seats the lower seat offers a direct audio-only
 WebRTC connection with a negotiated state channel. The room socket routes
-one `voice.sdp` per direction, including gathered candidates. The service
+one `voice.sdp` per direction per exchange, including gathered candidates. The service
 checks the sender's authenticated socket and both current seats and retains
-only the recipient seat numbers for duplicate suppression. It never relays
+only seat numbers and retry timestamps for duplicate suppression. It never relays
 audio. Mute changes use a single byte on the peer channel, and speaking
 activity is measured at the receiver. No screen subscription, viewer count
 or input permission is associated with voice.
+
+Clients advertise `retry: true` on voice join. Only when both live seats
+advertise `voiceRetry` in the roster can a failed link request `voice.retry`.
+The service sends both endpoints a new round number. Descriptions from an
+older round are ignored. Each client retries once, then needs 30 seconds
+of healthy audio transport to retry again. The service independently limits
+retries to one per pair per 30 seconds. State stays on the two sockets.
+Other links and microphone settings stay intact. A lost room connection
+still retires the voice seat and requires a fresh muted join.
 
 Updated clients opt in to still previews on the room socket with
 `X-ScreenShare-Previews: 1`. The publisher keeps one image of its current source

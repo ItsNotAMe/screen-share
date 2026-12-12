@@ -43,6 +43,10 @@ try {
       delayed = new Map();
       async fetch(request) {
         const [,test,peer,mode] = new URL(request.url).pathname.split('/');
+        if (test === 'drop' && mode === 'voice') {
+          this.loseNextVoice = peer;
+          return new Response(null,{status:204});
+        }
         if (test === 'drop') {
           const lanes = ['all','expire'].includes(mode) ? ['room','publish','watch'] : [mode==='outage'?'room':mode];
           const sockets = lanes.map(lane=>[lane,this.ctx.getWebSockets(lane+':'+peer).find(s=>s.readyState===1)]);
@@ -68,6 +72,18 @@ try {
           await super.webSocketClose(previous);
         }
         return result;
+      }
+      async webSocketMessage(ws, raw) {
+        if (this.loseNextVoice && this.loseNextVoice === ws.deserializeAttachment().id && raw.includes('voice.sdp')) {
+          // Consume the one permitted introduction but lose its payload.
+          // A second ordinary offer cannot bypass duplicate suppression.
+          const msg = JSON.parse(raw);
+          if (msg.type === 'voice.sdp') {
+            this.loseNextVoice = undefined;
+            raw = JSON.stringify({...msg, sdp:''});
+          }
+        }
+        return super.webSocketMessage(ws,raw);
       }
       async webSocketClose(ws) {
         if (this.delayed.get(ws.deserializeAttachment().id) !== ws) await super.webSocketClose(ws);
@@ -110,7 +126,7 @@ try {
       const url = new URL(request.url);
       if (url.hostname !== '127.0.0.1') return new Response(null, { status: 403 });
       ${testSharedRecovery ? `
-      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(room|watch|publish|all|outage|expire)$/);
+      const drop = url.pathname.match(/^\\/test\\/shared-drop\\/([A-Za-z0-9_-]+)\\/([A-Za-z0-9_-]+)\\/(room|watch|publish|all|outage|expire|voice)$/);
       if(drop && request.method==='POST')return env.SHARED_ROOMS.get(env.SHARED_ROOMS.idFromName(drop[1]))
         .fetch('https://internal/drop/'+drop[2]+'/'+drop[3]);
       ` : ''}
@@ -147,7 +163,7 @@ try {
       if (impairment) appendFileSync(join(artifact, 'progress.log'), chunk);
       if (log.length > 1024 * 1024) { report.logLimitExceeded = true; child.kill(); }
     });
-    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, hostHandoff ? 220000 : impairment ? 90000 : 60000);
+    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, hostHandoff ? 220000 : impairment ? 90000 : testSharedRecovery ? 80000 : 60000);
     report.exitCode = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
   }
   clearTimeout(timer);

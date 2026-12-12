@@ -139,8 +139,15 @@ RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
             Toast::show(window(), "Voice is full. Up to 8 people can talk at once.");
         }
     };
-    connection_.voiceReceived = [this](qint64 from, qint64 to, const QString& sdp) {
-        if (session_ && to == self_ && volumes_.contains(from)) session_->Receive(from, sdp.toStdString());
+    connection_.voiceReceived = [this](qint64 from, qint64 to, const QString& sdp, qint64 round) {
+        if (session_ && to == self_ && volumes_.contains(from)) session_->Receive(from, sdp.toStdString(), round);
+    };
+    connection_.voiceRestart = [this](qint64 from, qint64 to, qint64 round) {
+        if (!session_ || to != self_ || !volumes_.contains(from) || round <= 0) return;
+        session_->Restart(from, round);
+        retrying_.remove(from);
+        status_.peers.erase(from);
+        if (indicatorsChanged) indicatorsChanged();
     };
     render();
 }
@@ -201,6 +208,7 @@ void RoomVoiceBar::disconnectVoice() {
     microphone(false);
     session_.reset();
     status_ = {};
+    retrying_.clear();
     volumes_.clear();
     names_.remove(self_);
     self_ = 0;
@@ -220,6 +228,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
     supported_ = roster.voiceLimit == VoiceCapacity;
     QMap<qint64, QString> names;
     QHash<qint64, QString> members;
+    retrySupported_.clear();
     // A reconnect replaces voice seats, but preserves the room identity.
     // Keep local mute/gain only while that member is still in the roster.
     volumeByMember_.removeIf([&](auto it) { return !labels.contains(it.key()); });
@@ -229,7 +238,9 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
             if (m.id == connection_.self()) seat = m.voice;
             names.insert(m.voice, labels.value(m.id, m.name));
             members.insert(m.voice, m.id);
+            if (m.voiceRetry) retrySupported_.insert(m.voice);
         }
+    retrying_.removeIf([&](auto it) { return !members.contains(it.key()); });
     if (retiring_ != seat) retiring_ = 0;
     if (session_ && seat != self_) disconnectVoice();
     bool rebuild = names_ != names;
@@ -314,6 +325,7 @@ QString RoomVoiceBar::indicator(qint64 seat) const {
     if (!session_ || !seat) return {};
     if (seat == self_) return microphone_ ? "Mic on" : "Muted";
     if (!volumes_.contains(seat)) return {};
+    if (retrying_.contains(seat)) return "Connecting";
     auto found = status_.peers.find(seat);
     if (found == status_.peers.end()) return "Connecting";
     const auto& peer = found->second;
@@ -340,11 +352,26 @@ void RoomVoiceBar::poll() {
     }
     if (next.playbackFailed && !status_.playbackFailed) Toast::show(window(), "Voice output unavailable. Retrying…");
     for (auto& [to, sdp] : next.outgoing)
-        if (volumes_.contains(to)) connection_.SendVoice(self_, to, QString::fromStdString(sdp));
-    for (auto& [id, peer] : next.peers)
-        if (peer.failed && !status_.peers[id].failed && volumes_.contains(id))
-            Toast::show(window(), "Direct voice connection failed. Leave and rejoin voice to retry.");
-    const bool changed = status_.peers != next.peers;
+        if (volumes_.contains(to)) connection_.SendVoice(self_, to, QString::fromStdString(sdp), next.peers.at(to).round);
+    bool changed = status_.peers != next.peers;
+    for (const auto& [id, peer] : next.peers) {
+        if (!peer.failed || !volumes_.contains(id)) continue;
+        if (retrying_.contains(id)) {
+            if (!retrying_.value(id).hasExpired()) continue;
+            retrying_.remove(id);
+            changed = true;
+        } else {
+            if (status_.peers.contains(id) && status_.peers.at(id).failed) continue;
+            // Older services ignore the join capability and never advertise
+            // it in the roster. Do not send unknown commands to them.
+            if (peer.canRetry && retrySupported_.contains(self_) && retrySupported_.contains(id)) {
+                retrying_.insert(id, QDeadlineTimer(5000));
+                connection_.RetryVoice(self_, id, peer.round);
+                continue;
+            }
+        }
+        Toast::show(window(), "Direct voice connection failed. Leave and rejoin voice to retry.");
+    }
     status_ = std::move(next);
     if (changed && indicatorsChanged) indicatorsChanged();
 }

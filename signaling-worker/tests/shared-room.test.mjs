@@ -109,6 +109,54 @@ test('voice only introduces current opted-in seats and never revives an old join
   assert.ok(replacement.last().members.every(m=>m.viewers===0 && !m.stream));
 });
 
+test('both callers can request the same bounded voice retry without restarting other links', async t => {
+  const {mf, a, wait, open, join} = await roomFixture(t);
+  const ar = await open(a), b = await (await join('Blair')).json(), br = await open(b);
+  const c = await (await join('Casey')).json(), cr = await open(c);
+  for (const socket of [ar, br]) socket.send({type:'voice', join:true, retry:true});
+  cr.send({type:'voice', join:true}); // Previous client does not support retries.
+  await wait(() => ar.last().members.every(m => m.voice));
+  const roster = ar.last().members;
+  const seat = who => roster.find(m => m.id === who.peerId).voice;
+  const ab = {from:seat(a), to:seat(b)}, ba = {from:seat(b), to:seat(a)};
+  const ac = {from:seat(a), to:seat(c)};
+  const ns = await mf.getDurableObjectNamespace('SHARED_ROOMS');
+  const saves = async () => (await ns.get(ns.idFromName(a.roomId)).fetch('https://internal/test/saves')).json();
+  const initial = await saves();
+  ar.send({...ab, type:'voice.sdp', sdp:'lost offer'});
+  ar.send({...ac, type:'voice.sdp', sdp:'other'});
+  await wait(() => br.last().sdp && cr.last().sdp);
+  cr.send({...ab, type:'voice.retry'});
+  ar.send({...ac, type:'voice.retry'});
+  ar.send({...ab, type:'voice.retry'});
+  br.send({...ba, type:'voice.retry'});
+  await wait(() => ar.last().type === 'voice.retry' && br.last().type === 'voice.retry');
+  const round = ar.last().round;
+  assert.ok(round > 0 && round === br.last().round);
+  br.send({...ba, type:'voice.sdp', sdp:'late answer'});
+  ar.send({...ab, type:'voice.sdp', round, sdp:'fresh offer'});
+  ar.send({...ab, type:'voice.retry', round});
+  ar.send({...ab, type:'voice.sdp', round, sdp:'duplicate'});
+  br.send({...ba, type:'voice.sdp', round, sdp:'fresh answer'});
+  await wait(() => ar.last().sdp === 'fresh answer' && br.last().sdp === 'fresh offer');
+  for (const socket of [ar, br]) assert.equal(socket.events.filter(e => e.type === 'voice.retry').length, 1);
+  assert.deepEqual(ar.events.filter(e => e.sdp).map(e => e.sdp), ['fresh answer']);
+  assert.deepEqual(br.events.filter(e => e.sdp).map(e => e.sdp), ['lost offer','fresh offer']);
+  assert.equal(cr.last().sdp, 'other');
+  assert.equal(await saves(), initial);
+  // The first offer may not make it to the service. A new voice seat
+  // starts fresh and the retired pair can no longer request a restart.
+  br.send({type:'voice', join:false});
+  await wait(() => ar.last().type === 'room' && !ar.last().members.find(m => m.id === b.peerId).voice);
+  br.send({type:'voice', join:true, retry:true});
+  await wait(() => ar.last().members.find(m => m.id === b.peerId).voice);
+  const replacement = ar.last().members.find(m => m.id === b.peerId).voice;
+  ar.send({...ab, type:'voice.retry'});
+  ar.send({...ab, to:replacement, type:'voice.retry'});
+  await wait(() => br.last().type === 'voice.retry' && br.last().to === replacement);
+  assert.equal(ar.events.filter(e => e.type === 'voice.retry').length, 2);
+});
+
 test('voice capacity is independent of room capacity and frees on removal', async t => {
   const {a,wait,open,join}=await roomFixture(t);
   const host=await open(a);

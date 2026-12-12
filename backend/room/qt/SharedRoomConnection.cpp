@@ -84,11 +84,15 @@ void SharedRoomConnection::Rename(const QString& name) {
 }
 void SharedRoomConnection::JoinVoice(bool join) {
     if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
-        {"type","voice"},{"join",join}}).toJson(QJsonDocument::Compact)));
+        {"type","voice"},{"join",join},{"retry",true}}).toJson(QJsonDocument::Compact)));
 }
-void SharedRoomConnection::SendVoice(qint64 from, qint64 to, const QString& sdp) {
+void SharedRoomConnection::SendVoice(qint64 from, qint64 to, const QString& sdp, qint64 round) {
     if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
-        {"type","voice.sdp"},{"from",from},{"to",to},{"sdp",sdp}}).toJson(QJsonDocument::Compact)));
+        {"type","voice.sdp"},{"from",from},{"to",to},{"sdp",sdp},{"round",round}}).toJson(QJsonDocument::Compact)));
+}
+void SharedRoomConnection::RetryVoice(qint64 from, qint64 to, qint64 round) {
+    if (ready_) socket_->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+        {"type","voice.retry"},{"from",from},{"to",to},{"round",round}}).toJson(QJsonDocument::Compact)));
 }
 void SharedRoomConnection::SendPreview(const QString& stream,int width,int height,const QByteArray& rgb,const QList<qint64>& seats) {
     if(!ready_ || seats.isEmpty())return;
@@ -110,7 +114,11 @@ void SharedRoomConnection::Receive(const QString& text) {
     if (obj["v"] != 3) { invalid(); return; }
     if (ready_ && obj["type"]=="voice.full") { if (voiceFull) voiceFull(); return; }
     if (ready_ && obj["type"]=="voice.sdp") {
-        if (voiceReceived) voiceReceived(obj["from"].toInteger(),obj["to"].toInteger(),obj["sdp"].toString());
+        if (voiceReceived) voiceReceived(obj["from"].toInteger(),obj["to"].toInteger(),obj["sdp"].toString(),obj["round"].toInteger());
+        return;
+    }
+    if (ready_ && obj["type"]=="voice.retry") {
+        if (voiceRestart) voiceRestart(obj["from"].toInteger(),obj["to"].toInteger(),obj["round"].toInteger());
         return;
     }
     if(obj["type"]=="preview" && ready_){
@@ -144,6 +152,7 @@ void SharedRoomConnection::Receive(const QString& text) {
         member.previewSeat=m["previewSeat"].toInteger();member.previewPublication=m["previewPublication"].toInteger();
         if (member.connected && roster.voiceLimit == media::VoiceCapacity) {
             member.voice = m["voice"].toInteger();
+            member.voiceRetry = member.voice && m["voiceRetry"].toBool();
             if (member.voice < 0 || voices.contains(member.voice)) { invalid(); return; }
             if (member.voice) voices.insert(member.voice);
             if (voices.size() > roster.voiceLimit) { invalid(); return; }

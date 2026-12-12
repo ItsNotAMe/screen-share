@@ -104,6 +104,9 @@ class VoicePeer final : public webrtc::DataChannelObserver, public webrtc::Audio
     enum class Phase { Waiting, Creating, Gathering, Applying, Active, Failed };
     Phase phase_ = Phase::Waiting;
     const Seat remote_;
+    const int64_t round_;
+    Clock::time_point healthySince_{};
+    bool canRetry_;
     const bool offerer_;
     MediaPeer peer_;
     webrtc::scoped_refptr<webrtc::DataChannelInterface> control_;
@@ -144,8 +147,9 @@ class VoicePeer final : public webrtc::DataChannelObserver, public webrtc::Audio
 
 public:
     VoicePeer(MediaEngine& engine, const webrtc::scoped_refptr<webrtc::AudioTrackInterface>& track, Seat self,
-              Seat remote, bool stun)
-        : remote_(remote), offerer_(self < remote), peer_(engine, remote, nullptr, {}, RoomIceConfiguration({}, stun)) {
+              Seat remote, bool stun, int64_t round)
+        : remote_(remote), round_(round), canRetry_(round == 0), offerer_(self < remote),
+          peer_(engine, remote, nullptr, {}, RoomIceConfiguration({}, stun)) {
         if (!peer_.connection->AddTrack(track, {"voice"}).ok()) throw std::runtime_error("Voice track failed");
         // Negotiated, direct one-byte microphone state. No worker messages on
         // mute, speaking, or push-to-talk. This channel has no input handler.
@@ -163,6 +167,7 @@ public:
         if (audio_) audio_->RemoveSink(this);
         peer_.Close();
     }
+    int64_t Round() const { return round_; }
     void Tick(int volume, bool mic, const std::string& incoming, VoiceSession::Status& status) {
         const auto now = Clock::now();
         auto& report = status.peers[remote_];
@@ -212,10 +217,16 @@ public:
         using State = webrtc::PeerConnectionInterface::PeerConnectionState;
         const auto state = peer_.connection->peer_connection_state();
         report.connected = state == State::kConnected && phase_ == Phase::Active;
-        if (report.connected)
+        if (report.connected) {
             started_ = now;
-        else if (phase_ != Phase::Failed && (state == State::kFailed || now - started_ > 20s))
-            Fail();
+            if (healthySince_ == Clock::time_point{}) healthySince_ = now;
+            if (now - healthySince_ >= 30s) canRetry_ = true;
+        } else {
+            healthySince_ = {};
+            if (phase_ != Phase::Failed && (state == State::kFailed || now - started_ > 20s)) Fail();
+        }
+        report.round = round_;
+        report.canRetry = canRetry_;
         report.failed = phase_ == Phase::Failed;
         if (control_->state() == webrtc::DataChannelInterface::kOpen && sent_ != mic) {
             const uint8_t value = mic;
@@ -235,6 +246,7 @@ struct VoiceSession::State {
     std::shared_ptr<Gate> gate = std::make_shared<Gate>();
     std::mutex mutex;
     Volumes wanted;
+    std::map<Seat, int64_t> rounds;
     std::map<Seat, std::string> incoming;
     Status latest;
     // Only the WebRTC signaling thread may own or use the following objects.
@@ -282,10 +294,12 @@ struct VoiceSession::State {
         if (stopping) return;
         try {
             Volumes volumes;
+            std::map<Seat, int64_t> attempts;
             std::map<Seat, std::string> received;
             {
                 std::lock_guard lock(mutex);
                 volumes = wanted;
+                attempts = rounds;
                 received.swap(incoming);
             }
             std::erase_if(peers, [&](auto& entry) { return !volumes.contains(entry.first); });
@@ -294,13 +308,20 @@ struct VoiceSession::State {
             Status result;
             for (auto [seat, volume] : volumes) {
                 auto& peer = peers[seat];
-                if (!peer) peer = std::make_unique<VoicePeer>(*engine, track, self, seat, stun);
+                if (peer && peer->Round() != attempts[seat]) peer.reset();
+                if (!peer) peer = std::make_unique<VoicePeer>(*engine, track, self, seat, stun, attempts[seat]);
                 peer->Tick(volume, mic, received[seat], result);
             }
             result.playbackFailed = playback->Status().health.state == AudioEndpointState::Failed;
             {
                 std::lock_guard lock(mutex);
                 result.outgoing.merge(latest.outgoing);
+                // A retry can arrive while the signaling thread is building
+                // an offer. Never publish that retired description or status.
+                std::erase_if(result.peers, [&](const auto& item) {
+                    return !wanted.contains(item.first) || item.second.round != rounds.at(item.first);
+                });
+                std::erase_if(result.outgoing, [&](const auto& item) { return !result.peers.contains(item.first); });
                 latest = std::move(result);
             }
             thread->PostDelayedTask([this] { Tick(); }, webrtc::TimeDelta::Millis(40));
@@ -329,9 +350,20 @@ void VoiceSession::SetPeers(Volumes volumes) {
         volume = std::clamp(volume, 0, 100);
     }
     std::lock_guard lock(state_->mutex);
+    std::erase_if(state_->rounds, [&](const auto& item) { return !volumes.contains(item.first); });
+    for (const auto& [seat, gain] : volumes) state_->rounds.try_emplace(seat, 0);
     state_->wanted = std::move(volumes);
 }
-void VoiceSession::Receive(Seat from, std::string sdp) {
+void VoiceSession::Restart(Seat remote, int64_t round) {
+    std::lock_guard lock(state_->mutex);
+    auto it = state_->rounds.find(remote);
+    if (it == state_->rounds.end() || round <= it->second) return;
+    it->second = round;
+    state_->incoming.erase(remote);
+    state_->latest.outgoing.erase(remote);
+    state_->latest.peers.erase(remote);
+}
+void VoiceSession::Receive(Seat from, std::string sdp, int64_t round) {
     // Only accept this protocol's single audio track and state channel.
     if (sdp.empty() || sdp.size() > 20000 || sdp.find(char(0)) != std::string::npos) return;
     const auto audio = sdp.find("\nm=");
@@ -341,7 +373,8 @@ void VoiceSession::Receive(Seat from, std::string sdp) {
         sdp.find("a=fingerprint:") == std::string::npos)
         return;
     std::lock_guard lock(state_->mutex);
-    if (state_->wanted.contains(from)) state_->incoming.try_emplace(from, std::move(sdp));
+    if (state_->wanted.contains(from) && state_->rounds.at(from) == round)
+        state_->incoming.try_emplace(from, std::move(sdp));
 }
 VoiceSession::Status VoiceSession::Poll() {
     std::lock_guard lock(state_->mutex);
