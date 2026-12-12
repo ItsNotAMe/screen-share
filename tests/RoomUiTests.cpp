@@ -3989,6 +3989,11 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         checkRoundedMenu(mixer);checkMenuPadding(mixer);
         mixer->hide();
         Check(joined->text()=="Hold to talk");
+        const QPointF center=joined->rect().center();
+        QMouseEvent hold(QEvent::MouseButtonPress,center,joined->mapToGlobal(center),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(joined,&hold);Check(joined->text()=="Mic on");
+        QMouseEvent releaseMic(QEvent::MouseButtonRelease,center,joined->mapToGlobal(center),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(joined,&releaseMic);Check(joined->text()=="Hold to talk");
         joined->setFocus();
         QKeyEvent down(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier),up(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);
         QApplication::sendEvent(joined,&down);Check(joined->text()=="Mic on");
