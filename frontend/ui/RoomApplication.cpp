@@ -63,7 +63,8 @@ void RoomApplication::ShowHome() {
 }
 void RoomApplication::OpenRoom(bool host, const QString& roomId) {
     if (closing_ || !browser_ || browser_->inRoom()) return;
-    if (host) browser_->OpenCreate(); else browser_->OpenJoin(roomId);
+    if (host) { browser_->OpenCreate(home_.get()); return; }
+    browser_->OpenJoin(roomId);
     Present(browser_.get());
 }
 

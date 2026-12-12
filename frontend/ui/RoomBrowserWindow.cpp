@@ -31,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include "ui/HomeWindow.h"
@@ -181,6 +182,23 @@ QWidget* peopleLimit(QSpinBox* viewers) {
     editor->setFocusProxy(count);
     return optionField("People limit", editor);
 }
+class CreateRoomDialog final : public SessionPopup {
+public:
+    explicit CreateRoomDialog(QWidget* home) : SessionPopup("Create a room", home) {
+        setObjectName("CreateRoomDialog");
+        auto* close = findChild<QPushButton*>();
+        close->setObjectName("closeCreateRoom");
+        close->setAutoDefault(false);
+        close->setFixedSize(32,32);
+    }
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && visiblePanel() &&
+            !visiblePanel()->geometry().contains(event->position().toPoint())) reject();
+        event->accept();
+    }
+};
+
 void passwordEye(QLineEdit* field) {
     auto* eye = field->addAction(entryIcon("eye"), QLineEdit::TrailingPosition);
     eye->setObjectName("togglePasswordVisibility"); eye->setCheckable(true); eye->setText("Show password");
@@ -242,8 +260,8 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     createPanel_ = new QWidget; createColumns_ = new QBoxLayout(QBoxLayout::TopToBottom, createPanel_);
     createColumns_->setSizeConstraint(QLayout::SetMinimumSize);
     createColumns_->setContentsMargins(0,0,0,0); createColumns_->setSpacing(UiSpacing::SectionGap);
-    auto* details = new QWidget; details->setObjectName("FormCard"); createColumns_->addWidget(details, 1);
-    auto* fields = new QVBoxLayout(details);
+    details_ = new QWidget; details_->setObjectName("FormCard"); createColumns_->addWidget(details_, 1);
+    auto* fields = new QVBoxLayout(details_);
     fields->setSizeConstraint(QLayout::SetMinimumSize);
     fields->setContentsMargins(UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset);
     fields->setSpacing(UiSpacing::SectionGap);
@@ -258,7 +276,7 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     first->addWidget(capacity);
     fields->addLayout(first);
     public_ = new QCheckBox(this); public_->setObjectName("publicRoom"); public_->setChecked(true); public_->hide();
-    auto* visibility = segments({"Public", "Private"}, 0, details, [this](int index) { public_->setChecked(index == 0); });
+    auto* visibility = segments({"Public", "Private"}, 0, details_, [this](int index) { public_->setChecked(index == 0); });
     visibility->setObjectName("RoomVisibility");
     connect(public_, &QCheckBox::toggled, visibility, [visibility](bool enabled) { visibility->findChild<QButtonGroup*>()->button(enabled ? 0 : 1)->setChecked(true); });
     auto* visibilityRow = new QVBoxLayout;
@@ -396,6 +414,8 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     layout->addWidget(actionFooter_);
     error_->ensurePolished();error_->setMinimumHeight(error_->fontMetrics().lineSpacing()*2);
     connect(create, &QPushButton::clicked, this, [this] { Launch(true); });
+    for (auto* field : {name_, password_})
+        connect(field, &QLineEdit::returnPressed, this, [this,create] { if (createDialog_) create->click(); });
     connect(join, &QPushButton::clicked, this, [this] { Launch(false); });
     directory_.changed = [this](const auto& value) {
         Refresh(value);
@@ -429,10 +449,13 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
         if (closing_) return;
         checkingService_=false; create->setEnabled(true);
         if (!supported) {
+            const bool showingCreate = createDialog_ != nullptr;
+            if (createDialog_) createDialog_->accept(); // Keep the draft for the classic form.
             capacity->hide(); detailsHeading->show();
             create->setText("Create && start sharing"); stream->show();
             UpdateEntryLayout();
             if (!createPanel_->isHidden()) RefreshSources();
+            if (showingCreate) presentPage(this);
             return;
         }
         sharedAvailable_=true; directory_.UseSharedRooms();
@@ -450,7 +473,7 @@ void RoomBrowserWindow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
 }
 void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
-    if (closing_) return;
+    if (closing_ || createDialog_) return;
     if (!owner) owner = window();
     if (auto* existing = owner->findChild<QWidget*>("ProfilePreferences")) {
         static_cast<AppPreferences*>(existing)->openGeneral(!playback);
@@ -579,6 +602,7 @@ void RoomBrowserWindow::CancelJoin(bool returnHome) {
     if (active_) active_->close(); else shared_->close();
 }
 void RoomBrowserWindow::UpdateEntryLayout() {
+    if (createDialog_) return;
     const bool compact = !createPanel_->isHidden() && (checkingService_ || sharedAvailable_);
     entry_->setMaximumWidth(compact ? 548 : QWIDGETSIZE_MAX);
     // The scroll area also hosts the directory and the classic source picker.
@@ -598,16 +622,55 @@ void RoomBrowserWindow::UpdateEntryLayout() {
     }
     findChild<QPushButton*>("createV2Room")->setMinimumWidth(compact ? 132 : 0);
 }
-void RoomBrowserWindow::OpenCreate() {
+void RoomBrowserWindow::OpenCreate(QWidget* home) {
+    if (createDialog_) return;
     setWindowTitle("ScreenShare — Create room"); heading_->setText("Create a room");
     createPanel_->show(); joinPanel_->hide(); directoryPanel_->hide();
     UpdateEntryLayout();
     password_->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
     findChild<QPushButton*>("createV2Room")->show(); findChild<QPushButton*>("joinV2Room")->hide();
     if (!sharedAvailable_ && !checkingService_) RefreshSources();
-    password_->clear(); SetError(); name_->setFocus();
+    password_->clear(); SetError();
+    if (home && (checkingService_ || sharedAvailable_)) {
+        ShowCreateDialog(home);
+        return;
+    }
+    if (home) presentPage(this);
+    name_->setFocus();
     QTimer::singleShot(0, this, [this] { findChild<QScrollArea*>("RoomBrowserScroll")->verticalScrollBar()->setValue(0); });
 }
+void RoomBrowserWindow::ShowCreateDialog(QWidget* home) {
+    // Share the same editors, validation and service checks with the standalone
+    // form. The classic capture picker stays on its full page.
+    auto* dialog = new CreateRoomDialog(home);
+    createDialog_ = dialog;
+    const auto inset = details_->layout()->contentsMargins();
+    details_->layout()->setContentsMargins(0,0,0,0);
+    dialog->body->addWidget(details_);
+    dialog->body->addWidget(actionFooter_);
+    dialog->ensurePolished();
+    dialog->setPanelSize({520, dialog->body->sizeHint().height()});
+    connect(dialog, &QDialog::finished, this, [this,dialog,inset](int result) {
+        createDialog_ = nullptr;
+        dialog->setObjectName({});
+        dialog->deleteLater();
+        details_->layout()->setContentsMargins(inset);
+        createColumns_->insertWidget(0,details_,1);
+        entry_->layout()->addWidget(actionFooter_);
+        details_->setEnabled(true);
+        actionFooter_->setEnabled(true);
+        password_->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
+        if (result == QDialog::Rejected || sharedAvailable_) password_->clear();
+        if (result == QDialog::Rejected && shared_) {
+            SetJoinState(JoinState::ReturningHome);
+            shared_->close();
+        }
+    });
+    dialog->open();
+    name_->setFocus();
+    name_->selectAll();
+}
+
 void RoomBrowserWindow::OpenJoin(const QString& roomId) {
     setWindowTitle("ScreenShare — Join room"); heading_->setText("Join a room");
     createPanel_->hide(); joinPanel_->show(); directoryPanel_->show();
@@ -741,6 +804,10 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
     };
     shared_->admitted = [this,present]{
         if (closing_ || joinState_ == JoinState::Cancelling || joinState_ == JoinState::ReturningHome) return;
+        if (createDialog_) {
+            createDialog_->accept();
+            directory_.Stop(); // The browser page was never shown, so it has no hide event.
+        }
         SetJoinState(JoinState::Idle); present();
         shortcuts_.triggered = [this](GlobalShortcuts::Action action, bool pressed) {
             if (shared_ && (!closing_ || !pressed)) shared_->shortcut(action, pressed);
@@ -759,7 +826,11 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
             if (joining == JoinState::Cancelling) { roomId_->setFocus(); return; }
             using Error = SharedRoomPage::Error;
             if (error != Error::Cancelled && notice.isEmpty()) {
-                if (presentPage) presentPage(this); else show();
+                if (createDialog_) {
+                    details_->setEnabled(true);
+                    actionFooter_->setEnabled(true);
+                    name_->setFocus();
+                } else if (presentPage) presentPage(this); else show();
                 if (!creating && error == Error::Forbidden) { passwordRejected_=suppliedPassword; PromptPassword(); return; }
                 auto reason = v2::RoomError::AdmissionUnconfirmed;
                 if (error == Error::Full) reason = v2::RoomError::RoomFull;
@@ -768,12 +839,21 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
                 if (error == Error::RateLimited) reason = v2::RoomError::RateLimited;
                 SetError(RoomEntryError(reason,creating)); return;
             }
+            if (createDialog_) createDialog_->accept();
             if (returnFromSession) returnFromSession(notice);
             else { if (presentPage) presentPage(this); else show(); if (!notice.isEmpty()) Toast::show(this,notice); }
         });
     };
-    password_->clear();
-    if (creating) present();
+    if (createDialog_) {
+        SetError("Creating room…");
+        password_->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
+        createDialog_->setFocus();
+        details_->setEnabled(false);
+        actionFooter_->setEnabled(false);
+    } else {
+        password_->clear();
+        if (creating) present();
+    }
 }
 void RoomBrowserWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);

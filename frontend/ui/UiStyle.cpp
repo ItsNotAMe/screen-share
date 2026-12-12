@@ -320,6 +320,12 @@ QPushButton#sessionStreamAdvanced:hover { background: #263d33; }
 QWidget#SessionAdvancedContent { background: transparent; }
 QDialog#RoomPasswordDialog, QDialog#SourcePickerDialog, QDialog#SessionDetailsPopup, QDialog#RemoveViewerDialog { background: rgba(0,0,0,150); color: #edf5f2; }
 QWidget#SessionPopupPanel { background: #151d1b; border: 1px solid #35473f; border-radius: 10px; }
+QDialog#CreateRoomDialog { background: rgba(0,0,0,136); }
+QDialog#CreateRoomDialog QWidget#SessionPopupPanel { background: #252c2a; border: 1px solid #485751; border-radius: 12px; }
+QDialog#CreateRoomDialog QWidget#FormCard { background: transparent; border: none; }
+QDialog#CreateRoomDialog QLabel#SectionHeading { font-size: 17pt; font-weight: 600; }
+QPushButton#closeCreateRoom { padding: 0; background: transparent; border: 1px solid transparent; }
+QPushButton#closeCreateRoom:hover, QPushButton#closeCreateRoom[showKeyboardFocus="true"]:focus { background: #35473f; border-color: #526960; }
 QTabWidget#SessionDetailsTabs::pane { border: 0; border-top: 1px solid #293631; }
 QTabWidget#SessionDetailsTabs QTabBar::tab { background: transparent; color: #a3b5af; padding: 10px 18px; border-bottom: 2px solid transparent; }
 QTabWidget#SessionDetailsTabs QTabBar::tab:selected { color: #8ce4d5; border-bottom-color: #38d8c8; }
