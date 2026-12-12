@@ -67,6 +67,9 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         config.high_pass_filter.enabled = true;
         config.echo_canceller.enabled = true;
         config.noise_suppression.enabled = true;
+        // Preserve softer harmonics, especially on headset mics that have
+        // already been denoised. Keep the separate echo canceller active.
+        config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kLow;
         processor_ = webrtc::BuiltinAudioProcessingBuilder(config).Build(webrtc::CreateEnvironment());
         if (!processor_ || processor_->Initialize() != 0) throw std::runtime_error("Voice processing failed");
         decltype(gate_->open) open;

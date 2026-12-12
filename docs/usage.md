@@ -40,9 +40,10 @@ Full rooms show **Full**; a reconnecting host or unavailable directory shows
 
 ## App settings
 
-Open **Settings** in the title bar. **General** includes your nickname, voice chat
-visibility and playback defaults. Selecting your nickname opens the same page
-with the name selected for editing. Changes save automatically on this PC.
+Open **Settings** in the title bar. Selecting your nickname opens **General**
+with the name selected for editing. **Audio** includes voice chat visibility,
+the microphone, voice and stream outputs, and playback defaults. Changes
+save automatically on this PC.
 
 **Sharing** sets the preset, resolution, frame rate, bitrate limit and initial
 audio checkbox for the next screen you share in a shared room. You can override
@@ -216,9 +217,9 @@ Room members see totals. Only the sharer receives the viewer list for that strea
 On a shared room service with voice support, **Join voice** in the room
 header shows how many people are in voice. Joining the room never joins
 voice. Choose **Join voice** to listen, even if nobody is sharing a screen.
-You always start muted. Click **Muted** to use your default Windows
-microphone, then **Mic on** to mute and close it. The people list highlights
-the person speaking.
+You always start muted. Click **Muted** to use your selected microphone,
+then **Mic on** to mute and close it. Voice uses light noise suppression
+and echo cancellation. A ring highlights each person speaking, including you.
 
 In **Settings → Audio**, **Voice output** follows the Windows default
 communications device. **Stream output** follows the regular playback device.
@@ -236,7 +237,7 @@ button so it doesn't intercept keys in a shared game.
 The red phone leaves voice without interrupting your stream, controls or
 room membership. A room connection loss also leaves voice. Rejoin explicitly
 when the room reconnects. To hide it altogether, turn off **Show voice chat
-in rooms** under the top **Settings → General**. This leaves any current
+in rooms** under the top **Settings → Audio**. This leaves any current
 voice chat and saves the preference on this PC.
 
 Use **Shared source audio** or **No shared audio** while talking. This keeps
