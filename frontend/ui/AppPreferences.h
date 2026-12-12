@@ -32,7 +32,8 @@ class AppPreferences final : public QWidget {
     std::function<void(const QByteArray&)> inputChanged;
     std::function<void(const QString&, const QString&)> outputChanged;
     std::function<void(const QString&)> voiceOutputChanged;
-    std::function<QString(bool)> micTestActive;
+    std::function<QString(bool active, bool restore)> micTestActive;
+    std::function<void(screenshare::media::NoiseSuppression)> suppressionChanged;
     std::shared_ptr<screenshare::media::RoomEchoReference> micTestEcho;
     std::function<screenshare::media::PcmEndpointFactories(std::wstring, std::wstring)> micTestDevices;
 

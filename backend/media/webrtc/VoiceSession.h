@@ -1,5 +1,6 @@
 #pragma once
 #include "media/audio/PcmAudioEndpoint.h"
+#include "media/audio/NoiseSuppression.h"
 #include <map>
 #include <optional>
 #include <string>
@@ -31,6 +32,7 @@ public:
     VoiceSession(Seat self, PcmEndpointFactories devices, std::shared_ptr<class RoomEchoReference> echo, bool useStun);
     ~VoiceSession();
     void SetMicrophone(bool enabled);
+    void SetNoiseSuppression(NoiseSuppression);
     void SetInputDevice(decltype(PcmEndpointFactories::capture));
     void SetOutputDevice(decltype(PcmEndpointFactories::playout));
     void SetPeers(Volumes);

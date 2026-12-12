@@ -278,7 +278,7 @@ void AppPreferences::audio(RoomProfile& profile) {
     const int index = pages_->count() - 1;
     auto* test = new MicTestControl;
     test->error = [this](const QString& message) { showError(message); };
-    test->finished = [this] { if (micTestActive) micTestActive(false); };
+    test->finished = [this](bool restore) { if (micTestActive) micTestActive(false, restore); };
     test->startTest = [this, &profile]() -> std::unique_ptr<media::MicrophoneTest> {
         // Never substitute the default microphone for an unavailable selection.
         const auto mic = AudioDevices::resolve(Device::Microphone, profile.deviceKey(Device::Microphone), listDevices);
@@ -288,13 +288,13 @@ void AppPreferences::audio(RoomProfile& profile) {
             return {};
         }
         if (micTestActive) {
-            const auto reason = micTestActive(true);
+            const auto reason = micTestActive(true, false);
             if (!reason.isEmpty()) {
                 showError(reason);
                 return {};
             }
         }
-        return std::make_unique<media::MicrophoneTest>(micTestDevices(*mic, *output), micTestEcho);
+        return std::make_unique<media::MicrophoneTest>(micTestDevices(*mic, *output), micTestEcho, profile.noiseSuppression());
     };
     const auto addDevice = [&](QVBoxLayout* rows, Device role) {
         auto* combo = new DeviceNameCombo;
@@ -341,7 +341,7 @@ void AppPreferences::audio(RoomProfile& profile) {
             const auto id = combo->currentData().toString();
             const auto key = AudioDevices::key(id.toStdWString());
             const bool changed = profile.deviceKey(role) != key;
-            if (role != Device::Output) test->stop();
+            if (role != Device::Output) test->stop(!input || !changed);
             if (changed && !profile.saveDeviceKey(role,key)) {
                 combo->refresh();
                 return showError("Could not save the audio device.");
@@ -368,6 +368,28 @@ void AppPreferences::audio(RoomProfile& profile) {
     });
     addDevice(chat, Device::Microphone);
     addDevice(chat, Device::VoiceOutput);
+    auto* suppression = new QComboBox;
+    suppression->setObjectName("profileNoiseSuppression");
+    suppression->setFixedWidth(270);
+    styleComboPopup(suppression);
+    using Level = media::NoiseSuppression;
+    suppression->addItem("Off", int(Level::Off));
+    suppression->addItem("Low", int(Level::Low));
+    suppression->addItem("Moderate", int(Level::Moderate));
+    suppression->addItem("High", int(Level::High));
+    suppression->addItem("Very high", int(Level::VeryHigh));
+    suppression->setCurrentIndex(suppression->findData(int(profile.noiseSuppression())));
+    row(chat, "Noise suppression", suppression);
+    connect(suppression, &QComboBox::activated, this, [this, &profile, suppression, test] {
+        const auto level = Level(suppression->currentData().toInt());
+        if (!profile.saveNoiseSuppression(level)) {
+            suppression->setCurrentIndex(suppression->findData(int(profile.noiseSuppression())));
+            return showError("Could not save noise suppression.");
+        }
+        test->setNoiseSuppression(level);
+        if (suppressionChanged) suppressionChanged(level);
+        showError({});
+    });
     row(chat, "Microphone test", test);
     body->addSpacing(2);
     heading(body, "Playback");

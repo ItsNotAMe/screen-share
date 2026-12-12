@@ -16,6 +16,7 @@ class MicTestControl final : public QWidget {
     using Phase = Test::Phase;
     std::unique_ptr<Test> test_;
     QTimer poll_;
+    int quietTicks_ = 0;
     QLabel* status_ = new QLabel;
     QProgressBar* meter_ = new QProgressBar;
     QPushButton* button_ = new QPushButton;
@@ -26,13 +27,14 @@ class MicTestControl final : public QWidget {
             test_ = startTest();
             if (!test_) return;
         } catch (...) {
-            finished();
+            finished(false);
             return error("Could not start the microphone test.");
         }
         error({});
         button_->setText("Stop");
         button_->setIcon(uiIcon("stop"));
-        button_->setToolTip("Stop and discard this test");
+        button_->setToolTip("Stop listening and restore voice chat");
+        quietTicks_ = 0;
         status_->setText("Starting…");
         meter_->show();
         poll_.start(50);
@@ -41,18 +43,17 @@ class MicTestControl final : public QWidget {
         const auto phase = test_->phase();
         switch (phase) {
         case Phase::Starting: return;
-        case Phase::Recording:
-        case Phase::Playing: {
-            const auto seconds = std::max(1, test_->remaining());
-            status_->setText(QString(phase == Phase::Recording ? "Recording · %1 s" : "Playing · %1 s").arg(seconds));
-            const auto level = 20 * std::log10(std::max(1, test_->takePeak()) / 32768.0);
+        case Phase::Monitoring: {
+            const int peak = test_->takePeak();
+            quietTicks_ = peak > 100 ? 0 : std::min(40, quietTicks_ + 1);
+            status_->setText(quietTicks_ == 40 ? "No sound detected" : "Listening live");
+            const auto level = 20 * std::log10(std::max(1, peak) / 32768.0);
             meter_->setValue(std::clamp(int(level + 60), 0, 60));
             return;
         }
         default: break;
         }
         stop();
-        if (phase == Phase::NoSignal) error("No sound detected. Check the microphone and its mute switch.");
         if (phase == Phase::InputError) error("Microphone unavailable or changed. Check the device and try again.");
         if (phase == Phase::OutputError) error("Could not play the test. Check your voice output.");
     }
@@ -62,7 +63,10 @@ class MicTestControl final : public QWidget {
     }
 public:
     std::function<std::unique_ptr<Test>()> startTest;
-    std::function<void()> finished;
+    std::function<void(bool)> finished;
+    void setNoiseSuppression(screenshare::media::NoiseSuppression level) {
+        if (test_) test_->SetNoiseSuppression(level);
+    }
     std::function<void(const QString&)> error;
     MicTestControl() {
         setFixedWidth(270);
@@ -88,17 +92,18 @@ public:
         connect(button_, &QPushButton::clicked, this, [this] { if (test_) stop(); else start(); });
         connect(&poll_, &QTimer::timeout, this, [this] { refresh(); });
     }
-    void stop() {
+    void stop(bool restore = true) {
         poll_.stop();
         if (test_) {
+            const auto result = test_->Stop();
             test_.reset();
-            finished();
+            finished(restore && result == Phase::Done);
         }
-        status_->setText(QString("Listen back · %1 s").arg(Test::Seconds));
+        status_->setText("Use headphones");
         meter_->hide();
         meter_->setValue(0);
         button_->setIcon(uiIcon("mic"));
         button_->setText("Test mic");
-        button_->setToolTip("Record a short sample and play it through your voice output. Only you hear it.");
+        button_->setToolTip("Hear yourself live through your voice output. Voice chat is muted during the test.");
     }
 };

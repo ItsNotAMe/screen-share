@@ -33,6 +33,16 @@ bool RoomProfile::saveStreamPreferences(const screenshare::media::StreamPreferen
 }
 bool RoomProfile::showVoice() const { return settings_->value("voice/visible",true).toBool(); }
 bool RoomProfile::saveShowVoice(bool show) { return saveValue("voice/visible",show); }
+screenshare::media::NoiseSuppression RoomProfile::noiseSuppression() const {
+    using Level = screenshare::media::NoiseSuppression;
+    bool ok = false;
+    const int value = settings_->value("voice/noiseSuppression").toInt(&ok);
+    return ok && value >= int(Level::Off) && value <= int(Level::VeryHigh) ? Level(value) : Level::Low;
+}
+bool RoomProfile::saveNoiseSuppression(screenshare::media::NoiseSuppression level) {
+    using Level = screenshare::media::NoiseSuppression;
+    return level >= Level::Off && level <= Level::VeryHigh && saveValue("voice/noiseSuppression", int(level));
+}
 namespace {
 QString deviceSetting(RoomProfile::Device device) {
     if (device == RoomProfile::Device::VoiceOutput) return "audio/voiceOutputHash";

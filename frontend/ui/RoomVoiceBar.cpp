@@ -177,6 +177,7 @@ void RoomVoiceBar::holdToTalk(bool pressed) {
     }
 }
 void RoomVoiceBar::setInputDevice(const QByteArray& key) {
+    resumeMic_ = false;
     microphone(false);
     // Resolve on the capture worker only after explicit unmute. If a saved
     // microphone is missing, never substitute a different recording device.
@@ -190,6 +191,28 @@ void RoomVoiceBar::setInputDevice(const QByteArray& key) {
 void RoomVoiceBar::setOutputDevice(const std::wstring& id) {
     devices_.playout = WasapiVoiceEndpoints({},id).playout;
     if (session_ && !loopbackDevices_) session_->SetOutputDevice(devices_.playout);
+}
+void RoomVoiceBar::setNoiseSuppression(NoiseSuppression level) {
+    suppression_ = level;
+    if (session_) session_->SetNoiseSuppression(level);
+}
+void RoomVoiceBar::applyVolumes() {
+    if (!session_) return;
+    auto levels = volumes_;
+    if (testing_) for (auto& [seat, gain] : levels) gain = 0;
+    session_->SetPeers(std::move(levels));
+}
+void RoomVoiceBar::setTesting(bool active, bool restore) {
+    if (testing_ == active) return;
+    testing_ = active;
+    if (active) {
+        resumeMic_ = microphone_ && !shortcutHeld_ && !push_->isChecked();
+        microphone(false);
+    } else {
+        if (restore && resumeMic_ && !push_->isChecked()) microphone(true);
+        resumeMic_ = false;
+    }
+    applyVolumes();
 }
 void RoomVoiceBar::microphone(bool enabled) {
     if (!enabled) shortcutHeld_ = false;
@@ -235,6 +258,7 @@ void RoomVoiceBar::setPreference(bool show) {
     render();
 }
 void RoomVoiceBar::disconnectVoice() {
+    resumeMic_ = false;
     retiring_ = 0;
     requested_ = false;
     poll_.stop();
@@ -285,6 +309,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
         self_ = seat;
         try {
             session_ = std::make_unique<Session>(seat, loopbackDevices_.value_or(devices_), echo_, !loopbackDevices_);
+            session_->SetNoiseSuppression(suppression_);
             poll_.start(80);
             rebuild = true;
         } catch (...) {
@@ -298,7 +323,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
         for (auto it = members.cbegin(); it != members.cend(); ++it)
             if (it.key() != self_) next[it.key()] = volumeByMember_.value(it.value(), 100);
         volumes_ = std::move(next);
-        session_->SetPeers(volumes_);
+        applyVolumes();
         updateMixer(members);
     }
     render();
@@ -346,7 +371,7 @@ void RoomVoiceBar::updateMixer(const QHash<qint64, QString>& members) {
             amount->setText(QString::number(value) + "%");
             volumes_[seat] = value;
             volumeByMember_[member] = value;
-            session_->SetPeers(volumes_);
+            applyVolumes();
             if (indicatorsChanged) indicatorsChanged();
         });
     }
@@ -374,6 +399,7 @@ void RoomVoiceBar::poll() {
         return;
     }
     if (next.microphoneIssue != Session::MicrophoneIssue::None) {
+        resumeMic_ = false;
         microphone(false);
         if (next.microphoneIssue == Session::MicrophoneIssue::DeviceChanged)
             Toast::show(window(), push_->isChecked() ? "Microphone changed. Release and hold again to talk."

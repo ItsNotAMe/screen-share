@@ -42,6 +42,7 @@ public:
 // Odd epochs allow recording. Recheck after each blocking read, so even a
 // mute/unmute within a single packet cannot forward audio from before mute.
 struct Gate {
+    std::atomic<NoiseSuppression> suppression{NoiseSuppression::Low};
     std::atomic<uint64_t> epoch{0};
     VoiceActivity activity;
     std::atomic<MicrophoneIssue> issue{MicrophoneIssue::None};
@@ -62,7 +63,7 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         processor_.reset();
     }
     void Open(std::stop_token stop) {
-        processor_.emplace();
+        processor_.emplace(gate_->suppression.load());
         decltype(gate_->open) open;
         {
             std::lock_guard lock(gate_->mutex);
@@ -75,6 +76,7 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         echo_->Enable(true);
     }
     void Process(PcmBlock& block) {
+        processor_->SetNoiseSuppression(gate_->suppression.load());
         const auto input = processor_->Process(block, mic_->DelayMs(), echo_->Take());
         gate_->activity.Observe(input.data(), input.size(), active_);
         for (size_t i = 0; i < input.size(); ++i) block[2*i] = block[2*i+1] = input[i];
@@ -353,6 +355,9 @@ void VoiceSession::SetInputDevice(decltype(PcmEndpointFactories::capture) open) 
 }
 void VoiceSession::SetOutputDevice(decltype(PcmEndpointFactories::playout) open) {
     state_->playback->RouteVoice(std::move(open));
+}
+void VoiceSession::SetNoiseSuppression(NoiseSuppression level) {
+    state_->gate->suppression = level;
 }
 void VoiceSession::SetMicrophone(bool enabled) {
     auto& epoch = state_->gate->epoch;

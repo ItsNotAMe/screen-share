@@ -624,8 +624,9 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
     dialog->listDevices = listDevices;
     if (!loopback_) dialog->micTestDevices = screenshare::media::WasapiVoiceEndpoints;
     if (shared_) dialog->micTestEcho = shared_->micTestEcho();
-    dialog->micTestActive = [room = QPointer(shared_.get()), classic = QPointer(active_.get())](bool active) -> QString {
-        if (room) return room->setMicTestActive(active);
+    dialog->suppressionChanged = [this](auto level) { if (shared_) shared_->setNoiseSuppression(level); };
+    dialog->micTestActive = [room = QPointer(shared_.get()), classic = QPointer(active_.get())](bool active, bool restore) -> QString {
+        if (room) return room->setMicTestActive(active, restore);
         if (active && classic) {
             const auto& session = classic->session();
             const auto status = session.status();

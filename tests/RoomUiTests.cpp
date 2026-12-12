@@ -1346,15 +1346,20 @@ void NormalHomeScenario(const QUrl& origin) {
             return proof::SyntheticAudio(evidence);
         };
         if (size.width()==740) {
+            auto* suppression = settingsPage->findChild<QComboBox*>("profileNoiseSuppression");
+            Check(suppression && suppression->count()==5 && suppression->currentText()=="Low");
             micTest->click();
-            Wait([&]{ return level->isVisible() && level->value()>0 && testStatus->text().startsWith("Recording"); });
-            Check(testMic==L"mic-id-2" && testOutput==L"speaker-id" && !evidence->liveOutputs);
-            snapshot("mic-recording");
-            Wait([&]{ return testStatus->text().startsWith("Playing") && evidence->audibleBlocks>0; });
-            Check(!evidence->liveCaptures && evidence->liveOutputs==1);
-            snapshot("mic-playing");
-            Wait([&]{ return micTest->text()=="Test mic"; });
-            Check(!level->isVisible() && !evidence->liveOutputs && evidence->playedBlocks>=500);
+            Wait([&]{ return level->isVisible() && level->value()>0 && testStatus->text()=="Listening live"; });
+            Check(testMic==L"mic-id-2" && testOutput==L"speaker-id" && evidence->audibleBlocks>0);
+            snapshot("mic-live");
+            for (int value : {0,2,3,4,1}) {
+                SelectAudioDevice(settingsPage,"profileNoiseSuppression",value);
+                Check(int(RoomProfile(hostFile).noiseSuppression())==value);
+                Check(evidence->liveCaptures==1 && evidence->liveOutputs==1 && micTest->text()=="Stop");
+            }
+            Check(evidence->captureStarts==1 && evidence->outputStarts==1);
+            micTest->click();
+            Check(!level->isVisible() && !evidence->liveOutputs && !evidence->liveCaptures);
         }
         micTest->click();
         Wait([&]{ return evidence->liveCaptures>0; });
@@ -1387,7 +1392,7 @@ void NormalHomeScenario(const QUrl& origin) {
         Wait([&]{ return evidence->liveCaptures>0; });
         Check(testMic.empty() && testOutput.empty());
         micTest->click();
-        Check(!evidence->liveCaptures && !evidence->liveOutputs && evidence->outputStarts==outputs);
+        Check(!evidence->liveCaptures && !evidence->liveOutputs && evidence->outputStarts==outputs+1);
         Check(RoomProfile(hostFile).deviceKey(Device::Microphone).isEmpty() && RoomProfile(hostFile).deviceKey(Device::Output).isEmpty());
         auto* focusedVolume = settingsPage->findChild<QSpinBox*>("profileVolume");
         focusedVolume->setFocus();
@@ -4371,6 +4376,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
         shortcuts->shortcut(GlobalShortcuts::Talk,true);
         Check(enter->isVisible() && !joined->isVisible());
+        auto* aliceVoice=dynamic_cast<RoomVoiceBar*>(alice->window().findChild<QWidget*>("roomVoice"));
+        Check(aliceVoice);
+        aliceVoice->setLoopbackAudio(proof::SyntheticAudio(std::make_shared<proof::AudioEvidence>()));
         for(auto* app:{alice.get(),blair.get()}) {
             // The synthetic publisher starts on System, which could include
             // other callers. Check the guard before switching to shared source.
@@ -4388,7 +4396,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         if(!previews.isEmpty())snapshot(*casey,"voice-join.png");
         auto* localVoice=dynamic_cast<RoomVoiceBar*>(casey->window().findChild<QWidget*>("roomVoice"));
         Check(localVoice);
-        localVoice->setLoopbackAudio(proof::SyntheticAudio(std::make_shared<proof::AudioEvidence>()));
+        auto callEvidence=std::make_shared<proof::AudioEvidence>();
+        localVoice->setLoopbackAudio(proof::SyntheticAudio(callEvidence));
         QLabel* ownAvatar=nullptr;
         for(auto* avatar:casey->window().findChildren<QLabel*>("SharedAvatar"))
             if(avatar->isVisible() && avatar->text()=="C")ownAvatar=avatar;
@@ -4424,7 +4433,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(hangup->accessibleName()=="Leave voice" && !hangup->icon().pixmap(hangup->iconSize()).isNull());
         if(!previews.isEmpty())Check(hangup->grab().save(QDir(previews).filePath("leave-voice.png")));
         button(*alice,"voiceMic")->click();
-        Wait([&]{return indicators("Mic on")==1;});
+        Wait([&]{return indicators("Mic on")+indicators("Speaking")==1 && callEvidence->audibleBlocks>0;});
         if(!previews.isEmpty())snapshot(*casey,"voice-connected.png");
         auto* mixer=casey->window().findChild<QMenu*>("voiceMixer");
         button(*casey,"voiceLevels")->click();Wait([&]{return mixer->isVisible();});
@@ -4468,16 +4477,27 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto testEvidence = std::make_shared<proof::AudioEvidence>();
         prefs->micTestDevices = [testEvidence](auto,auto){ return proof::SyntheticAudio(testEvidence); };
         auto* micTest = prefs->findChild<QPushButton*>("testMicrophone");
+        Wait([&]{return callEvidence->liveCaptures==1;});
         micTest->click();
-        Check(prefs->findChild<QLabel*>("playbackError")->text().contains("Mute yourself"));
-        Check(!testEvidence->captureStarts && joined->text()=="Mic on");
+        Wait([&]{return !callEvidence->liveCaptures && callEvidence->quietStreak>=15 && testEvidence->audibleBlocks>0;});
+        Check(joined->text()=="Muted" && testEvidence->liveCaptures && testEvidence->liveOutputs);
+        SelectAudioDevice(prefs,"profileNoiseSuppression",4);
+        localVoice->toggleMic();
+        Check(joined->text()=="Muted");
+        const auto heardBefore = callEvidence->audibleBlocks.load();
+        micTest->click();
+        Wait([&]{return callEvidence->liveCaptures && callEvidence->audibleBlocks>=heardBefore+4;});
+        Check(!testEvidence->liveCaptures && !testEvidence->liveOutputs && joined->text()=="Mic on");
+        Check(gains.front()->value()==200 && gains.back()->value()==100);
         SelectAudioDevice(&casey->window(),"profileOutput",1);
         Wait([&]{return watched->session().status().playback.selected.deviceId==L"headset-id";});
         SelectAudioDevice(&casey->window(),"profileVoiceOutput",2);
         Check(watched->session().status().playback.selected.deviceId==L"headset-id");
         Check(joined->text()=="Mic on");
+        micTest->click();
+        Wait([&]{return testEvidence->liveCaptures==1;});
         SelectAudioDevice(&casey->window(),"profileMicrophone",1);
-        Check(joined->text()=="Muted");
+        Check(joined->text()=="Muted" && !testEvidence->liveCaptures);
         micTest->click();
         Wait([&]{return testEvidence->liveCaptures>0;});
         localVoice->toggleMic();
@@ -4488,7 +4508,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(casey->window().findChild<QComboBox*>("profileVoiceOutput")->currentIndex()==2);
         Check(testEvidence->liveCaptures==1);
         SelectAudioDevice(&casey->window(),"profileVoiceOutput",0);
-        Check(!testEvidence->liveCaptures && !testEvidence->outputStarts);
+        Check(!testEvidence->liveCaptures && !testEvidence->liveOutputs && joined->text()=="Muted");
         button(*casey,"preferencesBack")->click();
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         Check(media(*casey,false)==watched && joined->text()=="Muted");
@@ -4496,7 +4516,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         button(*casey,"leaveVoice")->click();
         Wait([&]{return enter->isVisible() && enter->isEnabled() && enter->accessibleName().contains("2 in voice");});
         Check(indicators("Mic on")==0 && media(*casey,false)==watched);
-        enter->click();Wait([&]{return joined->isVisible() && joined->text()=="Muted" && indicators("Mic on")==1;});
+        enter->click();Wait([&]{return joined->isVisible() && joined->text()=="Muted" && indicators("Mic on")+indicators("Speaking")==1;});
         button(*casey,"TitleSettings")->click();
         button(*casey,"preferencesAudio")->click();
         auto* show=casey->window().findChild<QCheckBox*>("profileShowVoice");

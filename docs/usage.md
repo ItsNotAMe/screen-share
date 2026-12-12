@@ -218,20 +218,27 @@ On a shared room service with voice support, **Join voice** in the room
 header shows how many people are in voice. Joining the room never joins
 voice. Choose **Join voice** to listen, even if nobody is sharing a screen.
 You always start muted. Click **Muted** to use your selected microphone,
-then **Mic on** to mute and close it. Voice uses light noise suppression
-and echo cancellation. A ring highlights each person speaking, including you.
+then **Mic on** to mute and close it. A ring highlights each person
+speaking, including you.
 
 In **Settings → Audio**, **Voice output** follows the Windows default
 communications device. **Stream output** follows the regular playback device.
 Choose either output independently, even during a call. Changing your
 microphone mutes you until you unmute again.
 
-Choose **Test mic** to record five seconds and hear the result through your
-voice output. The test uses the same voice processing and Opus codec as a
-call. The sample stays in memory and is discarded after playback. **Stop**,
-leaving Audio settings or changing either test device cancels it. Mute
-yourself in voice before testing. If you're sharing a separate microphone
-or system output, switch to shared source audio or turn shared audio off first.
+Use headphones and choose **Test mic** to hear yourself live through your
+voice output. The test uses the same processing and Opus codec as a call.
+Nothing is saved or sent to the room. Change **Noise suppression** as you
+speak to compare **Off**, **Low** (the default), **Moderate**, **High** and
+**Very high**. The selection is saved and applies immediately in calls.
+Echo cancellation stays on even with noise suppression off.
+
+During the test you and the other people in voice are muted for each other.
+**Stop** or leave Audio settings to restore the previous voice levels and
+mic state. Push to talk requires a fresh press. Changing the microphone or
+losing a test device ends the test and leaves you muted. If you're sharing a
+separate microphone or system output, switch to shared source audio or turn
+shared audio off first.
 
 Open **Voice** to adjust each person's volume from 0% to 200% without changing
 stream volume. Start at 100%, raise a quiet voice above 100%, or set it to 0%

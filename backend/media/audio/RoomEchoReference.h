@@ -15,9 +15,23 @@ public:
 
     void Enable(bool enabled) {
         std::lock_guard lock(mutex_);
-        for (auto& input : inputs_) input.begin = input.count = 0;
-        enabled_ = enabled;
+        voice_ = enabled;
+        Reset();
     }
+    // A pending room mute may close its capture after monitoring has begun.
+    // Keep the test's echo reference active through that handoff.
+    void EnableMonitor(bool enabled) {
+        std::lock_guard lock(mutex_);
+        monitor_ = enabled;
+        Reset();
+    }
+private:
+    void Reset() {
+        for (auto& input : inputs_) input.begin = input.count = 0;
+        enabled_ = voice_ || monitor_;
+    }
+    bool voice_ = false, monitor_ = false;
+public:
     void Push(Source source, const PcmBlock& block) {
         if (!enabled_) return;
         std::lock_guard lock(mutex_);

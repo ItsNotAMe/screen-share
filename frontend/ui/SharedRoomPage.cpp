@@ -329,7 +329,10 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     denyRequest_=new QPushButton("Deny");denyRequest_->setObjectName("denyRoomInput");
     requestRow->addWidget(allowRequest_);requestRow->addWidget(denyRequest_);header->addWidget(requestBar_);requestBar_->hide();
     voice_=new RoomVoiceBar(connection_,loopback_,!profile_ || profile_->showVoice());
-    if (profile_) voice_->setInputDevice(profile_->deviceKey(RoomProfile::Device::Microphone));
+    if (profile_) {
+        voice_->setInputDevice(profile_->deviceKey(RoomProfile::Device::Microphone));
+        voice_->setNoiseSuppression(profile_->noiseSuppression());
+    }
     header->addWidget(voice_,0,Qt::AlignVCenter);
     voice_->indicatorsChanged=[this]{RefreshVoiceIndicators();};
     voice_->canJoin=[this]{
@@ -489,15 +492,15 @@ void SharedRoomPage::setVoiceVisible(bool show) { voice_->setPreference(show); }
 void SharedRoomPage::setInputDevice(const QByteArray& key) { voice_->setInputDevice(key); }
 void SharedRoomPage::setVoiceOutputDevice(const QString& id) { voice_->setOutputDevice(id.toStdWString()); }
 std::shared_ptr<media::RoomEchoReference> SharedRoomPage::micTestEcho() const { return voice_->echoReference(); }
-QString SharedRoomPage::setMicTestActive(bool active) {
-    if (active && voice_->microphoneOn()) return "Mute yourself in voice chat before testing your microphone.";
+void SharedRoomPage::setNoiseSuppression(media::NoiseSuppression level) { voice_->setNoiseSuppression(level); }
+QString SharedRoomPage::setMicTestActive(bool active, bool restore) {
     if (active && publisher_) {
         const auto& session = publisher_->session();
         const auto source = session.status().audio.selected.kind;
         if (session.audioPending() || (source != media::AudioKind::None && source != media::AudioKind::SharedSource))
             return "Choose Shared source audio or No shared audio before testing your microphone.";
     }
-    voice_->setTesting(active);
+    voice_->setTesting(active, restore);
     return {};
 }
 void SharedRoomPage::setOutputDevice(const QString& id, const QString& name) {

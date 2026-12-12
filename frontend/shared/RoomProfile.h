@@ -4,6 +4,7 @@
 #include <optional>
 #include <memory>
 #include "media/StreamPreferences.h"
+#include "media/audio/NoiseSuppression.h"
 
 // Allowlisted local defaults only. No credentials, service/room identity,
 // capture handles, process IDs or device IDs are persisted.
@@ -26,6 +27,8 @@ public:
     bool saveShortcut(const QString& action, int keys) { return saveValue("shortcuts/" + action, keys); }
     bool showVoice() const;
     bool saveShowVoice(bool);
+    screenshare::media::NoiseSuppression noiseSuppression() const;
+    bool saveNoiseSuppression(screenshare::media::NoiseSuppression);
     QRect playerGeometry() const;
     bool savePlayerGeometry(const QRect&);
     QString decoder() const;

@@ -31,8 +31,8 @@ public:
     void sync(const Connection::Roster&, const QHash<QString, QString>& names);
     void disconnectVoice();
     bool active() const { return requested_; }
-    bool microphoneOn() const { return microphone_; }
-    void setTesting(bool active) { testing_ = active; }
+    void setTesting(bool active, bool restore);
+    void setNoiseSuppression(screenshare::media::NoiseSuppression);
     const auto& echoReference() const { return echo_; }
     QString indicator(qint64 seat) const;
     std::function<void()> indicatorsChanged;
@@ -42,6 +42,7 @@ private:
     void leave();
     void render();
     void microphone(bool);
+    void applyVolumes();
     void poll();
     void updateMixer(const QHash<qint64, QString>& members);
     bool eventFilter(QObject*, QEvent*) override;
@@ -52,7 +53,8 @@ private:
     qint64 self_ = 0;
     bool compact_ = false;
     bool shortcutHeld_ = false;
-    bool testing_ = false;
+    bool testing_ = false, resumeMic_ = false;
+    screenshare::media::NoiseSuppression suppression_ = screenshare::media::NoiseSuppression::Low;
     qint64 retiring_ = 0;
     QMap<qint64, QString> names_;
     QHash<QString, int> volumeByMember_;

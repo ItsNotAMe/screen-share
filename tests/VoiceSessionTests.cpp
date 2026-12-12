@@ -9,19 +9,19 @@
 using namespace std::chrono_literals;
 using namespace screenshare::media;
 namespace {
-// Unpaced samples exercise the full five-second processing and codec path
-// without a physical microphone, speaker, or room connection.
+// Deterministic stationary noise for measuring the live Opus monitor.
 class PreviewMic final : public PcmCaptureEndpoint {
     bool silent_;
-    int block_ = 0;
+    uint32_t seed_ = 1;
 public:
     explicit PreviewMic(bool silent) : silent_(silent) {}
     void Start() override {}
     uint32_t DelayMs() const override { return 0; }
     bool Read(PcmBlock& pcm, std::stop_token) override {
-        for (int i = 0; i < 480; ++i)
-            pcm[2*i] = pcm[2*i+1] = silent_ ? 0 : int16_t(8000 * std::sin(i * (0.03 + (block_ % 25) * .001)));
-        ++block_;
+        for (int i = 0; i < 480; ++i) {
+            seed_ = seed_ * 1664525u + 1013904223u;
+            pcm[2*i] = pcm[2*i+1] = silent_ ? 0 : int16_t(int(seed_ >> 19) - 4096);
+        }
         return true;
     }
 };
@@ -39,29 +39,47 @@ void TestMicrophonePreview() {
                                  [evidence]{ return std::make_unique<proof::MeasuredPlayout>(evidence); }};
     {
         MicrophoneTest silent(devices);
-        wait([&]{return silent.phase()==Phase::NoSignal;});
-        if (evidence->outputStarts) throw std::runtime_error("Silent test started playback");
+        wait([&]{return evidence->playedBlocks>=10;});
+        if (evidence->audibleBlocks || silent.phase()!=Phase::Monitoring) throw std::runtime_error("Silent monitor");
     }
     devices.capture = [evidence]{ return std::make_unique<proof::ToneCapture>(false, evidence, true); };
     {
         MicrophoneTest switched(devices);
-        wait([&]{return switched.phase()==Phase::Recording;});
+        wait([&]{return switched.phase()==Phase::Monitoring;});
         ++evidence->captureRoute;
         wait([&]{return switched.phase()==Phase::InputError;});
-        if (evidence->outputStarts || evidence->liveCaptures) throw std::runtime_error("Changed mic stayed active");
+        if (evidence->liveOutputs || evidence->liveCaptures) throw std::runtime_error("Changed mic stayed active");
     }
     devices.capture = []{ return std::make_unique<PreviewMic>(false); };
     {
         MicrophoneTest lostOutput(devices);
-        wait([&]{return evidence->audibleBlocks>0;});
+        wait([&]{return lostOutput.phase()==Phase::Monitoring;});
         ++evidence->outputRoute;
         wait([&]{return lostOutput.phase()==Phase::OutputError;});
     }
     {
         MicrophoneTest cancelled(devices);
-        wait([&]{return cancelled.phase()==Phase::Playing;});
+        wait([&]{return cancelled.phase()==Phase::Monitoring;});
     }
     if (evidence->liveOutputs || evidence->playedBlocks>=500) throw std::runtime_error("Playback did not cancel");
+    evidence = std::make_shared<proof::AudioEvidence>();
+    devices.playout = [evidence]{ return std::make_unique<proof::MeasuredPlayout>(evidence); };
+    MicrophoneTest live(devices, {}, NoiseSuppression::Off);
+    double previous = 10000;
+    for (auto strength : {NoiseSuppression::Off, NoiseSuppression::Low, NoiseSuppression::Moderate,
+                          NoiseSuppression::High, NoiseSuppression::VeryHigh}) {
+        live.SetNoiseSuppression(strength);
+        const auto start = evidence->playedBlocks.load();
+        wait([&]{return evidence->playedBlocks >= start+90;});
+        const auto energy = evidence->renderedEnergy.load(), blocks = evidence->playedBlocks.load();
+        wait([&]{return evidence->playedBlocks >= blocks+50;});
+        const double rms = std::sqrt(double(evidence->renderedEnergy-energy)/(960*(evidence->playedBlocks-blocks)));
+        std::cout << "Suppression " << int(strength) << " noise RMS " << rms << '\n';
+        if (rms >= previous || rms <= 0 || evidence->outputStarts != 1)
+            throw std::runtime_error("Noise suppression did not reduce the monitored noise");
+        previous = rms;
+    }
+    if (live.Stop()!=Phase::Done || evidence->liveOutputs) throw std::runtime_error("Live monitor did not stop");
 }
 
 // Speech processing intentionally attenuates continuous, stationary tones.
@@ -186,6 +204,12 @@ void TestCall() {
         throw std::runtime_error("Muted participant showed speaking activity");
     if (a.audio->captureStarts != 1 || c.audio->audibleBlocks)
         throw std::runtime_error("Voice gain or capture isolation");
+    for (auto level : {NoiseSuppression::VeryHigh, NoiseSuppression::Off, NoiseSuppression::Low}) {
+        a.voice.SetNoiseSuppression(level);
+        const auto heard = b.audio->audibleBlocks.load();
+        wait("change suppression live", [&]{return b.audio->audibleBlocks>=heard+16;});
+        if (a.audio->captureStarts!=1 || b.state.peers.at(1).muted) throw std::runtime_error("Suppression disrupted voice");
+    }
     c.voice.SetPeers({{1, 100}, {2, 100}});
     wait("C volume restore", [&] { return c.audio->audibleBlocks >= 3; });
     // B and C hear the same non-clipping signal from A. Measure five full
