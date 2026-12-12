@@ -218,8 +218,8 @@ on top. Your own share continues. Remote input pauses while the player floats.
 
 Drag the video to move it or drag an edge or corner to resize it. ScreenShare
 remembers the floating size and position on this PC. Move the pointer over
-the video to show the volume controls. Double-click for fullscreen and press
-**Esc** to return to the player.
+the video to show the volume controls. Double-click or press **Ctrl+Alt+Shift+F**
+to toggle fullscreen. **Esc** leaves fullscreen and returns to the floating player.
 
 The pointer button enables **Click-through** so clicks reach the app beneath
 the player. Press **Ctrl+Alt+Shift+P** to unlock it, or restore ScreenShare

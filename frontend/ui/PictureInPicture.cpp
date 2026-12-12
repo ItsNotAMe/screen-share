@@ -315,6 +315,17 @@ bool PictureInPicture::eventFilter(QObject* object,QEvent* event) {
     auto* widget=qobject_cast<QWidget*>(object);
     if(!widget || widget->window()!=this || through_)return false;
     const auto type=event->type();
+    // Moving the video and volume controls out of the room also removes
+    // them from the room window's fullscreen shortcut scope.
+    if(type==QEvent::ShortcutOverride || type==QEvent::KeyPress || type==QEvent::KeyRelease) {
+        auto* key=static_cast<QKeyEvent*>(event);
+        constexpr auto mods=Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier;
+        if(key->key()==Qt::Key_F && (key->modifiers()&mods)==mods) {
+            if(type==QEvent::KeyPress && !key->isAutoRepeat())toggleFull();
+            key->accept();
+            return true;
+        }
+    }
     if(type==QEvent::KeyPress) {
         auto* key=static_cast<QKeyEvent*>(event);
         if(key->key()==Qt::Key_Tab || key->key()==Qt::Key_Backtab)keyboard_=true;

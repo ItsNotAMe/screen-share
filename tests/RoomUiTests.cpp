@@ -3212,6 +3212,26 @@ static void PlayerWindowScenario(bool multipleScreens) {
     Check(surface->mask().isEmpty());
     mouse(QEvent::MouseMove,relocated.center(),Qt::NoButton,Qt::NoButton);
     Check(back->isVisible());
+    auto fullscreenKey=[&](bool repeat=false){
+        const auto mods=Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier;
+        QKeyEvent key(QEvent::KeyPress,Qt::Key_F,mods,QString(),repeat);
+        QApplication::sendEvent(volume,&key);
+    };
+    fullscreenKey();
+    QApplication::processEvents();
+    Check(player.isFullScreen() && !pass->isVisible() && player.mask().isEmpty());
+    fullscreenKey(true);
+    Check(player.isFullScreen());
+    fullscreenKey();
+    QApplication::processEvents();
+    Check(!player.isFullScreen() && player.geometry()==relocated && pass->isVisible() && !player.mask().isEmpty());
+    fullscreenKey();
+    back->click();
+    QApplication::processEvents();
+    Check(!player.isVisible() && !shell.isMinimized() && RoomProfile(path).playerGeometry()==relocated);
+    player.open(&shell,"Alice");
+    Wait([&]{return player.isVisible() && shell.isMinimized() && back->isVisible();});
+    Check(!player.isFullScreen() && player.geometry()==relocated && pass->isVisible());
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     // Only the private desktop gets a native window or test shortcut.
     Check(qEnvironmentVariableIsSet("SCREENSHARE_PRIVATE_TEST_DESKTOP"));
@@ -3225,6 +3245,8 @@ static void PlayerWindowScenario(bool multipleScreens) {
     Check(hitsPlayer());
     pass->click();Check(transparent() && !back->isVisible());
     Check(!hitsPlayer());
+    fullscreenKey();
+    Check(!player.isFullScreen() && transparent());
     SendMessageW(hwnd,WM_HOTKEY,0x5241,MAKELPARAM(MOD_CONTROL|MOD_ALT|MOD_SHIFT,'P'));
     Check(!transparent() && back->isVisible() && hitsPlayer());
     pass->click();Check(transparent());
@@ -3232,9 +3254,26 @@ static void PlayerWindowScenario(bool multipleScreens) {
     shell.showNormal();
     Wait([&]{return !player.isVisible() && video->window()==&shell;});
     Wait([&]{return !shell.isMinimized() && shell.isVisible();});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    Check(!transparent());
+    // A different window must be able to claim the shortcut as soon as
+    // restoring the room cancels click-through.
+    const auto other=reinterpret_cast<HWND>(shell.winId());
+    Check(RegisterHotKey(other,42,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,'P'));
+#endif
     QApplication::processEvents();
     player.open(&shell,"Alice");
     Wait([&]{return player.isVisible() && shell.isMinimized() && back->isVisible();});
+#ifdef SCREENSHARE_WINDOWS_UI_PROOF
+    // A conflict must never leave the player locked without an unlock key.
+    pass->click();
+    Check(!transparent() && back->isVisible() && hitsPlayer());
+    Check(UnregisterHotKey(other,42));
+    pass->click();
+    Check(transparent() && !hitsPlayer());
+    SendMessageW(hwnd,WM_HOTKEY,0x5241,MAKELPARAM(MOD_CONTROL|MOD_ALT|MOD_SHIFT,'P'));
+    Check(!transparent() && back->isVisible() && hitsPlayer());
+#endif
     player.findChild<QPushButton*>("playerStop")->click();
     Wait([&]{return stops==1;});
     Check(!player.isVisible());
@@ -4502,6 +4541,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Check(outgoing->session().status().capture.selected.window==replacement.window && outgoing->session().status().capture.revision==original.capture.revision+1);
     liveFrames();
 #endif
+    // Alice watches Blair in fullscreen PiP while still publishing to Blair.
+    // A remote stop must retire that window and leave Alice's own share live.
+    auto* aliceSurface=media(*alice,false)->findChild<QWidget*>("roomVideo");
+    button(*alice,"sessionPictureInPicture")->click();
+    QPointer<QWidget> endingPlayer=aliceSurface->window();
+    Check(endingPlayer->objectName()=="pictureInPicture");
+    QKeyEvent enterFull(QEvent::KeyPress,Qt::Key_F,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier);
+    QApplication::sendEvent(aliceSurface,&enterFull);
+    Wait([&]{return endingPlayer->isFullScreen() && alice->window().isMinimized();});
     // When the watched publication ends, return to the only other live share, even if watched before.
     auto verifyStopRelease=holdPublishedInput(3);
     const auto aliceStream=media(*alice,true)->session().status().roomId;
@@ -4513,6 +4561,8 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{auto* fallback=media(*casey,false);return !media(*blair,true) && fallback &&
         fallback->session().status().roomId==aliceStream && fallback->session().frameStatistics().received>=3;});
     Check(media(*blair,false)==incoming && incoming->isVisible());
+    Wait([&]{return !endingPlayer && !media(*alice,false) && !alice->window().isMinimized();});
+    Check(media(*alice,true) && media(*alice,true)->session().status().roomId==aliceStream);
     Wait([&]{return incoming->session().frameStatistics().received>previousFrames;});
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
     Wait([&]{auto state=stateFor(input,c);return state && state->ready && !state->granted;});
