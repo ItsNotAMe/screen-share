@@ -919,6 +919,7 @@ void RoomBrowserWindow::Launch(bool host) {
             LaunchShared(std::move(config),outputNotice); return;
         }
         active_ = std::make_unique<RoomSessionWindow>(std::move(config), factory_, loopback_, &profile_);
+        if (sessionChanged) sessionChanged(false);
         if (!host) {
             SetJoinState(JoinState::Joining);
             auto update = active_->session().statusChanged;
@@ -950,9 +951,12 @@ void RoomBrowserWindow::Launch(bool host) {
             };
         }
         active_->closed = [this] { QTimer::singleShot(0, this, [this] {
-            const auto notice = active_ ? RoomEndNotice(active_->session().status()) : QString{};
+            if (!active_) return;
+            const auto notice = RoomEndNotice(active_->session().status());
             const auto joining = joinState_;
+            const bool leftByUser = active_->leftByUser();
             active_.reset();
+            if (sessionChanged) sessionChanged(leftByUser);
             SetJoinState(JoinState::Idle);
             if (closing_) { close(); return; }
             if (joining==JoinState::Cancelling || joining==JoinState::ReturningHome) {
@@ -989,6 +993,7 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, QString outputNot
     const bool creating = config.room.host;
     const bool suppliedPassword = !config.room.password.empty();
     shared_ = std::make_unique<SharedRoomPage>(std::move(config),factory_,loopback_,enumerateSources_,&profile_);
+    if (sessionChanged) sessionChanged(false);
     const auto role = RoomProfile::Device::VoiceOutput;
     const auto voice = AudioDevices::resolve(role, profile_.deviceKey(role), listDevices);
     if (voice) shared_->setVoiceOutputDevice(QString::fromStdWString(*voice));
@@ -1018,7 +1023,9 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, QString outputNot
         QTimer::singleShot(0,this,[this,creating,suppliedPassword,error,notice]{
             const auto joining = joinState_;
             shortcuts_.setActive(false);
+            const bool leftByUser = shared_->leftByUser();
             shared_.reset(); SetJoinState(JoinState::Idle);
+            if (sessionChanged) sessionChanged(leftByUser);
             if (closing_) { close(); return; }
             if (joining == JoinState::ReturningHome && back) { back(); return; }
             if (joining == JoinState::Cancelling) { roomId_->setFocus(); return; }

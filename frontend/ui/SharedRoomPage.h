@@ -20,6 +20,7 @@ public:
     using Connection = screenshare::room::qt::SharedRoomConnection;
     using Error = screenshare::room::qt::RoomAdmission::Error;
     SharedRoomPage(RoomSessionConfig, QtRoomSession::Factory, bool loopback, bool enumerate, RoomProfile*);
+    bool leftByUser() const { return leftByUser_; }
     void revokeControl();
     void shortcut(GlobalShortcuts::Action, bool pressed);
     void setVoiceVisible(bool);
@@ -36,6 +37,7 @@ protected:
     void closeEvent(QCloseEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    bool leftByUser_ = false;
     class RemovalDialog;
     QPointer<RemovalDialog> removal_;
     void ConfirmRemoval(const QString& peer);

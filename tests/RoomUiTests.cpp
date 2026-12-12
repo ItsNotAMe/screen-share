@@ -5193,8 +5193,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     auto* changing=openSettings(*blair,{"Playback","Sharing"},"Playback");
     tileArea->setMaximumWidth(100);Wait([&]{return switcher->isVisible();});
     choices->popup(switcher->mapToGlobal(QPoint()));auto* departed=choiceFor(a);Check(departed && departed->isEnabled());
+    std::optional<bool> aliceLeft;
+    alice->window().sessionChanged = [&](bool left) {
+        if (!alice->window().hasActiveSession()) aliceLeft = left;
+    };
     button(*alice,"leaveSharedRoom")->click();
     Wait([&]{return !alice->browser()->inRoom() && !media(*blair,false);});
+    Check(aliceLeft == true);
+    alice->window().sessionChanged = {};
     Wait([&]{return changing->isVisible() && sections(changing)==QStringList{"Sharing","Room"};});
     Wait([&]{return choices->isVisible() && !departed->isEnabled() && departed->text().endsWith("(ended)");});
     Check(choiceFor(a)==departed && choiceFor(b)->isEnabled());choices->hide();tileArea->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -5350,7 +5356,13 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         otherVideo->session().frameStatistics().received>=afterRejoin+3;});
     button(*casey,"leaveSharedRoom")->click();Wait([&]{return !casey->browser()->inRoom();});
     audience(*blair,{"Alice"});tileCount(*alice,b,1);
+    std::optional<bool> removedLeft;
+    alice->window().sessionChanged = [&](bool left) {
+        if (!alice->window().hasActiveSession()) removedLeft = left;
+    };
     confirmRemoval(*blair,"Alice",true);Wait([&]{return !alice->browser()->inRoom();});
+    Check(removedLeft == false);
+    alice->window().sessionChanged = {};
     audience(*blair,{});tileCount(*blair,b,0);
     button(*blair,"leaveSharedRoom")->click(); Wait([&]{return !blair->browser()->inRoom();});
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF

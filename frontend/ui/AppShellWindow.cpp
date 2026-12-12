@@ -246,16 +246,31 @@ QWidget* AppShellWindow::buildTitleBar()
     auto* version = new QLabel(QStringLiteral("v") + QStringLiteral(SCREENSHARE_APP_VERSION));
     version->setObjectName("TitleVersion"); layout->addWidget(version);
     layout->addStretch();
-    profileButton_ = new QPushButton("Profile"); profileButton_->setObjectName("TitleProfile");
-    profileButton_->setIcon(QIcon(renderSvgResource(":/screenshare/ui/icons/user-circle.svg", QSize(24,24), "#a3b5af")));
-    profileButton_->setIconSize(QSize(24,24));
-    profileButton_->setAccessibleName("Open profile");
+    auto titleAction = [layout](const char* id, const char* icon, const QString& label, int size) {
+        auto* button = new QPushButton;
+        button->setObjectName(id);
+        button->setFixedSize(34, 34);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setIcon(uiIcon(icon, "#b5c8c0"));
+        button->setIconSize(QSize(size, size));
+        button->setAccessibleName(label);
+        button->setToolTip(label);
+        layout->addWidget(button);
+        return button;
+    };
+    updateButton_ = titleAction("TitleUpdate", "download", "Update ScreenShare", 18);
+    updateButton_->hide();
+    profileButton_ = titleAction("TitleProfile", "user-circle", "Open profile", 22);
     connect(profileButton_, &QPushButton::clicked, this, [this] { if (openProfile) openProfile(); });
-    layout->addWidget(profileButton_);
-    auto* settings = new QPushButton("Settings"); settings->setObjectName("TitleSettings");
-    settings->setIcon(QIcon(renderSvgResource(":/screenshare/ui/icons/settings.svg", QSize(18,18), "#a3b5af")));
+    auto* settings = titleAction("TitleSettings", "settings", "Settings", 20);
     connect(settings, &QPushButton::clicked, this, [this] { if (openSettings) openSettings(); });
-    layout->addWidget(settings);
+
+    auto* divider = new QFrame;
+    divider->setObjectName("TitleDivider");
+    divider->setFixedSize(1, 22);
+    layout->addSpacing(7);
+    layout->addWidget(divider);
+    layout->addSpacing(4);
 
     auto* minimizeButton = windowButton("window-minimize", "WindowControlButton");
     connect(minimizeButton, &QPushButton::clicked, this, [this] {
@@ -284,8 +299,9 @@ QWidget* AppShellWindow::buildTitleBar()
 
 void AppShellWindow::setProfileName(const QString& name)
 {
-    profileButton_->setText(fontMetrics().elidedText(name, Qt::ElideRight, 140));
-    profileButton_->setToolTip(name + " — edit profile");
+    const QString label = name.isEmpty() ? QStringLiteral("Open profile") : name + " — edit profile";
+    profileButton_->setToolTip(label);
+    profileButton_->setAccessibleName(label);
 }
 
 QPushButton* AppShellWindow::windowButton(const char* iconName, const QString& objectName)

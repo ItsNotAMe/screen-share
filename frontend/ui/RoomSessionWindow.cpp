@@ -415,7 +415,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         };
     }
     stop_ = new QPushButton("Stop"); stop_->setObjectName("stopRoom"); layout->addWidget(stop_);
-    connect(stop_, &QPushButton::clicked, this, [this] { close(); stop_->setEnabled(false); apply_->setEnabled(false); });
+    connect(stop_, &QPushButton::clicked, this, [this] { leftByUser_ = true; close(); stop_->setEnabled(false); apply_->setEnabled(false); });
     connect(apply_, &QPushButton::clicked, this, [this] {
         error_->clear();streamSaveError_.clear();session_.apply(ReadPreferences());
     });

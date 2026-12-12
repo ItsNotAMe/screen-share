@@ -509,7 +509,13 @@ QWidget#AppTitleBar {
 }
 QLabel#TitleBrand { font-size: 11pt; font-weight: 700; margin-left: 8px; margin-right: 8px; }
 QLabel#TitleVersion { color: #a3b5af; font-size: 11pt; }
-QPushButton#TitleProfile, QPushButton#TitleSettings { font-size: 11pt; background: transparent; border: 0; }
+QFrame#TitleDivider { background: #2a3b34; border: 0; }
+QPushButton#TitleProfile, QPushButton#TitleSettings { padding: 0; border-radius: 8px; background: transparent; border: 0; }
+QPushButton#TitleUpdate { padding: 0; background: #173831; border: 1px solid #2a7465; border-radius: 17px; }
+QPushButton#TitleUpdate:hover { background: #205047; }
+QPushButton#TitleUpdate:pressed { background: #296357; }
+QPushButton#TitleUpdate[failed="true"] { background: #452c26; border-color: #985b4b; }
+QPushButton#TitleUpdate[showKeyboardFocus="true"]:focus { border-color: #80f5df; }
 QPushButton#TitleProfile[showKeyboardFocus="true"]:focus, QPushButton#TitleSettings[showKeyboardFocus="true"]:focus { background: #305346; border: 0; }
 QPushButton#TitleProfile:hover, QPushButton#TitleSettings:hover { background: #24362f; border: 0; }
 QPushButton#TitleProfile:pressed, QPushButton#TitleSettings:pressed { background: #304a40; }
@@ -699,150 +705,6 @@ QPushButton#HomeTinyButton:disabled { background: #1a2421; color: #9bada6; borde
 QPushButton#clearRoomSearch:disabled {
     color: #a3b5af;
     border: 1px solid #2d3c3a;
-}
-QDialog#UpdateDialog {
-    background: transparent;
-    color: #eef3f1;
-    font-family: "Segoe UI", "Inter", Arial, sans-serif;
-    font-size: 10pt;
-}
-QFrame#UpdateDialogFrame {
-    background: #1a1f1e;
-    border: 1px solid #303b38;
-    border-radius: 10px;
-}
-QFrame#UpdateHeader {
-    background: transparent;
-    border: 0;
-}
-QScrollArea#UpdateBodyScroll,
-QFrame#UpdateBodyContent,
-QScrollArea#UpdateBodyScroll > QWidget > QWidget {
-    background: transparent;
-    border: 0;
-}
-QLabel#UpdateDownloadBadge {
-    background: transparent;
-    border: 3px solid #28ded3;
-    border-radius: 27px;
-}
-QFrame#UpdateNotesFrame {
-    background: #1d2422;
-    border: 1px solid #303b38;
-    border-radius: 8px;
-}
-QFrame#UpdateNoteRow {
-    background: transparent;
-    border: 0;
-}
-QFrame#UpdateSeparator,
-QFrame#UpdateNoteDivider {
-    background: #2c3533;
-    border: 0;
-    color: #2c3533;
-}
-QLabel#UpdateBullet {
-    background: #28ded3;
-    border: 0;
-    border-radius: 4px;
-}
-QLabel#UpdateTitle {
-    background: transparent;
-    color: #f4fbf9;
-    font-size: 20pt;
-    font-weight: 780;
-}
-QLabel#UpdateVersion {
-    background: transparent;
-    color: #d9e4e1;
-    font-size: 12.5pt;
-    font-weight: 540;
-}
-QLabel#UpdateBody,
-QLabel#UpdateNote,
-QLabel#UpdateSecurity {
-    background: transparent;
-    color: #c4cfcb;
-    font-size: 11pt;
-    font-weight: 540;
-}
-QLabel#UpdateNote {
-    color: #d7e0dd;
-    font-size: 12pt;
-}
-QFrame#UpdateSecurityRow {
-    background: transparent;
-    border: 0;
-}
-QLabel#UpdateSecurity {
-    color: #b8c4c0;
-    font-size: 11.5pt;
-}
-QLabel#UpdateSecurityIcon {
-    background: transparent;
-    border: 0;
-}
-QLabel#UpdateStatus {
-    background: transparent;
-    color: #82dad2;
-    font-size: 9.5pt;
-    font-weight: 600;
-}
-QPushButton#UpdateCloseButton {
-    background: transparent;
-    border: 0;
-    border-radius: 6px;
-    padding: 0;
-}
-QPushButton#UpdateCloseButton:hover {
-    background: #26302e;
-}
-QPushButton#UpdatePrimary {
-    background: #168f82;
-    color: #ffffff;
-    border: 0;
-    border-radius: 8px;
-    padding: 0 18px;
-    font-size: 12pt;
-    font-weight: 780;
-}
-QPushButton#UpdatePrimary:hover {
-    background: #1aa99a;
-}
-QPushButton#UpdatePrimary:pressed {
-    background: #107468;
-}
-QPushButton#UpdatePrimary:disabled {
-    background: #244743;
-    color: #90aaa6;
-}
-QPushButton#UpdateSecondary {
-    background: #202625;
-    color: #edf5f2;
-    border: 1px solid #353e3c;
-    border-radius: 8px;
-    padding: 0 18px;
-    font-size: 11.5pt;
-    font-weight: 740;
-}
-QPushButton#UpdateSecondary:hover {
-    background: #26302e;
-}
-QPushButton#UpdateSecondary:disabled {
-    color: #667470;
-}
-QProgressBar#UpdateProgress {
-    background: #101413;
-    border: 1px solid #2f3a37;
-    border-radius: 6px;
-    min-height: 24px;
-    color: #f4fbf9;
-    font-size: 9.5pt;
-    text-align: center;
-}
-QProgressBar#UpdateProgress::chunk {
-    background: #27c9bd;
-    border-radius: 5px;
 }
 QWidget#RoomTransparentBlock,
 QWidget#RoomFieldBlock,

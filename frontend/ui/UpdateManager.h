@@ -1,34 +1,50 @@
 #pragma once
 
-#include <QtCore/QObject>
-#include <QtCore/QString>
-#include <QtCore/QStringList>
 #include "ui/UpdatePackageSelection.h"
+#include <QElapsedTimer>
+#include <QObject>
+#include <QFile>
+#include <QTemporaryDir>
+#include <memory>
 
+class AppShellWindow;
 class QNetworkAccessManager;
-class QWidget;
+class QNetworkReply;
 
 class UpdateManager final : public QObject {
 public:
-    explicit UpdateManager(QWidget* dialogParent, QObject* parent = nullptr);
-
-    void checkForUpdates();
+    explicit UpdateManager(AppShellWindow& shell);
+    void start();
+    void sessionChanged(bool leftByUser);
 
 private:
     friend struct UpdateManagerTestAccess;
     struct UpdateInfo {
-        QString version, channel, packageUrl, sha256, signatureBase64;
+        QString version, packageUrl, sha256;
         screenshare::ui::UpdatePackageKind packageKind = screenshare::ui::UpdatePackageKind::PortableZip;
-        qint64 sizeBytes = 0;
-        QStringList notes;
     };
+    enum class State { Hidden, Available, Downloading, Ready, Failed, Restarting };
 
-    void handleManifestReply(class QNetworkReply* reply);
-    void showUpdateDialog(const UpdateInfo& update);
-    void downloadUpdate(const UpdateInfo& update, class QProgressBar* progress, class QLabel* statusLabel, class QPushButton* installButton, class QPushButton* laterButton);
+    void checkForUpdates();
+    void handleManifestReply(QNetworkReply* reply);
+    void offer(const UpdateInfo& update);
+    bool busy() const;
+    void activate();
+    void refresh();
+    void downloadUpdate();
+    void fail(const QString& message);
+    void install();
     bool launchUpdater(const UpdateInfo& update, const QString& packagePath, QString* errorMessage);
 
-    QWidget* dialogParent_ = nullptr;
-    QNetworkAccessManager* network_ = nullptr;
+    AppShellWindow& shell_;
+    QNetworkAccessManager* network_;
+    QElapsedTimer lastCheck_;
     bool checking_ = false;
+    UpdateInfo update_;
+    State state_ = State::Hidden;
+    bool scheduled_ = false;
+    bool interrupted_ = false;
+    int percent_ = 0;
+    std::unique_ptr<QTemporaryDir> staging_;
+    QFile package_;
 };

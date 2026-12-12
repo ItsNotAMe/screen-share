@@ -46,6 +46,7 @@ public:
     std::function<void()> stopWatching;
     std::function<bool()> voiceActive;
     void enableLocalCapturePreview() { localCapturePreviewEnabled_ = true; }
+    bool leftByUser() const { return leftByUser_; }
     void revokeControl();
     void setProfileNickname(const QString&);
     std::function<void(const QString&)> profileNicknameResult;
@@ -56,6 +57,7 @@ protected:
     void closeEvent(QCloseEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    bool leftByUser_ = false;
     QWidget* sharedActions_ = nullptr;
     QWidget* sharedSettingsPage_ = nullptr;
     QPushButton* sharedDetailsButton_ = nullptr;

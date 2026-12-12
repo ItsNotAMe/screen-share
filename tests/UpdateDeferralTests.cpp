@@ -1,140 +1,190 @@
-#include "ui/UpdateManager.h"
 #include "ui/AppShellWindow.h"
+#include "ui/UpdateManager.h"
 #include <QApplication>
 #include <QCryptographicHash>
-#include <QElapsedTimer>
+#include <QDialog>
+#include <QDir>
+#include <QKeyEvent>
 #include <QLabel>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
-#include <QDialog>
-#include <QDir>
-#include <QScrollArea>
-#include <QScrollBar>
+#include <QTimer>
 #include <iostream>
-#include <stdexcept>
 #include <source_location>
+#include <stdexcept>
 
 static void Check(bool value, std::source_location at = std::source_location::current()) {
-    if(!value) throw std::runtime_error("Update check failed at line " + std::to_string(at.line()));
+    if (!value) throw std::runtime_error("Update check failed at line " + std::to_string(at.line()));
 }
-template<class F> void Wait(F condition) {
+template<class F> void Wait(F condition, std::source_location at = std::source_location::current()) {
     QElapsedTimer elapsed; elapsed.start();
-    while(!condition()) { Check(elapsed.elapsed()<5000); QApplication::processEvents(); QThread::msleep(1); }
+    while (!condition()) { Check(elapsed.elapsed() < 5000, at); QApplication::processEvents(); QThread::msleep(1); }
 }
+
 struct UpdateManagerTestAccess {
-    static void Layout() {
-        AppShellWindow shell;
-        UpdateManager manager(&shell);
-        UpdateManager::UpdateInfo update;
-        update.version = "1.0.9";
-        update.notes = {
-            "Fix missing audio when sharing Miyomu and other apps that play sound through WebView2 helpers.",
-            "Automatically follow the selected app audio process as playback starts or helpers restart, while keeping other apps outside the capture."
-        };
-        const auto previews = qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
-        for (const bool longList : {false, true}) {
-            if (longList) for (int i = 0; i < 14; ++i) update.notes.push_back(QString("Additional fix %1: keep longer release notes readable when downloading an update, resizing the dialog, or using display scaling.").arg(i + 1));
-            manager.showUpdateDialog(update);
-            auto* dialog = shell.findChild<QDialog*>("UpdateDialog"); Check(dialog);
-            auto* scroll = dialog->findChild<QScrollArea*>("UpdateBodyScroll"); Check(scroll);
-            auto* status = dialog->findChild<QLabel*>("UpdateStatus"); Check(status);
-            auto* progress = dialog->findChild<QProgressBar*>("UpdateProgress"); Check(progress);
-            auto* install = dialog->findChild<QPushButton*>("UpdatePrimary"); Check(install);
-            auto* later = dialog->findChild<QPushButton*>("UpdateSecondary"); Check(later);
-            for (const auto size : {QSize(560, 600), QSize(420, 440), QSize(760, 700)}) {
-                dialog->resize(size); QApplication::processEvents();
-                const auto buttonBefore = install->mapTo(dialog, QPoint());
-                auto verify = [&] {
-                    QApplication::processEvents();
-                    Check(scroll->widget()->width() <= scroll->viewport()->width());
-                    for (auto* label : dialog->findChildren<QLabel*>()) {
-                        if (label->hasHeightForWidth() && label->isVisible()) Check(label->height() >= label->heightForWidth(label->width()));
-                    }
-                    for (auto* button : {install, later}) {
-                        const QRect bounds(button->mapTo(dialog, QPoint()), button->size());
-                        Check(dialog->rect().contains(bounds));
-                        Check(button->width() >= button->minimumSizeHint().width());
-                    }
-                    Check(progress->height() >= progress->fontMetrics().height() + 4);
-                };
-                verify();
-                status->setText("Downloading update..."); status->show(); progress->show(); progress->setValue(63);
-                verify(); Check(buttonBefore == install->mapTo(dialog, QPoint()));
-                status->setText("Could not download the update. Check your internet connection and try again.");
-                verify(); // Longer recovery messages may wrap; actions stay reachable.
-                status->setText("Update verified and ready to install."); install->setText("Install and restart"); progress->setValue(100);
-                verify();
-                if (!previews.isEmpty()) {
-                    Check(QDir().mkpath(previews));
-                    Check(dialog->grab().save(QDir(previews).filePath(QString("update-%1-%2.png").arg(longList ? "long" : "short").arg(size.width()))));
-                }
-                if (longList) {
-                    Check(scroll->verticalScrollBar()->maximum() > 0);
-                    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
-                    QApplication::processEvents();
-                    auto* security = dialog->findChild<QLabel*>("UpdateSecurity"); Check(security);
-                    Check(scroll->viewport()->rect().contains(QRect(security->mapTo(scroll->viewport(), QPoint()), security->size())));
-                    scroll->verticalScrollBar()->setValue(0);
-                }
-                status->hide(); progress->hide(); install->setText("Download Update");
-            }
-            dialog->close(); QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        }
-    }
+    using State = UpdateManager::State;
     static void Run() {
         AppShellWindow shell;
-        bool active = true;
+        shell.resize(1000, 650);
+        bool active = false;
         shell.hasActiveSession = [&] { return active; };
-        UpdateManager manager(&shell);
-        QTcpServer server; Check(server.listen(QHostAddress::LocalHost));
-        const QByteArray payload("verified-update-deferral-fixture");
-        QObject::connect(&server,&QTcpServer::newConnection,&server,[&] {
-            auto* socket=server.nextPendingConnection();
-            QObject::connect(socket,&QTcpSocket::readyRead,socket,[socket,payload] {
+        UpdateManager manager(shell);
+        auto session = [&](bool running, bool left = false) {
+            active = running;
+            manager.sessionChanged(left);
+        };
+
+        QTcpServer server;
+        Check(server.listen(QHostAddress::LocalHost));
+        const QByteArray payload(8192, 's');
+        const auto digest = QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+        int transfers = 0;
+        QTcpSocket* pending = nullptr;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto* socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
                 socket->readAll();
-                socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(payload.size())+"\r\nConnection: close\r\n\r\n"+payload);
-                socket->disconnectFromHost();
-            });
-            QObject::connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                ++transfers;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: 8192\r\nConnection: close\r\n\r\n");
+                // Qt throttles progress events for fast local transfers.
+                QTimer::singleShot(180, socket, [&, socket] {
+                    socket->write(payload.left(4096));
+                    pending = socket;
+                });
+            }, Qt::SingleShotConnection);
         });
+        auto finish = [&](bool corrupt = false) {
+            Wait([&] { return pending != nullptr && manager.package_.pos() == 4096; });
+            pending->write(corrupt ? QByteArray(4096, 'x') : payload.mid(4096));
+            pending->disconnectFromHost();
+            pending = nullptr;
+        };
+
         UpdateManager::UpdateInfo update;
-        update.version="0.0.0-deferral-test";
-        update.packageUrl=QString("http://127.0.0.1:%1/package").arg(server.serverPort());
-        update.sha256=QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex());
-        QProgressBar progress; QLabel status; QPushButton install, later;
-        manager.downloadUpdate(update,&progress,&status,&install,&later);
-        Wait([&] { return status.text().contains("Leave your room"); });
-        Check(!install.isEnabled() && later.isEnabled());
-        active=false;
-        Wait([&] { return install.isEnabled(); });
-        Check(install.text()=="Install and restart");
-        // A new session between timer refresh and click must still block launch.
-        active=true; install.click();
-        Check(status.text().contains("Leave your room"));
-        QString error;
-        Check(!manager.launchUpdater(update,"unused",&error));
-        Check(error.contains("Leave your room"));
-        active=false;
-        Wait([&] { return install.isEnabled() && status.text().contains("verified"); });
-        Check(progress.value()==100);
-        // Closing the update UI during an outstanding transfer must cancel it.
-        auto* transient=new QWidget;
-        auto* transientStatus=new QLabel(transient);
-        auto* transientProgress=new QProgressBar(transient);
-        auto* transientInstall=new QPushButton(transient);
-        auto* transientLater=new QPushButton(transient);
-        manager.downloadUpdate(update,transientProgress,transientStatus,transientInstall,transientLater);
-        delete transient;
+        update.version = "1.2.2";
+        update.packageUrl = QString("http://127.0.0.1:%1/package").arg(server.serverPort());
+        update.sha256 = QString::fromLatin1(digest);
+
+        auto* button = shell.updateButton();
+        auto* profile = shell.findChild<QPushButton*>("TitleProfile");
+        auto* settings = shell.findChild<QPushButton*>("TitleSettings");
+        auto* bar = shell.findChild<QWidget*>("AppTitleBar");
+        Check(profile && settings && button && bar);
+        auto capture = [&](QString name) {
+            QApplication::processEvents();
+            const auto folder = qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
+            if (folder.isEmpty()) return;
+            Check(QDir().mkpath(folder));
+            Check(bar->grab().save(QDir(folder).filePath(name + ".png")));
+        };
+        shell.show();
+        shell.setProfileName("Casey");
+        capture("current");
+        Check(button->isHidden() && profile->toolTip().contains("Casey"));
+        for (int width : {740, 1000, 1450}) {
+            shell.resize(width, 650);
+            QApplication::processEvents();
+            const auto before = profile->pos();
+            manager.offer(update);
+            capture(QString("available-%1").arg(width));
+            Check(profile->pos() == before && !button->isHidden());
+            Check(button->geometry().right() < profile->x() && profile->geometry().right() < settings->x());
+            for (auto* action : {button, profile, settings}) {
+                Check(action->text().isEmpty() && !action->icon().isNull());
+                Check(!action->accessibleName().isEmpty() && !action->toolTip().isEmpty());
+                Check(bar->rect().contains(action->geometry()));
+            }
+            Check(!shell.findChild<QDialog*>());
+        }
+        const auto profilePosition = profile->pos();
+        shell.setProfileName(QString(50, 'W'));
         QApplication::processEvents();
+        Check(profile->pos() == profilePosition && profile->text().isEmpty());
+        Check(button->toolTip().contains("1.2.2"));
+        shell.resize(1000, 650);
+        session(true);
+        capture("room");
+        Check(button->toolTip().contains("Leave"));
+        button->click();
+        capture("queued");
+        Check(manager.scheduled_ && button->toolTip().contains("Cancel"));
+        button->click();
+        session(false, true);
+        Check(!manager.scheduled_ && manager.state_ == State::Available && transfers == 0);
+
+        session(true);
+        button->click();
+        session(false); // Remote removal or connection loss is not Leave.
+        Check(!manager.scheduled_ && manager.state_ == State::Available && transfers == 0);
+
+        session(true);
+        button->click();
+        session(false, true);
+        Check(manager.state_ == State::Downloading && !button->isEnabled());
+        Wait([&] { return manager.percent_ == 50; });
+        capture("progress");
+        manager.offer(update);
+        button->click();
+        Check(manager.state_ == State::Downloading && transfers == 1);
+        finish(true);
+        Wait([&] { return manager.state_ == State::Failed; });
+        Check(!QFile::exists(manager.package_.fileName()) && button->isEnabled());
+        Check(button->toolTip().contains("Retry"));
+        capture("failed");
+
+        button->click();
+        session(true); // A new room interrupts an in-flight update.
+        finish();
+        Wait([&] { return manager.state_ == State::Ready; });
+        Check(button->toolTip().contains("Leave"));
+        QString error;
+        Check(!manager.launchUpdater(update, "unused", &error) && error.contains("Leave"));
+        session(false, true);
+        Check(manager.state_ == State::Ready && button->toolTip().contains("Restart"));
+        capture("ready");
+
+        // Exercise the real handoff, stopping at the CMake build safety guard.
+        // Never allow this fixture to run Setup or replace an installed app.
+        const auto app = QDir(QApplication::applicationDirPath());
+        Check(app.exists("CMakeCache.txt") || app.exists("CMakeFiles"));
+        button->click();
+        Check(manager.state_ == State::Failed && transfers == 2);
+        auto reachedGuard = [&] {
+            for (auto* label : shell.findChildren<QLabel*>("ToastText"))
+                if (label->text().contains("CMake")) return true;
+            return false;
+        };
+        Check(reachedGuard());
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // A single keyboard activation should automatically attempt installation.
+        button->setFocus(Qt::TabFocusReason);
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+        QKeyEvent up(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+        QApplication::sendEvent(button, &down);
+        QApplication::sendEvent(button, &up);
+        Check(manager.state_ == State::Downloading);
+        finish();
+        Wait([&] { return manager.state_ == State::Failed; });
+        Check(transfers == 3 && reachedGuard() && !shell.findChild<QDialog*>());
+
+        button->click();
+        session(true);
+        session(false, true);
+        finish();
+        Wait([&] { return manager.state_ == State::Ready; });
+        Check(transfers == 4 && button->toolTip().contains("Restart"));
     }
 };
-int main(int argc,char** argv) {
-    if(qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))qputenv("QT_QPA_PLATFORM","offscreen");
-    QApplication application(argc,argv);
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication application(argc, argv);
     QApplication::setStyle("Fusion");
-    try { UpdateManagerTestAccess::Layout(); UpdateManagerTestAccess::Run(); std::cout<<"Update layout, scrolling and session deferral passed\n"; }
-    catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; return 1; }
+    try {
+        UpdateManagerTestAccess::Run();
+        std::cout << "Update header, verification, retry and session deferral passed\n";
+    } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

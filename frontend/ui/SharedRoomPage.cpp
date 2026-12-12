@@ -416,7 +416,7 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     connection_.policyConflict = [this]{ Toast::show(window(),"Room settings changed. Reopen settings to review them."); };
     auto* leave = new QPushButton; leave->setFixedSize(42,42); leave->setIcon(uiIcon("leave","#efa99c")); leave->setObjectName("leaveSharedRoom"); leave->setAccessibleName("Leave room"); leave->setToolTip("Leave room"); dock->addWidget(leave);
     for (auto* btn:{share_,invite_,settings_,leave})btn->setIconSize(QSize(18,18));
-    connect(leave,&QPushButton::clicked,this,[this]{ close(); });
+    connect(leave,&QPushButton::clicked,this,[this]{ leftByUser_ = true; close(); });
     connect(invite_,&QPushButton::clicked,this,[this]{
         QApplication::clipboard()->setText(MakeRoomLink(connection_.room())); Toast::show(window(),"Room invite copied.");
     });

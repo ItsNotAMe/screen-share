@@ -13,6 +13,9 @@ RoomApplication::RoomApplication(QUrl origin, QtRoomSession::Factory factory,
     browser_ = std::make_unique<RoomBrowserWindow>(std::move(origin), std::move(factory),
         loopback, std::move(profileFile), enumerateSources);
     browser_->presentPage = [this](QWidget* page) { Present(page); };
+    browser_->sessionChanged = [this](bool leftByUser) {
+        if (!closing_ && shell_.sessionChanged) shell_.sessionChanged(leftByUser);
+    };
     browser_->closed = [this] { Finish(); };
     shell_.setProfileName(browser_->profileName());
     browser_->profileChanged = [this] { shell_.setProfileName(browser_->profileName()); };

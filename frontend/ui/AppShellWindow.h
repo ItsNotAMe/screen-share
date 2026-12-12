@@ -26,6 +26,9 @@ public:
     std::function<void()> openSettings;
     // Includes joining and worker shutdown, even when settings cover the room.
     std::function<bool()> hasActiveSession;
+    // Called on session creation and after teardown. Only a local Leave sets true.
+    std::function<void(bool leftByUser)> sessionChanged;
+    QPushButton* updateButton() const { return updateButton_; }
     void showToast(const QString& message);
     // Handler invoked when the host presses the global panic-revoke hotkey
     // (Ctrl+Alt+Shift+F12). Wired to instantly revoke any active remote control.
@@ -65,6 +68,7 @@ private:
     QStackedWidget* stack_ = nullptr;
     QWidget* titleBar_ = nullptr;
     QPushButton* maximizeButton_ = nullptr;
+    QPushButton* updateButton_ = nullptr;
     QPushButton* profileButton_ = nullptr;
     bool initialFocusSet_ = false;
     std::function<void()> panicHotkeyHandler_;

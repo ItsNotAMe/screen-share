@@ -33,6 +33,10 @@ int main(int argc,char** argv) {
             auto buttons=window.findChildren<QPushButton*>("WindowControlButton");
             buttons.append(window.findChildren<QPushButton*>("WindowCloseButton"));
             if(buttons.size()!=3)throw std::runtime_error("Missing window buttons");
+            window.updateButton()->show(); Pump();
+            buttons.append(window.updateButton());
+            buttons.append(window.findChild<QPushButton*>("TitleProfile"));
+            buttons.append(window.findChild<QPushButton*>("TitleSettings"));
             for(auto* button:buttons) {
                 // Native screen coordinates used before Windows delivers hover.
                 for(QPoint point:{button->rect().center(),QPoint(3,3),QPoint(button->width()-4,button->height()-4)}) {

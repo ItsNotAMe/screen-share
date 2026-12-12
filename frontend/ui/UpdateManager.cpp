@@ -1,44 +1,24 @@
 #include "ui/UpdateManager.h"
 #include "ui/AppShellWindow.h"
 
-#include "ui/UpdatePackageSelection.h"
-
+#include "ui/UiStyle.h"
 #include "updater/UpdateSignature.h"
 
-#include <QtCore/QCoreApplication>
-#include <QtCore/QCryptographicHash>
-#include <QtCore/QDir>
-#include <QtCore/QEvent>
-#include <QtCore/QFile>
-#include <QtCore/QFileInfo>
-#include <QtCore/QJsonArray>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
-#include <QtCore/QPoint>
-#include <QtCore/QProcess>
-#include <QtCore/QRegularExpression>
-#include <QtCore/QSize>
-#include <QtCore/QStandardPaths>
-#include <QtCore/QTimer>
-#include <QtCore/QUrl>
-#include <QtGui/QIcon>
-#include <QtGui/QMouseEvent>
-#include <QtGui/QPainter>
-#include <QtGui/QPixmap>
-#include <QtGui/QScreen>
-#include <QtGui/QResizeEvent>
-#include <QtSvg/QSvgRenderer>
-#include <QtNetwork/QNetworkAccessManager>
-#include <QtNetwork/QNetworkReply>
-#include <QtNetwork/QNetworkRequest>
-#include <QtWidgets/QDialog>
-#include <QtWidgets/QFrame>
-#include <QtWidgets/QHBoxLayout>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QProgressBar>
-#include <QtWidgets/QPushButton>
-#include <QtWidgets/QScrollArea>
-#include <QtWidgets/QVBoxLayout>
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QPainter>
+#include <QProcess>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QTimer>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -107,55 +87,6 @@ namespace {
 
 constexpr qsizetype kMaxManifestBytes = 256 * 1024;
 
-class UpdateDialog final : public QDialog {
-public:
-    explicit UpdateDialog(QWidget* parent = nullptr)
-        : QDialog(parent)
-    {
-    }
-
-    void enableDrag(QWidget* widget)
-    {
-        if (widget != nullptr) {
-            widget->installEventFilter(this);
-        }
-    }
-    void setButtonsLayout(QBoxLayout* buttons) { buttons_ = buttons; }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override
-    {
-        if (buttons_) buttons_->setDirection(width() < 520 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        QDialog::resizeEvent(event);
-    }
-    bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        Q_UNUSED(watched);
-
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto* mouseEvent = static_cast<QMouseEvent*>(event);
-            if (mouseEvent->button() == Qt::LeftButton) {
-                dragging_ = true;
-                dragOffset_ = mouseEvent->globalPosition().toPoint() - frameGeometry().topLeft();
-            }
-        } else if (event->type() == QEvent::MouseMove) {
-            auto* mouseEvent = static_cast<QMouseEvent*>(event);
-            if (dragging_ && (mouseEvent->buttons() & Qt::LeftButton)) {
-                move(mouseEvent->globalPosition().toPoint() - dragOffset_);
-            }
-        } else if (event->type() == QEvent::MouseButtonRelease) {
-            dragging_ = false;
-        }
-
-        return QDialog::eventFilter(watched, event);
-    }
-
-private:
-    bool dragging_ = false;
-    QPoint dragOffset_;
-    QBoxLayout* buttons_ = nullptr;
-};
-
 QString appVersion()
 {
     return QString::fromUtf8(SCREENSHARE_APP_VERSION);
@@ -198,20 +129,6 @@ bool isValidSha256(const QString& value)
     return hashPattern.match(value.trimmed()).hasMatch();
 }
 
-QString sha256Hex(const QString& path)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    while (!file.atEnd()) {
-        hash.addData(file.read(1024 * 1024));
-    }
-    return QString::fromLatin1(hash.result().toHex());
-}
-
 QString tempUpdateDir()
 {
     QString base = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
@@ -223,101 +140,46 @@ QString tempUpdateDir()
     return dir.filePath(QStringLiteral("ScreenShare/updates"));
 }
 
-QStringList normalizedNotes(const QStringList& notes)
-{
-    QStringList result;
-    if (notes.isEmpty()) {
-        result.push_back(QStringLiteral("Latest ScreenShare fixes and improvements"));
-        return result;
-    }
-
-    for (const QString& note : notes) {
-        if (!note.trimmed().isEmpty()) {
-            result.push_back(note.trimmed());
-        }
-    }
-    return result;
-}
-
-QLabel* updateLabel(const QString& text, const char* objectName)
-{
-    auto* label = new QLabel(text);
-    label->setObjectName(objectName);
-    label->setWordWrap(true);
-    label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    return label;
-}
-
-QFrame* updateSeparator(const char* objectName)
-{
-    auto* line = new QFrame;
-    line->setObjectName(objectName);
-    line->setFrameShape(QFrame::HLine);
-    line->setFixedHeight(1);
-    return line;
-}
-
-QPixmap updateIconPixmap(const QString& name, const char* color, int size)
-{
-    QFile file(QStringLiteral(":/screenshare/ui/icons/%1.svg").arg(name));
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-
-    QByteArray svg = file.readAll();
-    svg.replace("currentColor", color);
-    QSvgRenderer renderer(svg);
-    if (!renderer.isValid()) {
-        return {};
-    }
-
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    renderer.render(&painter);
-    return pixmap;
-}
-
-QLabel* updateIconLabel(const QString& iconName, const char* color, int size, const char* objectName)
-{
-    auto* label = new QLabel;
-    label->setObjectName(objectName);
-    label->setFixedSize(size, size);
-    label->setAlignment(Qt::AlignCenter);
-    label->setPixmap(updateIconPixmap(iconName, color, size - 14));
-    return label;
-}
-
 } // namespace
 
-UpdateManager::UpdateManager(QWidget* dialogParent, QObject* parent)
-    : QObject(parent)
-    , dialogParent_(dialogParent)
-    , network_(new QNetworkAccessManager(this))
+UpdateManager::UpdateManager(AppShellWindow& shell)
+    : QObject(&shell), shell_(shell), network_(new QNetworkAccessManager(this))
 {
+    connect(shell_.updateButton(), &QPushButton::clicked, this, &UpdateManager::activate);
+}
+
+void UpdateManager::start()
+{
+    using namespace std::chrono_literals;
+    QTimer::singleShot(1500ms, this, &UpdateManager::checkForUpdates);
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &UpdateManager::checkForUpdates);
+    timer->start(30min);
+    connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && lastCheck_.isValid()) checkForUpdates();
+    });
 }
 
 void UpdateManager::checkForUpdates()
 {
-    if (checking_) {
-        return;
-    }
+    if (checking_ || scheduled_ || (state_ != State::Hidden && state_ != State::Available && state_ != State::Failed) ||
+        (lastCheck_.isValid() && lastCheck_.elapsed() < 5 * 60 * 1000)) return;
 
     const QUrl url(manifestUrl());
-    if (!url.isValid() || url.scheme() != QLatin1String("https")) {
-        return;
-    }
+    if (!url.isValid() || url.scheme() != QLatin1String("https")) return;
 
     checking_ = true;
+    lastCheck_.start();
     QNetworkRequest request(url);
+    request.setTransferTimeout(15000);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ScreenShareUi/%1").arg(appVersion()));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-
-    QNetworkReply* reply = network_->get(request);
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        handleManifestReply(reply);
+    auto* reply = network_->get(request);
+    reply->setReadBufferSize(kMaxManifestBytes + 1);
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > kMaxManifestBytes) reply->abort();
     });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] { handleManifestReply(reply); });
 }
 
 void UpdateManager::handleManifestReply(QNetworkReply* reply)
@@ -349,20 +211,9 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
 
     UpdateInfo update;
     update.version = root.value(QStringLiteral("version")).toString().trimmed();
-    update.channel = root.value(QStringLiteral("channel")).toString(QStringLiteral("stable")).trimmed();
     update.packageUrl = selectedAsset->url;
     update.sha256 = selectedAsset->sha256;
-    update.signatureBase64 = selectedAsset->signatureBase64;
     update.packageKind = selectedAsset->kind;
-    update.sizeBytes = selectedAsset->sizeBytes;
-
-    const QJsonArray notesArray = root.value(QStringLiteral("notes")).toArray();
-    for (const QJsonValue& value : notesArray) {
-        const QString note = value.toString().trimmed();
-        if (!note.isEmpty()) {
-            update.notes.push_back(note);
-        }
-    }
 
     const QUrl packageUrl(update.packageUrl);
     if (update.version.isEmpty() ||
@@ -377,284 +228,198 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
     // the update. Without this, a compromised release host/CDN could serve a
     // matching {malicious package, sha256} pair; the signature binds the
     // trusted sha256 to a key an attacker does not hold. Fails closed.
-    if (!verifyUpdateSignature(update.version, update.packageUrl, update.sha256, update.signatureBase64)) {
+    if (!verifyUpdateSignature(update.version, update.packageUrl, update.sha256, selectedAsset->signatureBase64)) {
         return;
     }
 
-    showUpdateDialog(update);
+    offer(update);
 }
 
-void UpdateManager::showUpdateDialog(const UpdateInfo& update)
+void UpdateManager::offer(const UpdateInfo& update)
 {
-    auto* dialog = new UpdateDialog(dialogParent_);
-    dialog->setObjectName("UpdateDialog");
-    dialog->setWindowTitle(QStringLiteral("ScreenShare update"));
-    dialog->setWindowIcon(QIcon(QStringLiteral(":/screenshare/brand/screenshare-mark.svg")));
-    dialog->setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    dialog->setModal(false);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setAttribute(Qt::WA_TranslucentBackground);
+    // A check may complete after the user clicked an existing offer.
+    if (scheduled_ || (state_ != State::Hidden && state_ != State::Available && state_ != State::Failed)) return;
+    update_ = update;
+    state_ = State::Available;
+    refresh();
+}
 
-    auto* outerLayout = new QVBoxLayout(dialog);
-    outerLayout->setContentsMargins(0, 0, 0, 0);
-    // The release-info viewport absorbs constrained height. Its long contents
-    // must not impose their full minimum height on the desktop dialog.
-    outerLayout->setSizeConstraint(QLayout::SetNoConstraint);
+bool UpdateManager::busy() const
+{
+    return shell_.hasActiveSession && shell_.hasActiveSession();
+}
 
-    auto* frame = new QFrame;
-    frame->setObjectName("UpdateDialogFrame");
-    outerLayout->addWidget(frame);
+void UpdateManager::sessionChanged(bool leftByUser)
+{
+    if (state_ == State::Hidden) return;
+    if (state_ == State::Downloading) interrupted_ = true;
+    const bool requested = scheduled_ && leftByUser && !busy();
+    scheduled_ = false;
+    if (requested) activate();
+    else refresh();
+}
 
-    auto* layout = new QVBoxLayout(frame);
-    layout->setContentsMargins(22, 18, 22, 22);
-    layout->setSpacing(14);
-
-    auto* header = new QFrame;
-    header->setObjectName("UpdateHeader");
-    header->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    auto* headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(16);
-
-    auto* downloadBadge = updateIconLabel(QStringLiteral("download"), "#28ded3", 54, "UpdateDownloadBadge");
-    auto* titleLabel = updateLabel(QStringLiteral("Update Available"), "UpdateTitle");
-    auto* closeButton = new QPushButton;
-    closeButton->setObjectName("UpdateCloseButton");
-    closeButton->setFixedSize(34, 34);
-    closeButton->setIcon(QIcon(updateIconPixmap(QStringLiteral("window-close"), "#cfd8d5", 22)));
-    closeButton->setIconSize(QSize(22, 22));
-    closeButton->setFlat(true);
-    closeButton->setAccessibleName(QStringLiteral("Close update dialog"));
-
-    headerLayout->addWidget(downloadBadge, 0, Qt::AlignVCenter);
-    headerLayout->addWidget(titleLabel, 1, Qt::AlignVCenter);
-    headerLayout->addWidget(closeButton, 0, Qt::AlignTop);
-    layout->addWidget(header);
-    layout->addWidget(updateSeparator("UpdateSeparator"));
-    dialog->enableDrag(header);
-    dialog->enableDrag(downloadBadge);
-    dialog->enableDrag(titleLabel);
-    QObject::connect(closeButton, &QPushButton::clicked, dialog, &QDialog::close);
-
-    auto* bodyScroll = new QScrollArea;
-    bodyScroll->setObjectName("UpdateBodyScroll");
-    bodyScroll->setAccessibleName(QStringLiteral("Release information"));
-    bodyScroll->setFrameShape(QFrame::NoFrame);
-    bodyScroll->setWidgetResizable(true);
-    bodyScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    bodyScroll->setMinimumHeight(32);
-    auto* body = new QFrame;
-    body->setObjectName("UpdateBodyContent");
-    // Wrapped height comes from the layout's height-for-width calculation;
-    // its unconstrained size hint would add blank space below long lists.
-    body->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
-    auto* bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(0, 0, 8, 0);
-    bodyLayout->setSpacing(16);
-    bodyLayout->setSizeConstraint(QLayout::SetNoConstraint);
-    bodyScroll->setWidget(body);
-    layout->addWidget(bodyScroll, 1);
-
-    auto* versionLabel = updateLabel(
-        QStringLiteral("Version <span style=\"color:#28ded3; font-size:18pt; font-weight:800;\">%1</span> is ready to download.")
-            .arg(update.version.toHtmlEscaped()),
-        "UpdateVersion");
-    versionLabel->setTextFormat(Qt::RichText);
-    bodyLayout->addWidget(versionLabel);
-
-    auto* notesFrame = new QFrame;
-    notesFrame->setObjectName("UpdateNotesFrame");
-    notesFrame->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    auto* notesLayout = new QVBoxLayout(notesFrame);
-    notesLayout->setContentsMargins(18, 14, 18, 14);
-    notesLayout->setSpacing(12);
-
-    const QStringList notes = normalizedNotes(update.notes);
-    for (int index = 0; index < notes.size(); ++index) {
-        auto* row = new QFrame;
-        row->setObjectName("UpdateNoteRow");
-        row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-        auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 0, 0, 0);
-        rowLayout->setSpacing(16);
-
-        auto* bullet = new QLabel;
-        bullet->setObjectName("UpdateBullet");
-        bullet->setFixedSize(8, 8);
-        auto* noteLabel = updateLabel(notes[index], "UpdateNote");
-        noteLabel->setTextFormat(Qt::PlainText);
-        noteLabel->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        rowLayout->addWidget(bullet, 0, Qt::AlignVCenter);
-        rowLayout->addWidget(noteLabel, 1);
-        notesLayout->addWidget(row);
-
-        if (index + 1 < notes.size()) {
-            notesLayout->addWidget(updateSeparator("UpdateNoteDivider"));
-        }
+void UpdateManager::activate()
+{
+    if (state_ != State::Available && state_ != State::Failed && state_ != State::Ready) return;
+    if (busy()) {
+        scheduled_ = !scheduled_;
+        refresh();
+        shell_.showToast(scheduled_ ? "ScreenShare will update when you leave the room." : "Scheduled update canceled.");
+    } else if (state_ == State::Ready) {
+        install();
+    } else {
+        downloadUpdate();
     }
-    bodyLayout->addWidget(notesFrame);
-
-    auto* securityRow = new QFrame;
-    securityRow->setObjectName("UpdateSecurityRow");
-    auto* securityLayout = new QHBoxLayout(securityRow);
-    securityLayout->setContentsMargins(0, 0, 0, 0);
-    securityLayout->setSpacing(14);
-    securityLayout->addWidget(updateIconLabel(QStringLiteral("shield"), "#28ded3", 38, "UpdateSecurityIcon"), 0, Qt::AlignVCenter);
-    securityLayout->addWidget(updateLabel(QStringLiteral("Package is verified before install"), "UpdateSecurity"), 1);
-    bodyLayout->addWidget(securityRow);
-    bodyLayout->addStretch();
-
-    auto* statusLabel = updateLabel(QStringLiteral("Ready to download"), "UpdateStatus");
-    auto statusPolicy = statusLabel->sizePolicy();
-    statusPolicy.setRetainSizeWhenHidden(true);
-    statusLabel->setSizePolicy(statusPolicy);
-    statusLabel->hide();
-    layout->addWidget(statusLabel);
-
-    auto* progress = new QProgressBar;
-    progress->setObjectName("UpdateProgress");
-    progress->setRange(0, 100);
-    progress->setValue(0);
-    auto progressPolicy = progress->sizePolicy();
-    progressPolicy.setRetainSizeWhenHidden(true);
-    progress->setSizePolicy(progressPolicy);
-    progress->hide();
-    layout->addWidget(progress);
-
-    auto* buttons = new QHBoxLayout;
-    dialog->setButtonsLayout(buttons);
-    buttons->setSpacing(18);
-    auto* laterButton = new QPushButton(QStringLiteral("Later"));
-    laterButton->setObjectName("UpdateSecondary");
-    laterButton->setMinimumHeight(56);
-    auto* installButton = new QPushButton(QStringLiteral("Download Update"));
-    installButton->setObjectName("UpdatePrimary");
-    installButton->setMinimumHeight(56);
-    installButton->setIcon(QIcon(updateIconPixmap(QStringLiteral("download"), "#ffffff", 24)));
-    installButton->setIconSize(QSize(24, 24));
-    buttons->addWidget(laterButton, 1);
-    buttons->addWidget(installButton, 1);
-    layout->addLayout(buttons);
-
-    QObject::connect(laterButton, &QPushButton::clicked, dialog, &QDialog::close);
-    QObject::connect(installButton, &QPushButton::clicked, this, [this, update, progress, statusLabel, installButton, laterButton] {
-        downloadUpdate(update, progress, statusLabel, installButton, laterButton);
-    });
-
-    dialog->setSizeGripEnabled(true);
-    const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 32);
-    dialog->setMinimumSize(QSize(360, 400).boundedTo(available));
-    dialog->resize(QSize(560, 600).boundedTo(available));
-    dialog->show();
 }
 
-void UpdateManager::downloadUpdate(
-    const UpdateInfo& update,
-    QProgressBar* progress,
-    QLabel* statusLabel,
-    QPushButton* installButton,
-    QPushButton* laterButton)
+void UpdateManager::refresh()
 {
-    installButton->setEnabled(false);
-    installButton->setText(QStringLiteral("Downloading..."));
-    laterButton->setEnabled(false);
-    progress->show();
-    statusLabel->show();
-    statusLabel->setText(QStringLiteral("Downloading update..."));
-
-    const QString outputDir = tempUpdateDir();
-    const QString outputPath = QDir(outputDir).filePath(
-        screenshare::ui::UpdatePackageFileName(update.version, update.packageKind));
-    QFile::remove(outputPath);
-
-    auto* output = new QFile(outputPath, this);
-    if (!output->open(QIODevice::WriteOnly)) {
-        statusLabel->setText(QStringLiteral("Could not create the update package file."));
-        installButton->setText(QStringLiteral("Download Update"));
-        installButton->setEnabled(true);
-        laterButton->setEnabled(true);
-        output->deleteLater();
+    auto* button = shell_.updateButton();
+    if (state_ == State::Hidden || state_ == State::Restarting) {
+        button->hide();
         return;
     }
 
-    QNetworkRequest request(QUrl(update.packageUrl));
+    const auto version = "v" + update_.version;
+    const bool downloading = state_ == State::Downloading;
+    const bool inRoom = busy();
+    const bool failed = state_ == State::Failed && !inRoom;
+    QString icon, label;
+    if (downloading) {
+        icon = "download";
+        label = QString("Downloading %1 — %2%").arg(version).arg(percent_);
+    } else if (scheduled_) {
+        icon = "window-close";
+        label = "Cancel the scheduled update";
+    } else if (inRoom) {
+        icon = "update-later";
+        label = "Install " + version + " when you choose Leave";
+    } else if (failed) {
+        icon = "refresh";
+        label = "Retry update to " + version;
+    } else if (state_ == State::Ready) {
+        icon = "refresh";
+        label = "Restart to finish installing " + version;
+    } else {
+        icon = "download";
+        label = "Install " + version + " and restart ScreenShare";
+    }
+    if (button->property("failed").toBool() != failed) {
+        button->setProperty("failed", failed);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+    }
+    QIcon symbol = uiIcon(icon, failed ? "#ffb6a3" : "#83f4df");
+    if (downloading) {
+        QPixmap ring(60, 60);
+        ring.fill(Qt::transparent);
+        QPainter painter(&ring);
+        painter.setRenderHint(QPainter::Antialiasing);
+        symbol.paint(&painter, QRect(12, 12, 36, 36));
+        painter.setPen(QPen(QColor("#83f4df"), 4, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(QRect(3, 3, 54, 54), 90 * 16, -std::max(1, percent_) * 360 * 16 / 100);
+        painter.end();
+        symbol.addPixmap(ring, QIcon::Disabled);
+    }
+    button->setEnabled(!downloading);
+    button->setIconSize(downloading ? QSize(30, 30) : QSize(18, 18));
+    button->setIcon(symbol);
+    button->setAccessibleName(label);
+    button->setToolTip(label);
+    button->show();
+}
+
+void UpdateManager::fail(const QString& message)
+{
+    staging_.reset();
+    state_ = State::Failed;
+    refresh();
+    shell_.showToast(message);
+}
+
+void UpdateManager::downloadUpdate()
+{
+    staging_ = std::make_unique<QTemporaryDir>(QDir(tempUpdateDir()).filePath("transfer-XXXXXX"));
+    if (!staging_->isValid()) {
+        fail("Could not create the update folder.");
+        return;
+    }
+    package_.setFileName(staging_->filePath(screenshare::ui::UpdatePackageFileName(update_.version, update_.packageKind)));
+    if (!package_.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        fail("Could not save the update. Check your free space and try again.");
+        return;
+    }
+
+    interrupted_ = false;
+    state_ = State::Downloading;
+    percent_ = 0;
+    refresh();
+    QNetworkRequest request(QUrl(update_.packageUrl));
+    request.setTransferTimeout(30000);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ScreenShareUi/%1").arg(appVersion()));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply* reply = network_->get(request);
-    output->setParent(reply);
-
-    QObject::connect(reply, &QNetworkReply::readyRead, this, [reply, output] {
-        output->write(reply->readAll());
+    auto* reply = network_->get(request);
+    reply->setReadBufferSize(512 * 1024);
+    // Hash as data arrives instead of reading the entire file again on the UI thread.
+    auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
+    const auto drain = [this, reply, hash] {
+        const auto bytes = reply->readAll();
+        if (package_.pos() + bytes.size() > 512LL * 1024 * 1024 || package_.write(bytes) != bytes.size()) return false;
+        hash->addData(bytes);
+        return true;
+    };
+    connect(reply, &QNetworkReply::readyRead, this, [reply, drain] {
+        if (!drain()) reply->abort();
     });
-    QObject::connect(progress, &QObject::destroyed, reply, [reply] {
-        // Finish widget destruction/disconnection before abort emits finished.
-        QTimer::singleShot(0, reply, [reply] { reply->abort(); reply->deleteLater(); });
-    });
-    QObject::connect(reply, &QNetworkReply::downloadProgress, progress, [progress](qint64 received, qint64 total) {
-        if (total > 0) {
-            progress->setValue(static_cast<int>((received * 100) / total));
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+        if (total <= 0) return;
+        const int next = static_cast<int>(received * 100 / total);
+        if (percent_ != next) {
+            percent_ = next;
+            refresh();
         }
     });
-    QObject::connect(reply, &QNetworkReply::finished, progress, [this, reply, output, outputPath, update, progress, statusLabel, installButton, laterButton] {
-        output->write(reply->readAll());
-        output->close();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, hash, drain] {
         reply->deleteLater();
-
-        if (reply->error() != QNetworkReply::NoError) {
-            QFile::remove(outputPath);
-            statusLabel->setText(QStringLiteral("Download failed. Check your connection and try again."));
-            installButton->setText(QStringLiteral("Download Update"));
-            installButton->setEnabled(true);
-            laterButton->setEnabled(true);
+        const bool saved = reply->error() == QNetworkReply::NoError && drain() && package_.flush();
+        package_.close();
+        if (!saved) {
+            fail("Download failed. Click the update icon to retry.");
             return;
         }
-
-        progress->setValue(100);
-        statusLabel->setText(QStringLiteral("Verifying package..."));
-        const QString actualHash = sha256Hex(outputPath);
-        if (actualHash.compare(update.sha256, Qt::CaseInsensitive) != 0) {
-            QFile::remove(outputPath);
-            statusLabel->setText(QStringLiteral("Update verification failed. The package hash did not match the release manifest."));
-            installButton->setText(QStringLiteral("Download Update"));
-            installButton->setEnabled(true);
-            laterButton->setEnabled(true);
+        if (QString::fromLatin1(hash->result().toHex()).compare(update_.sha256, Qt::CaseInsensitive) != 0) {
+            fail("Update verification failed. Click the update icon to retry.");
             return;
         }
-
-        // A download may finish after the user joins a room. Keep the verified
-        // package ready, but require an explicit install after the room drains.
-        QObject::disconnect(installButton, &QPushButton::clicked, this, nullptr);
-        laterButton->setEnabled(true);
-        auto* readyTimer = new QTimer(installButton);
-        const auto refreshReady = [this, statusLabel, installButton] {
-            auto* shell = dynamic_cast<AppShellWindow*>(dialogParent_);
-            const bool busy = shell && shell->hasActiveSession && shell->hasActiveSession();
-            installButton->setEnabled(!busy);
-            installButton->setText(QStringLiteral("Install and restart"));
-            statusLabel->setText(busy ? QStringLiteral("Update ready. Leave your room to install.") :
-                QStringLiteral("Update verified and ready to install."));
-        };
-        QObject::connect(readyTimer, &QTimer::timeout, installButton, refreshReady);
-        readyTimer->start(500); refreshReady();
-        QObject::connect(installButton, &QPushButton::clicked, installButton,
-            [this, update, outputPath, statusLabel, installButton, readyTimer] {
-                QString errorMessage;
-                if (!launchUpdater(update, outputPath, &errorMessage)) {
-                    statusLabel->setText(errorMessage); return;
-                }
-                readyTimer->stop(); installButton->setEnabled(false);
-                installButton->setText(QStringLiteral("Installing..."));
-                // Quit immediately after the guarded launch: no event-loop gap
-                // in which a new room can start before shutdown.
-                QCoreApplication::quit();
-            });
+        state_ = State::Ready;
+        // Joining a room revokes the initial restart request, even if the
+        // session ended again before the download finished.
+        if (interrupted_ || busy() || QApplication::activeModalWidget()) {
+            refresh();
+            if (!busy()) shell_.showToast("Update ready. Click the update icon to restart.");
+            return;
+        }
+        install();
     });
+}
+
+void UpdateManager::install()
+{
+    QString error;
+    if (!launchUpdater(update_, package_.fileName(), &error)) {
+        fail(error);
+        return;
+    }
+    staging_->setAutoRemove(false);
+    state_ = State::Restarting;
+    refresh();
+    QCoreApplication::quit();
 }
 
 bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packagePath, QString* errorMessage)
 {
-    auto* shell = dynamic_cast<AppShellWindow*>(dialogParent_);
-    if (shell && shell->hasActiveSession && shell->hasActiveSession()) {
+    if (busy()) {
         *errorMessage = QStringLiteral("Leave your room before installing this update.");
         return false;
     }
@@ -672,8 +437,7 @@ bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packa
         return false;
     }
 
-    const QString tempHelper = QDir(tempUpdateDir()).filePath(QStringLiteral("ScreenShareUpdater-%1.exe").arg(update.version));
-    QFile::remove(tempHelper);
+    const QString tempHelper = QFileInfo(packagePath).dir().filePath("ScreenShareUpdater.exe");
     if (!QFile::copy(helperPath, tempHelper)) {
         *errorMessage = QStringLiteral("Could not stage the updater helper.");
         return false;
@@ -694,7 +458,7 @@ bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packa
             << QStringLiteral("--restart") << QCoreApplication::applicationFilePath();
     }
 
-    if (!QProcess::startDetached(tempHelper, arguments, tempUpdateDir())) {
+    if (!QProcess::startDetached(tempHelper, arguments, QFileInfo(packagePath).absolutePath())) {
         *errorMessage = QStringLiteral("Could not start the updater helper.");
         return false;
     }

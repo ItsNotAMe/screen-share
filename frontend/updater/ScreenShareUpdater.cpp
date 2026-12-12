@@ -314,7 +314,7 @@ bool launchInstallerUpdate(const fs::path& packagePath)
     executeInfo.lpVerb = L"runas";
     executeInfo.lpFile = packagePath.c_str();
     executeInfo.lpParameters =
-        L"/SILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTSCREENSHARE";
+        L"/VERYSILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTSCREENSHARE";
     executeInfo.lpDirectory = workingDirectory.c_str();
     executeInfo.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&executeInfo)) {

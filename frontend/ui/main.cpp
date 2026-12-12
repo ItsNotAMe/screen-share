@@ -9,7 +9,6 @@
 #include <QApplication>
 #include <QFile>
 #include <QIcon>
-#include <QTimer>
 #include <QSvgRenderer>
 #include <stdexcept>
 
@@ -53,8 +52,9 @@ int main(int argc, char** argv)
             return RunRoomBrowserWindow(ParseRoomHomeLaunch({"--signal-server", arguments[1]}));
         }
         return RunRoomBrowserWindow(ParseRoomHomeLaunch(arguments), true, [](AppShellWindow& shell) {
-            auto* updater = new UpdateManager(&shell, &shell);
-            QTimer::singleShot(1500, updater, [updater] { updater->checkForUpdates(); });
+            auto* updater = new UpdateManager(shell);
+            shell.sessionChanged = [updater](bool leftByUser) { updater->sessionChanged(leftByUser); };
+            updater->start();
         });
     } catch (const std::exception& error) {
         qCritical("Room launch: %s", error.what());

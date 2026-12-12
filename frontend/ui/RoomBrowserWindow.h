@@ -32,6 +32,7 @@ public:
     // Without a presenter the standalone embedding contract remains available.
     std::function<void(QWidget*)> presentPage;
     std::function<void()> back;
+    std::function<void(bool leftByUser)> sessionChanged;
     std::function<void(const QString& notice)> returnFromSession;
     std::function<void(const screenshare::room::qt::RoomDirectory::Status&)> directoryChanged;
     void OpenCreate(QWidget* home = nullptr);

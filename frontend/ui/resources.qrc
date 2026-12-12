@@ -24,6 +24,7 @@
     <file alias="ui/icons/chevron-down.svg">../../assets/ui/icons/chevron-down.svg</file>
     <file alias="ui/icons/copy.svg">../../assets/ui/icons/copy.svg</file>
     <file alias="ui/icons/display.svg">../../assets/ui/icons/display.svg</file>
+    <file alias="ui/icons/update-later.svg">../../assets/ui/icons/update-later.svg</file>
     <file alias="ui/icons/download.svg">../../assets/ui/icons/download.svg</file>
     <file alias="ui/icons/fps.svg">../../assets/ui/icons/fps.svg</file>
     <file alias="ui/icons/fullscreen.svg">../../assets/ui/icons/fullscreen.svg</file>

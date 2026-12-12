@@ -2,6 +2,14 @@
 
 ## Current UI Direction
 
+- The title bar uses icons for Update, Profile and Settings, in that order.
+  Show the nickname in the profile tooltip and accessible name. Keep Profile
+  and Settings stationary when a signed update appears or disappears.
+  Check at startup, every 30 minutes and on foreground return after 5 minutes.
+  The update action downloads, verifies and restarts from Home. In a room it
+  schedules an update for an explicit Leave, with a second click to cancel.
+  An interrupted download can finish, but joining a room cancels auto-restart.
+
 - Viewer input indicators toggle independently: off requests, pending cancels,
   granted releases only that capability. Remove the separate viewer Release
   control button; retain Ctrl+Alt+Shift+Q as Release all in the shortcut list.
