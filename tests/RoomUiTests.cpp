@@ -4006,7 +4006,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     };
     auto* caseyVideo=media(*casey,false);auto* aliceVideo=media(*alice,false);
     auto* surface=dynamic_cast<VideoFrameWidget*>(caseyVideo->findChild<QWidget*>("roomVideo"));Check(surface);
-    auto gainFor=[](RoomApplication& app, const QString& member) -> QSlider* {
+    auto gainFor=[&](RoomApplication& app, const QString& member) -> QSlider* {
+        // A disconnected participant can still have a hidden mixer from the
+        // previous call. Wait for this participant's new voice session too.
+        if(!button(app,"voiceMic")->isVisible())return nullptr;
         for(auto* gain:app.window().findChildren<QSlider*>("voiceVolume"))
             if(gain->accessibleName()==member+" voice volume")return gain;
         return nullptr;
@@ -4014,7 +4017,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     if(!hostHandoff){
         button(*alice,"joinVoice")->click();
         button(*casey,"joinVoice")->click();
-        Wait([&]{return button(*casey,"voiceMic")->isVisible() && gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
+        Wait([&]{return gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
         gainFor(*alice,"Casey")->setValue(0);
         gainFor(*casey,"Alice")->setValue(36);
         button(*casey,"voiceMic")->click();
@@ -4032,7 +4035,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         drop(c,"voice");
         QElapsedTimer retry; retry.start();
         button(*casey,"joinVoice")->click();
-        Wait([&]{return button(*casey,"voiceMic")->isVisible() && gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
+        Wait([&]{return gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
         Check(button(*casey,"voiceMic")->text()=="Muted");
         Check(gainFor(*alice,"Casey")->value()==0);
         Check(gainFor(*casey,"Alice")->value()==36);
