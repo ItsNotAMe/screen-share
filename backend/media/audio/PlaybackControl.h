@@ -9,7 +9,9 @@ class PlaybackControl {
 public:
     using Factory = std::function<std::unique_ptr<PcmPlayoutEndpoint>()>;
     struct Request { PlaybackSelection selected; Factory factory; std::promise<AudioUpdateResult> reply; };
-    PlaybackControl(PlaybackSelection selection, Factory factory) : status_{std::move(selection), 1, {}}, factory_(std::move(factory)) { ValidatePlaybackSelection(status_.selected); }
+    PlaybackControl(PlaybackSelection selection, Factory factory, std::function<void(const PcmBlock&)> rendered = {})
+        : status_{std::move(selection), 1, {}}, factory_(std::move(factory)), rendered_(std::move(rendered)) { ValidatePlaybackSelection(status_.selected); }
+    void Rendered(const PcmBlock& block) const { if (rendered_) rendered_(block); }
     std::pair<PlaybackSelection, Factory> Attach() { std::lock_guard lock(mutex_); active_ = !closed_; return {status_.selected, factory_}; }
     void Detach() { std::lock_guard lock(mutex_); active_ = false; status_.health.state = AudioEndpointState::Inactive; Cancel(); }
     void Close() { std::lock_guard lock(mutex_); closed_ = true; status_.health.state = AudioEndpointState::Inactive; Cancel(); }
@@ -46,6 +48,7 @@ private:
     mutable std::mutex mutex_;
     PlaybackStatus status_;
     Factory factory_;
+    const std::function<void(const PcmBlock&)> rendered_;
     std::unique_ptr<Request> queued_;
     bool active_ = false, busy_ = false, closed_ = false;
 };
@@ -77,10 +80,11 @@ class ControlledPcmPlayout final : public PcmPlayoutEndpoint {
         if (!device) throw std::runtime_error("Missing playback endpoint");
         device->Start(); return device;
     }
-    static PcmBlock Apply(PcmBlock block, const PlaybackSelection& selected) {
+    void Play(PcmPlayoutEndpoint& device, PcmBlock block, const PlaybackSelection& selected, std::stop_token stop) {
         const auto gain = selected.muted ? 0 : int(selected.volume);
         for (auto& sample : block) sample = int16_t(int(sample) * gain / 100);
-        return block;
+        device.Write(block, stop);
+        if (!stop.stop_requested()) control_->Rendered(block);
     }
 public:
     explicit ControlledPcmPlayout(std::shared_ptr<PlaybackControl> control,
@@ -102,7 +106,7 @@ public:
                     replacement = Open(request->factory);
                 }
                 if (stop.stop_requested()) { control_->Complete(std::move(request), AudioUpdateError::Cancelled); return; }
-                (replacement ? replacement.get() : device_.get())->Write(Apply(block, request->selected), stop);
+                Play(replacement ? *replacement : *device_, block, request->selected, stop);
                 if (stop.stop_requested()) { control_->Complete(std::move(request), AudioUpdateError::Cancelled); return; }
                 if (replacement) device_ = std::move(replacement);
                 selected_ = request->selected; factory_ = request->factory;
@@ -133,7 +137,7 @@ public:
             }
         }
         if (device_) {
-            try { device_->Write(Apply(block, selected_), stop); return; }
+            try { Play(*device_, block, selected_, stop); return; }
             catch (...) {
                 if (stop.stop_requested()) return;
                 if (device_->DeviceChanged()) Reroute(); else Fail();

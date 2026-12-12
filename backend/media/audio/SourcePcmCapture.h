@@ -17,8 +17,10 @@ public:
     using Selection = std::function<AudioSelection()>;
     using Factory = std::function<std::unique_ptr<PcmCaptureEndpoint>(AudioSelection)>;
     SourcePcmCapture(Selection selection, Factory factory, std::function<void(bool)> health,
-        std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now)
-        : selection_(std::move(selection)), factory_(std::move(factory)), health_(std::move(health)), now_(std::move(now)) {}
+        std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now,
+        std::function<void(const PcmBlock&)> captured = {})
+        : selection_(std::move(selection)), factory_(std::move(factory)), health_(std::move(health)), now_(std::move(now)),
+          captured_(std::move(captured)) {}
     void Start() override {
         Retire(); retiredDropped_ = 0; selected_.reset();
         retryAt_ = now_(); retryDelay_ = std::chrono::milliseconds(250); silence_.Start();
@@ -65,6 +67,7 @@ public:
                 if (stop.stop_requested()) return false;
                 retryDelay_ = std::chrono::milliseconds(250);
                 health_(true);
+                if (captured_) captured_(block);
                 return !stop.stop_requested();
             }
         } catch (...) {
@@ -88,6 +91,7 @@ private:
     Factory factory_;
     std::function<void(bool)> health_;
     std::function<std::chrono::steady_clock::time_point()> now_;
+    std::function<void(const PcmBlock&)> captured_;
     std::chrono::steady_clock::time_point retryAt_;
     std::chrono::milliseconds retryDelay_{250};
     std::optional<AudioSelection> selected_;

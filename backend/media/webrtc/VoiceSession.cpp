@@ -3,9 +3,12 @@
 #include "PcmAudioDeviceModule.h"
 #include "RoomIceConfiguration.h"
 #include "media/audio/PlaybackControl.h"
+#include "media/audio/RoomEchoReference.h"
 #include "media/audio/SilentPcmCapture.h"
 #include "media/audio/WasapiPcmEndpoint.h"
 #include "api/jsep.h"
+#include "api/audio/builtin_audio_processing_builder.h"
+#include "api/environment/environment_factory.h"
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -28,28 +31,59 @@ class VoiceCapture final : public PcmCaptureEndpoint {
     std::shared_ptr<Gate> gate_;
     std::function<std::unique_ptr<PcmCaptureEndpoint>()> open_;
     std::unique_ptr<PcmCaptureEndpoint> mic_;
+    std::shared_ptr<RoomEchoReference> echo_;
+    webrtc::scoped_refptr<webrtc::AudioProcessing> processor_;
     SilentPcmCapture silence_;
     uint64_t active_ = 0;
 
+    void Close() {
+        echo_->Enable(false);
+        mic_.reset();
+        processor_ = nullptr;
+    }
+    void Open(std::stop_token stop) {
+        webrtc::AudioProcessing::Config config;
+        config.high_pass_filter.enabled = true;
+        config.echo_canceller.enabled = true;
+        config.noise_suppression.enabled = true;
+        processor_ = webrtc::BuiltinAudioProcessingBuilder(config).Build(webrtc::CreateEnvironment());
+        if (!processor_ || processor_->Initialize() != 0) throw std::runtime_error("Voice processing failed");
+        mic_ = open_();
+        if (!mic_) throw std::runtime_error("Missing voice microphone");
+        mic_->Start(stop);
+        echo_->Enable(true);
+    }
+    void Process(PcmBlock& block) {
+        // Feed only the echo analyser with the local speaker mix. The send
+        // signal always originates from the microphone, never from this mix.
+        const webrtc::StreamConfig mono(48000, 1);
+        auto reference = echo_->Take();
+        RoomEchoReference::Mono input;
+        for (size_t i = 0; i < input.size(); ++i) input[i] = int16_t((int(block[2*i]) + block[2*i+1]) / 2);
+        if (processor_->ProcessReverseStream(reference.data(), mono, mono, reference.data()) != 0 ||
+            processor_->set_stream_delay_ms(int(mic_->DelayMs())) != 0 ||
+            processor_->ProcessStream(input.data(), mono, mono, input.data()) != 0)
+            throw std::runtime_error("Voice processing failed");
+        for (size_t i = 0; i < input.size(); ++i) block[2*i] = block[2*i+1] = input[i];
+    }
 public:
-    VoiceCapture(std::shared_ptr<Gate> gate, decltype(open_) open) : gate_(std::move(gate)), open_(std::move(open)) {}
+    VoiceCapture(std::shared_ptr<Gate> gate, decltype(open_) open, std::shared_ptr<RoomEchoReference> echo)
+        : gate_(std::move(gate)), open_(std::move(open)), echo_(std::move(echo)) {}
+    ~VoiceCapture() override { Close(); }
     void Start() override { silence_.Start(); }
     bool Read(PcmBlock& block, std::stop_token stop) override {
         const auto epoch = gate_->epoch.load();
         if (active_ != epoch) {
-            mic_.reset();
+            Close();
             active_ = epoch;
         }
         if (epoch & 1) {
             try {
-                if (!mic_) {
-                    mic_ = open_();
-                    if (!mic_) throw std::runtime_error("Missing voice microphone");
-                    mic_->Start(stop);
-                }
+                if (!mic_) Open(stop);
                 // Consent applies to this endpoint. Drop an in-flight block if
                 // Windows changed the default during activation or capture.
                 if (!mic_->DeviceChanged() && mic_->Read(block, stop) && !mic_->DeviceChanged()) {
+                    Process(block);
                     if (epoch != gate_->epoch) block.fill(0);
                     return !stop.stop_requested();
                 }
@@ -59,7 +93,7 @@ public:
             auto expected = epoch;
             if (gate_->epoch.compare_exchange_strong(expected, epoch + 1))
                 gate_->issue = mic_ && mic_->DeviceChanged() ? MicrophoneIssue::DeviceChanged : MicrophoneIssue::Unavailable;
-            mic_.reset();
+            Close();
         }
         return silence_.Read(block, stop);
     }
@@ -210,15 +244,18 @@ struct VoiceSession::State {
     std::shared_ptr<PlaybackControl> playback;
     bool stopping = false;
 
-    State(Seat id, std::optional<PcmEndpointFactories> synthetic) : self(id), stun(!synthetic) {
+    State(Seat id, std::optional<PcmEndpointFactories> synthetic, std::shared_ptr<RoomEchoReference> echo) : self(id), stun(!synthetic) {
         if (self <= 0 || !thread->Start()) throw std::runtime_error("Voice startup failed");
-        thread->PostTask([this, synthetic = std::move(synthetic)] {
+        if (!echo) echo = std::make_shared<RoomEchoReference>();
+        thread->PostTask([this, synthetic = std::move(synthetic), echo = std::move(echo)] {
             try {
                 auto devices = synthetic ? *synthetic : WasapiVoiceEndpoints();
-                playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, devices.playout);
+                playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, devices.playout, [echo](const PcmBlock& block) {
+                    echo->Push(RoomEchoReference::Source::Voice, block);
+                });
                 devices.playout = [p = playback] { return std::make_unique<ControlledPcmPlayout>(p); };
-                devices.capture = [g = gate, open = devices.capture] {
-                    return std::make_unique<VoiceCapture>(g, open);
+                devices.capture = [g = gate, open = devices.capture, echo] {
+                    return std::make_unique<VoiceCapture>(g, open, echo);
                 };
                 engine = std::make_unique<MediaEngine>(
                     CreatePcmAudioDeviceModule(devices, std::make_shared<PcmAudioDiagnostics>()), nullptr, nullptr);
@@ -276,8 +313,8 @@ struct VoiceSession::State {
     }
 };
 
-VoiceSession::VoiceSession(Seat id, std::optional<PcmEndpointFactories> synthetic)
-    : state_(std::make_unique<State>(id, std::move(synthetic))) {}
+VoiceSession::VoiceSession(Seat id, std::optional<PcmEndpointFactories> synthetic, std::shared_ptr<RoomEchoReference> echo)
+    : state_(std::make_unique<State>(id, std::move(synthetic), std::move(echo))) {}
 VoiceSession::~VoiceSession() = default;
 void VoiceSession::SetMicrophone(bool enabled) {
     auto& epoch = state_->gate->epoch;

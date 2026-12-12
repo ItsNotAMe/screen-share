@@ -5,7 +5,6 @@
 #include "api/audio_codecs/audio_decoder_factory_template.h"
 #include "api/audio_codecs/audio_encoder_factory_template.h"
 #include "api/create_modular_peer_connection_factory.h"
-#include "api/audio/builtin_audio_processing_builder.h"
 #include "api/enable_media.h"
 #include "api/environment/environment_factory.h"
 #include "api/rtc_event_log/rtc_event_log_factory.h"
@@ -32,11 +31,6 @@ MediaEngine::MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
     if (voice_) {
         dependencies.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<webrtc::AudioEncoderOpus>();
         dependencies.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<webrtc::AudioDecoderOpus>();
-        webrtc::AudioProcessing::Config processing;
-        processing.high_pass_filter.enabled = true;
-        processing.echo_canceller.enabled = true;
-        processing.noise_suppression.enabled = true;
-        dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>(processing);
     } else {
         dependencies.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<SharedAudioEncoder>();
         dependencies.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<SharedAudioDecoder>();
@@ -91,7 +85,9 @@ webrtc::scoped_refptr<webrtc::AudioTrackInterface> MediaEngine::CreateAudioTrack
     CheckThread();
     webrtc::AudioOptions options;
     options.auto_gain_control = false;
-    options.echo_cancellation = options.noise_suppression = voice_;
+    // VoiceCapture runs a single processor with both room and stream playback.
+    // The peer factory alone would see only its own voice playout.
+    options.echo_cancellation = options.noise_suppression = false;
     auto source = factory_->CreateAudioSource(options);
     auto track = factory_->CreateAudioTrack("room-audio", source.get());
     if (!track) throw std::runtime_error("Audio track creation failed");

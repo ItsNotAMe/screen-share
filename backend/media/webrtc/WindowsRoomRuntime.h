@@ -16,6 +16,7 @@ struct WindowsRoomRuntimeOptions {
     unsigned playbackVolume = 100;
     bool playbackMuted = false;
     bool excludeLocalPlaybackFromDisplay = false;
+    std::shared_ptr<class RoomEchoReference> echoReference;
     std::function<PlaybackControl::Factory(PlaybackSelection)> playbackForSelection;
     std::optional<PcmEndpointFactories> audioEndpoints;
     // Test/embedding override. Never fall back to physical capture when supplied.

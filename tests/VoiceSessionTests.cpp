@@ -1,4 +1,5 @@
 #include "media/webrtc/VoiceSession.h"
+#include "media/audio/RoomEchoReference.h"
 #include "../tools/webrtc-proof/SyntheticAudio.h"
 #include "rtc_base/ssl_adapter.h"
 #include "rtc_base/win32_socket_init.h"
@@ -30,16 +31,57 @@ public:
         return true;
     }
 };
+// A speaker playing a watched stream reaches the mic 60 ms later at half
+// amplitude. Only the speaker block is available to the echo canceller.
+class EchoMic final : public PcmCaptureEndpoint {
+    TestMic speaker_;
+    std::shared_ptr<RoomEchoReference> reference_;
+    std::shared_ptr<std::atomic_bool> talking_;
+    std::array<PcmBlock, 6> delay_{};
+    size_t index_ = 0;
+    unsigned tick_ = 0;
+    double phase_ = 0;
+public:
+    EchoMic(std::shared_ptr<proof::AudioEvidence> e, std::shared_ptr<RoomEchoReference> reference,
+            std::shared_ptr<std::atomic_bool> talking)
+        : speaker_(e), reference_(std::move(reference)), talking_(std::move(talking)) {}
+    void Start() override { speaker_.Start(); }
+    uint32_t DelayMs() const override { return 0; }
+    bool Read(PcmBlock& block, std::stop_token stop) override {
+        PcmBlock speaker;
+        if (!speaker_.Read(speaker, stop)) return false;
+        reference_->Push(RoomEchoReference::Source::Watched, speaker);
+        for (size_t i = 0; i < block.size(); ++i) block[i] = delay_[index_][i] / 2;
+        if (*talking_) {
+            // Independent local voice mixed into the microphone only.
+            const int t = tick_++ % 23;
+            for (size_t i = 0; i < 480; ++i) {
+                phase_ += (120 + 2 * t) * 6.283185 / 48000;
+                const auto speech = int16_t(8500 * std::sin(t * 3.14159 / 23) * std::sin(phase_));
+                block[2*i] += speech;
+                block[2*i+1] += speech;
+            }
+        }
+        delay_[index_] = speaker;
+        index_ = (index_ + 1) % delay_.size();
+        return true;
+    }
+};
 struct Participant {
     std::shared_ptr<proof::AudioEvidence> audio = std::make_shared<proof::AudioEvidence>();
+    std::shared_ptr<RoomEchoReference> reference = std::make_shared<RoomEchoReference>();
+    std::shared_ptr<std::atomic_bool> talking = std::make_shared<std::atomic_bool>(false);
     VoiceSession voice;
     VoiceSession::Status state;
-    explicit Participant(int id)
-        : voice(id, PcmEndpointFactories{[e = audio] { return std::make_unique<TestMic>(e); },
-                                         [e = audio] { return std::make_unique<proof::MeasuredPlayout>(e); }}) {}
+    explicit Participant(int id, bool echo = false)
+        : voice(id, PcmEndpointFactories{[e = audio, echo, ref = reference, talk = talking]() -> std::unique_ptr<PcmCaptureEndpoint> {
+                                             if (echo) return std::make_unique<EchoMic>(e, ref, talk);
+                                             return std::make_unique<TestMic>(e);
+                                         },
+                                         [e = audio] { return std::make_unique<proof::MeasuredPlayout>(e); }}, reference) {}
 };
 void TestCall() {
-    Participant a(1), b(2), c(3);
+    Participant a(1), b(2), c(3, true);
     std::map<int64_t, Participant*> call{{1, &a}, {2, &b}, {3, &c}};
     a.voice.SetPeers({{2, 100}, {3, 100}});
     b.voice.SetPeers({{1, 100}, {3, 100}});
@@ -100,12 +142,30 @@ void TestCall() {
         return !a.audio->liveCaptures && b.state.peers[1].muted && b.audio->quietStreak >= 12 &&
                c.audio->quietStreak >= 12;
     });
+    c.voice.SetMicrophone(true);
+    wait("echo path active", [&] { return !b.state.peers[3].muted && c.audio->liveCaptures; });
+    const auto start = b.audio->playedBlocks.load();
+    wait("echo filter convergence", [&] { return b.audio->playedBlocks >= start + 450; });
+    auto remoteRms = [&] {
+        const auto played = b.audio->playedBlocks.load();
+        const auto energy = b.audio->renderedEnergy.load();
+        wait("remote echo measurement", [&] { return b.audio->playedBlocks >= played + 100; });
+        return std::sqrt(double(b.audio->renderedEnergy - energy) / (960 * (b.audio->playedBlocks - played)));
+    };
+    const double echo = remoteRms();
+    *c.talking = true;
+    const double speech = remoteRms();
+    std::cout << "Remote RMS: echo " << echo << ", talking over stream " << speech << '\n';
+    if (echo > 500 || speech < 1000) throw std::runtime_error("Stream echo or local speech suppression");
+    c.voice.SetMicrophone(false);
+    wait("echo mic release", [&] { return !c.audio->liveCaptures && b.state.peers[3].muted && a.audio->quietStreak >= 12; });
+    const auto prior = a.audio->audibleBlocks.load();
     b.audio->captureUnavailable = true;
     b.voice.SetMicrophone(true);
     wait("missing microphone", [&] { return b.state.microphoneIssue == VoiceSession::MicrophoneIssue::Unavailable; });
     b.audio->captureUnavailable = false;
     b.voice.SetMicrophone(true);
-    wait("B to A audio", [&] { return a.audio->audibleBlocks >= 5 && !a.state.peers[2].muted; });
+    wait("B to A audio", [&] { return a.audio->audibleBlocks >= prior + 5 && !a.state.peers[2].muted; });
     const auto before = c.audio->audibleBlocks.load();
     a.voice.SetPeers({});
     b.voice.SetPeers({{3, 100}});

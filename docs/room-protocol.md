@@ -43,6 +43,9 @@ room socket. Leaving voice, removal, or replacing the socket retires it.
 The UI requires a fresh join after room reconnection and always starts muted.
 Changing the Windows default microphone during capture mutes voice. Unmute
 or press push-to-talk again to use the new microphone.
+While the mic is open, the local echo canceller uses room voice playback,
+the watched stream after volume and mute, and shared-source audio. These
+references stay on the device and are never mixed into outgoing voice.
 
 For each pair of live seats the lower seat offers a direct audio-only
 WebRTC connection with a negotiated state channel. The room socket routes

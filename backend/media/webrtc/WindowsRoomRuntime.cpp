@@ -5,6 +5,7 @@
 #include "media/audio/WasapiPcmEndpoint.h"
 #include "media/audio/SourcePcmCapture.h"
 #include "media/audio/WindowsApplicationAudioTarget.h"
+#include "media/audio/RoomEchoReference.h"
 #include "media/capture/SwitchableCaptureSource.h"
 #include "MfHardwareSession.h"
 #include "MfVideoEncoderFactory.h"
@@ -77,8 +78,8 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
                 options.audio.deviceId, options.audio.processId};
             ValidateAudioSelection(initial);
             if (options.audioForSelection) native.audioForSelection = options.audioForSelection;
-            else if (!options.audioEndpoints) native.audioForSelection = [capture = native.captureSwitch, state, excludePlayback = options.excludeLocalPlaybackFromDisplay](AudioSelection selection) -> AudioSwitchControl::Factory {
-                if (selection.kind == AudioKind::SharedSource) return [capture, state, excludePlayback] {
+            else if (!options.audioEndpoints) native.audioForSelection = [capture = native.captureSwitch, state, excludePlayback = options.excludeLocalPlaybackFromDisplay, echo = options.echoReference](AudioSelection selection) -> AudioSwitchControl::Factory {
+                if (selection.kind == AudioKind::SharedSource) return [capture, state, excludePlayback, echo] {
                     auto resolve = [capture, window = uint64_t(0), process = DWORD(0),
                                     audio = std::shared_ptr<WindowsApplicationAudioTarget>{}]() mutable -> AudioSelection {
                         const auto selected = capture->Status().selected;
@@ -106,6 +107,8 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
                         return WasapiPcmEndpoints(config).capture();
                     }, [state](bool ready) {
                         if (auto control = state->audioControl.lock()) { if (ready) control->Ready(); else control->Failed(); }
+                    }, std::chrono::steady_clock::now, [echo](const PcmBlock& block) {
+                        if (echo) echo->Push(RoomEchoReference::Source::Shared, block);
                     });
                 };
                 AudioCaptureConfig config;
@@ -123,7 +126,9 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
         if (!identity.host) {
             PlaybackSelection initial{options.playbackDeviceId, options.playbackVolume, options.playbackMuted};
             ValidatePlaybackSelection(initial);
-            native.playback = std::make_shared<PlaybackControl>(initial, endpoints.playout);
+            native.playback = std::make_shared<PlaybackControl>(initial, endpoints.playout, [echo = options.echoReference](const PcmBlock& block) {
+                if (echo) echo->Push(RoomEchoReference::Source::Watched, block);
+            });
             endpoints.playout = [control = native.playback] { return std::make_unique<ControlledPcmPlayout>(control); };
             if (options.playbackForSelection) native.playbackForSelection = options.playbackForSelection;
             else if (!options.audioEndpoints) native.playbackForSelection = [](PlaybackSelection selection) {

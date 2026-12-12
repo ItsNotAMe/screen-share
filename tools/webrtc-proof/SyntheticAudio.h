@@ -14,6 +14,7 @@ namespace proof {
 struct AudioEvidence {
     std::atomic<uint64_t> audibleBlocks{0}, playedBlocks{0}, quietStreak{0};
     std::atomic<int> lastPeak{0};
+    std::atomic<uint64_t> renderedEnergy{0};
     std::atomic<bool> captureUnavailable{false}, outputUnavailable{false};
     std::atomic<bool> holdCaptureActivation{false}, captureActivating{false};
     std::atomic<unsigned> captureStarts{0}, outputStarts{0};
@@ -81,7 +82,14 @@ public:
     }
     void Write(const screenshare::media::PcmBlock& block, std::stop_token) override {
         if (evidence_->outputUnavailable) throw std::runtime_error("Injected output device loss");
-        int peak = 0; for (const auto sample : block) peak = std::max(peak, std::abs(int(sample))); evidence_->lastPeak = peak;
+        int peak = 0;
+        uint64_t energy = 0;
+        for (const auto sample : block) {
+            peak = std::max(peak, std::abs(int(sample)));
+            energy += int(sample) * sample;
+        }
+        evidence_->lastPeak = peak;
+        evidence_->renderedEnergy += energy;
         ++evidence_->playedBlocks;
         if (peak > 100) { ++evidence_->audibleBlocks; evidence_->quietStreak = 0; }
         else ++evidence_->quietStreak;

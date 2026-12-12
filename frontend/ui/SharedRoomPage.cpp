@@ -680,6 +680,7 @@ void SharedRoomPage::RetireViewer(){
 void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QString& stream) {
     auto config = defaults_;
     config.media.excludeLocalPlaybackFromDisplay = publishing;
+    config.media.echoReference = voice_->echoReference();
     config.room.host = publishing; config.room.roomId = stream.toStdString();
     config.room.sharedStream = connection_.Select(owner);
     auto& panel = publishing ? publisher_ : viewer_;

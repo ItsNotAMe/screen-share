@@ -53,18 +53,22 @@ void Transitions() {
     std::vector<uint32_t> renderers, opened;
     std::function<void()> change;
     bool live = true, healthy = false;
+    int16_t echoReference = 0;
     SourcePcmCapture capture([&] {
         if (!live) throw std::runtime_error("Window owner exited");
         return AudioSelection{AudioKind::Process, {}, ApplicationAudioTarget(10, processes, renderers, 50)};
     }, [&](AudioSelection source) {
         Check(source.kind == AudioKind::Process); opened.push_back(source.processId);
         return std::make_unique<MarkedCapture>(source.processId, change);
-    }, [&](bool ready) { healthy = ready; });
+    }, [&](bool ready) { healthy = ready; }, std::chrono::steady_clock::now,
+       [&](const PcmBlock& reference) { echoReference = reference.front(); });
     capture.Start();
     PcmBlock block;
     auto read = [&](int16_t marker) {
+        echoReference = 0;
         Check(capture.Read(block, {}));
         Check(std::all_of(block.begin(), block.end(), [=](auto sample) { return sample == marker; }));
+        Check(echoReference == marker); // Never use a retired or unsafe source as an echo reference.
     };
     read(10); // Sharing begins before playback, with the same window throughout.
     renderers = {30}; read(30); Check(healthy && opened.back() == 30);

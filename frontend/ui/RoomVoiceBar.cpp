@@ -237,7 +237,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
             if (loopback_)
                 devices = PcmEndpointFactories{[] { return std::make_unique<SilentPcmCapture>(); },
                                                [] { return std::make_unique<DiscardPcmPlayout>(); }};
-            session_ = std::make_unique<Session>(seat, devices);
+            session_ = std::make_unique<Session>(seat, devices, echo_);
             poll_.start(80);
             rebuild = true;
         } catch (...) {

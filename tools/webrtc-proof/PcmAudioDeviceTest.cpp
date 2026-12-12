@@ -1,5 +1,6 @@
 #include "media/webrtc/PcmAudioDeviceModule.h"
 #include "media/audio/WasapiPcmEndpoint.h"
+#include "media/audio/RoomEchoReference.h"
 #include "media/audio/DefaultAudioDeviceNotification.h"
 #include "SyntheticAudio.h"
 #include "AudioProcessingTest.h"
@@ -467,18 +468,32 @@ void Playback() {
     using namespace screenshare::media;
     auto evidence = std::make_shared<PlaybackEvidence>();
     PlaybackControl::Factory good = [evidence] { return std::make_unique<Output>(evidence); };
-    auto control = std::make_shared<PlaybackControl>(PlaybackSelection{}, good);
+    RoomEchoReference echo;
+    using Source = RoomEchoReference::Source;
+    auto control = std::make_shared<PlaybackControl>(PlaybackSelection{}, good,
+        [&](const PcmBlock& block) { echo.Push(Source::Watched, block); });
     Require(control->Submit({}, good).get().error == AudioUpdateError::Unavailable, "Inactive playback accepted");
     {
         ControlledPcmPlayout output(control); output.Start(); PcmBlock block; block.fill(2000);
+        echo.Push(Source::Voice, block);
+        echo.Enable(true);
+        Require(echo.Take()[0] == 0, "Inactive playback retained for voice");
         auto gain = control->Submit({L"", 25, false}, good);
         Require(control->Submit({}, good).get().error == AudioUpdateError::Busy, "Playback queue unbounded");
         output.Write(block, {});
         Require(gain.get().error == AudioUpdateError::None && evidence->sample == 500 && evidence->created == 1, "Volume changed endpoint or applied incorrectly");
+        echo.Push(Source::Voice, block);
+        echo.Push(Source::Shared, block);
+        Require(echo.Take()[0] == 4500 && echo.Take()[0] == 0, "Missing or duplicated speaker reference");
         auto muted = control->Submit({L"", 25, true}, good); output.Write(block, {});
         Require(muted.get().error == AudioUpdateError::None && evidence->sample == 0 && evidence->created == 1, "Mute did not preserve endpoint");
+        Require(echo.Take()[0] == 0, "Muted stream leaked into the speaker reference");
         auto replacement = control->Submit({L"next", 50, false}, good); output.Write(block, {});
         Require(replacement.get().error == AudioUpdateError::None && evidence->sample == 1000 && evidence->live == 1, "Output handover failed");
+        Require(echo.Take()[0] == 1000, "Replacement device lost the speaker reference");
+        echo.Push(Source::Shared, block);
+        echo.Enable(false);
+        Require(echo.Take()[0] == 0, "Mute retained a speaker reference");
         auto failed = control->Submit({L"bad", 100, false}, [evidence] { return std::make_unique<Output>(evidence, true); });
         output.Write(block, {});
         Require(failed.get().error == AudioUpdateError::Failed && evidence->sample == 1000 && control->Status().revision == 4 && evidence->live == 1, "Output rollback failed");

@@ -1,5 +1,6 @@
 #pragma once
 #include "media/webrtc/VoiceSession.h"
+#include "media/audio/RoomEchoReference.h"
 #include "room/qt/SharedRoomConnection.h"
 #include <QWidget>
 #include <QTimer>
@@ -21,6 +22,7 @@ public:
     void sync(const Connection::Roster&, const QHash<QString, QString>& names);
     void disconnectVoice();
     bool active() const { return requested_; }
+    const auto& echoReference() const { return echo_; }
     QString indicator(qint64 seat) const;
     std::function<void()> indicatorsChanged;
     std::function<bool()> canJoin;
@@ -41,6 +43,7 @@ private:
     Session::Volumes volumes_;
     Session::Status status_;
     std::unique_ptr<Session> session_;
+    std::shared_ptr<screenshare::media::RoomEchoReference> echo_ = std::make_shared<screenshare::media::RoomEchoReference>();
     QTimer poll_, deadline_;
     QPushButton *join_, *levels_, *mic_, *leave_;
     RoomInputMenu* menu_;

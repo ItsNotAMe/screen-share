@@ -24,7 +24,8 @@ public:
         std::map<Seat, Peer> peers;
         std::map<Seat, std::string> outgoing;
     };
-    explicit VoiceSession(Seat self, std::optional<PcmEndpointFactories> synthetic = {});
+    explicit VoiceSession(Seat self, std::optional<PcmEndpointFactories> synthetic = {},
+                          std::shared_ptr<class RoomEchoReference> echo = {});
     ~VoiceSession();
     void SetMicrophone(bool enabled);
     void SetPeers(Volumes);
