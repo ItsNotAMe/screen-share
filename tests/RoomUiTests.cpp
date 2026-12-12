@@ -1220,6 +1220,18 @@ void NormalHomeScenario(const QUrl& origin) {
         QApplication::sendEvent(settingsPage, &emptyClick);
         Check(host.window().focusWidget() == nullptr);
         snapshot(QString("settings-%1").arg(size.width()));
+        settingsPage->findChild<QPushButton*>("preferencesSharing")->click();
+        auto* fps = settingsPage->findChild<QComboBox*>("profileFps");
+        auto* include = settingsPage->findChild<QCheckBox*>("profileAudio");
+        Check(fps->isVisible() && include->isVisible());
+        const auto index = fps->currentIndex();
+        fps->setCurrentIndex(fps->findData(60));
+        Check(RoomProfile(hostFile).streamPreferences().fps == 60);
+        fps->setCurrentIndex(index);
+        include->click(); Check(!RoomProfile(hostFile).includeAudio());
+        snapshot(QString("sharing-defaults-%1").arg(size.width()));
+        include->click(); Check(RoomProfile(hostFile).includeAudio());
+        settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
         if (!previews.isEmpty()) {
             auto* volume = settingsPage->findChild<QSpinBox*>("profileVolume");
             volume->setFocus(); volume->selectAll();
@@ -1733,7 +1745,7 @@ void BrowserScenario(const QUrl& origin) {
     initialVolume->setValue(76);
     Check(RoomProfile(viewerFile).playback().volume == 76);
     initialVolume->setValue(100);
-    auto* initialMute = profileDialog->findChild<QCheckBox*>();
+    auto* initialMute = profileDialog->findChild<QCheckBox*>("profileMuted");
     initialMute->setChecked(true); Check(RoomProfile(viewerFile).playback().muted);
     initialMute->setChecked(false);
     auto* initialDecoder = profileDialog->findChild<QComboBox*>("profileDecoder");
@@ -1776,7 +1788,8 @@ void BrowserScenario(const QUrl& origin) {
         const auto before=frames;
         Wait([&]{return frames>before+10;});
         Check(stack->currentWidget()==preferences && preferences->isVisible());
-        Check(preferences->findChild<QTabWidget*>()->currentIndex()==(QString(button)=="TitleSettings"?1:0));
+        Check(preferences->findChild<QStackedWidget*>("PreferencePages")->currentIndex()==0);
+        Check(preferences->findChild<QLineEdit*>("profileNickname")->isVisible());
         preferences->findChild<QPushButton*>("preferencesBack")->click();
         Check(stack->currentWidget()==viewerWindow && viewerWindow->isVisible());
     }

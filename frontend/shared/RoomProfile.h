@@ -17,6 +17,8 @@ public:
     struct Playback { int volume = 100; bool muted = false; };
     Playback playback() const;
     bool savePlayback(Playback);
+    bool includeAudio() const { return settings_->value("sharing/includeAudio", true).toBool(); }
+    bool saveIncludeAudio(bool include) { return saveValue("sharing/includeAudio", include); }
     bool showVoice() const;
     bool saveShowVoice(bool);
     QRect playerGeometry() const;

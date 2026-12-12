@@ -584,7 +584,7 @@ void SharedRoomPage::ChooseSource(bool replacing) {
     const auto current=owner?owner->session().status().capture.selected:media::CaptureSelection{};
     const bool different=owner && owner->session().status().stream.capture.state!=media::HostMediaState::SourceUnavailable;
     const bool audioOn=owner ? owner->session().status().audio.selected.kind!=media::AudioKind::None :
-        defaults_.media.audio.source!=AudioCaptureSource::None;
+        (profile_ ? profile_->includeAudio() : defaults_.media.audio.source!=AudioCaptureSource::None);
     auto* picker=new SourcePickerDialog(current,enumerate_,this,replacing?"Edit your share":"Share screen",
         replacing?"Save changes":"Share",different,audioOn);
     picker->setAttribute(Qt::WA_DeleteOnClose);
@@ -679,6 +679,10 @@ void SharedRoomPage::RetireViewer(){
 }
 void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QString& stream) {
     auto config = defaults_;
+    if (profile_) {
+        if (publishing) config.media.preferences = profile_->streamPreferences();
+        else config.media.preferHardwareDecoding = profile_->decoder() != "software";
+    }
     config.media.excludeLocalPlaybackFromDisplay = publishing;
     config.media.echoReference = voice_->echoReference();
     config.room.host = publishing; config.room.roomId = stream.toStdString();

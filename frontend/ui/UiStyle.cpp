@@ -335,9 +335,9 @@ QLabel#PeerName { font-size: 12pt; font-weight: 600; }
 QLabel#PeerAvatar { background: #16675c; border-radius: 20px; color: #edf5f2; font-size: 15pt; }
 QPushButton#confirmSourceSelection { background: #126c61; color: #ffffff; }
 QScrollArea#SessionControlsScroll { background: #121a17; border: 0; }
-QSlider#sessionVolume::groove:horizontal, QSlider#voiceVolume::groove:horizontal { height: 4px; background: #40534a; border-radius: 2px; }
-QSlider#sessionVolume::sub-page:horizontal, QSlider#voiceVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
-QSlider#sessionVolume::handle:horizontal, QSlider#voiceVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
+QSlider#sessionVolume::groove:horizontal, QSlider#defaultVolumeSlider::groove:horizontal, QSlider#voiceVolume::groove:horizontal { height: 4px; background: #40534a; border-radius: 2px; }
+QSlider#sessionVolume::sub-page:horizontal, QSlider#defaultVolumeSlider::sub-page:horizontal, QSlider#voiceVolume::sub-page:horizontal { background: #38d8c8; border-radius: 2px; }
+QSlider#sessionVolume::handle:horizontal, QSlider#defaultVolumeSlider::handle:horizontal, QSlider#voiceVolume::handle:horizontal { background: #38d8c8; width: 14px; margin: -5px 0; border-radius: 7px; }
 QWidget#roomVoice QPushButton { padding: 0; color: #83e8db; border: 1px solid #395f52; background: #1a3029; border-radius: 8px; }
 QWidget#roomVoice QPushButton#voiceLevels { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 QWidget#roomVoice QPushButton#voiceMic { border-left: 0; border-radius: 0; background: #252e2b; color: #f3c3b9; }
@@ -683,12 +683,22 @@ QPushButton#HomeSecondary:hover {
     border: 1px solid #4a5b58;
     background: #2c3331;
 }
-QTabWidget#PreferencesTabs::pane { border: 1px solid #293631; border-radius: 14px; background: #121a17; top: 8px; }
-QTabWidget#PreferencesTabs QTabBar::tab { border: 1px solid #293631; border-radius: 16px; margin-right: 8px; margin-bottom: 12px; padding: 8px 22px; }
-QTabWidget#PreferencesTabs QTabBar::tab:selected { background: #38d8c8; color: #08251f; border-color: #38d8c8; }
-QTabWidget#PreferencesTabs QTabBar::tab:hover { background: #29463c; border-color: #60786f; }
-QTabWidget#PreferencesTabs QTabBar::tab:selected:hover { background: #65e3d6; color: #08251f; }
-QPushButton#preferencesBack { border-radius: 20px; padding: 0; }
+QScrollArea#PreferenceScroll, QWidget#PreferenceBody { background: transparent; border: 0; }
+QWidget#PreferenceGroup { background: #252c29; border: 1px solid #394640; border-radius: 9px; }
+QFrame#PreferenceDivider { background: #36423e; border: 0; }
+QLabel#PreferenceNote { color: #b5c6bf; }
+QWidget#ProfilePreferences QPushButton[preferenceNav="true"] {
+    text-align: left; padding: 0 12px; background: transparent; border: 1px solid transparent; border-radius: 6px;
+}
+QWidget#ProfilePreferences QPushButton[preferenceNav="true"]:hover { background: #31443c; }
+QWidget#ProfilePreferences QPushButton[preferenceNav="true"]:checked {
+    background: #25433b; border-color: #3a675a; color: #83e8db;
+}
+QWidget#ProfilePreferences QPushButton[preferenceNav="true"][showKeyboardFocus="true"]:focus { border-color: #83e8db; }
+QWidget#ProfilePreferences QPushButton#preferencesBack { padding: 0; border-radius: 6px; }
+QSpinBox#profileVolume { padding: 6px 4px; }
+QSpinBox#profileVolume::up-button, QSpinBox#profileVolume::down-button { width: 0; }
+QWidget#ProfilePreferences QCheckBox[roomSwitch="true"] { padding: 0; spacing: 0; }
 QPushButton#HomeGhost {
     background: transparent;
     color: #9faaa6;

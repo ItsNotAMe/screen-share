@@ -38,6 +38,16 @@ Full rooms show **Full**; a reconnecting host or unavailable directory shows
 **Wait…**. Hover over the disabled action for the reason. The action returns to
 **Join** automatically when the room list confirms that joining is available.
 
+## App settings
+
+Open **Settings** in the title bar. **General** includes your nickname, voice chat
+visibility and playback defaults. Selecting your nickname opens the same page
+with the name selected for editing. Changes save automatically on this PC.
+
+**Sharing** sets the preset, resolution, frame rate, bitrate limit and initial
+audio checkbox for the next screen you share in a shared room. You can override
+audio in the source picker. To adjust a running stream, use the bottom room gear.
+
 ## Command line
 
 The CLI creates and joins single-host v2 rooms. Use the Windows UI to choose a

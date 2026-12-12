@@ -1,4 +1,5 @@
 #include "ui/RoomBrowserWindow.h"
+#include "ui/AppPreferences.h"
 #include "ui/SharedRoomPage.h"
 #include <QNetworkReply>
 #include <QJsonDocument>
@@ -295,27 +296,9 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     connect(preset_, &QComboBox::currentIndexChanged, presets, [presets](int index) { if(auto* button = presets->findChild<QButtonGroup*>()->button(index)) button->setChecked(true); });
     streamBody->addWidget(optionField("Streaming preset", presets));
     resolution_ = new QComboBox; resolution_->setObjectName("createResolution");
-    resolution_->addItem("Auto", "auto"); resolution_->addItem("Native source size", "native");
-    for (const auto& size : {QSize(1280,720), QSize(1920,1080), QSize(2560,1440), QSize(3840,2160)})
-        resolution_->addItem(QString("%1 × %2").arg(size.width()).arg(size.height()), size);
-    if (preferences.resolution == media::ResolutionMode::Native) resolution_->setCurrentIndex(1);
-    if (preferences.resolution == media::ResolutionMode::Fixed) {
-        const QSize size(preferences.width, preferences.height);
-        int index = resolution_->findData(size);
-        if (index < 0) { resolution_->addItem(QString("%1 × %2").arg(size.width()).arg(size.height()), size); index = resolution_->count()-1; }
-        resolution_->setCurrentIndex(index);
-    }
-    fps_ = new QComboBox; fps_->setObjectName("createFps"); fps_->addItem("Auto", 0);
-    for(int value : {30,60,90,120,144,240}) fps_->addItem(QString("%1 FPS").arg(value), value);
-    int frameIndex = fps_->findData(preferences.fpsMode == media::SettingMode::Auto ? 0 : preferences.fps);
-    if(frameIndex < 0) { fps_->addItem(QString("%1 FPS").arg(preferences.fps), preferences.fps); frameIndex = fps_->count()-1; }
-    fps_->setCurrentIndex(frameIndex);
-    bitrate_ = new QComboBox; bitrate_->setObjectName("createBitrate"); bitrate_->addItem("Auto", 0);
-    for(int value : {2,4,8,12,20,40,80}) bitrate_->addItem(QString("%1 Mbps limit").arg(value), value*1000000);
-    const int rate = preferences.bitrateLimitBps.value_or(0);
-    int rateIndex = bitrate_->findData(rate);
-    if(rateIndex < 0) { bitrate_->addItem(QString("%1 Mbps limit").arg(rate/1000000.0), rate); rateIndex = bitrate_->count()-1; }
-    bitrate_->setCurrentIndex(rateIndex);
+    fps_ = new QComboBox; fps_->setObjectName("createFps");
+    bitrate_ = new QComboBox; bitrate_->setObjectName("createBitrate");
+    StreamFields{preset_, resolution_, fps_, bitrate_}.populate(preferences);
     audio_ = new QComboBox; audio_->addItems({"Shared source audio", "Microphone", "No shared audio", "System audio"});
     audio_->setToolTip("Window sharing captures the selected app's audio, including its child processes. Display sharing captures system audio.");
     auto* quality = new QGridLayout; quality->setSpacing(12);
@@ -404,96 +387,41 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
     if (closing_) return;
     if (!owner) owner = window();
     if (auto* existing = owner->findChild<QWidget*>("ProfilePreferences")) {
-        existing->findChild<QTabWidget*>()->setCurrentIndex(playback ? 1 : 0); return;
+        static_cast<AppPreferences*>(existing)->openGeneral(!playback);
+        return;
     }
-    auto* dialog = new QWidget(owner); dialog->setObjectName("ProfilePreferences");
+    auto* dialog = new AppPreferences(owner, profile_);
     auto* stack = owner->findChild<QStackedWidget*>("AppPageStack");
     QPointer<QWidget> previous = stack ? stack->currentWidget() : nullptr;
     QPointer<QWidget> previousFocus = QApplication::focusWidget();
     const bool keptDirectory = keepDirectoryOnHide;
     if (stack) keepDirectoryOnHide = true;
-    auto finish = [this, stack, dialog, previous, previousFocus, keptDirectory] {
+    dialog->back = [this, stack, dialog, previous, previousFocus, keptDirectory] {
         keepDirectoryOnHide = keptDirectory;
         if (stack) {
             if (stack->currentWidget() == dialog && previous) stack->setCurrentWidget(previous);
             stack->removeWidget(dialog);
         }
-        dialog->hide(); dialog->deleteLater();
+        dialog->setObjectName({});
+        dialog->hide();
+        dialog->deleteLater();
         if (previousFocus && previousFocus->isVisible()) previousFocus->setFocus();
     };
-    auto* layout = new QVBoxLayout(dialog); UiSpacing::applyPage(layout);
-    auto* headingRow = new QHBoxLayout;
-    auto* backButton = new QPushButton; backButton->setObjectName("preferencesBack");
-    backButton->setIcon(QIcon(":/screenshare/ui/icons/chevron-left.svg")); backButton->setIconSize(QSize(22,22));
-    backButton->setFixedSize(40,40); backButton->setToolTip("Back"); backButton->setAccessibleName("Back to previous page");
-    headingRow->addWidget(backButton, 0, Qt::AlignVCenter);
-    connect(backButton, &QPushButton::clicked, dialog, finish);
-    auto* heading = new QLabel("Settings"); heading->setObjectName("PageHeading"); headingRow->addWidget(heading); headingRow->addStretch(); layout->addLayout(headingRow);
-    auto* tabs = new QTabWidget; tabs->setObjectName("PreferencesTabs"); layout->addWidget(tabs);
-    auto* profilePage = new QWidget; auto* profileForm = new QFormLayout(profilePage);
-    profileForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    profileForm->setContentsMargins(UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset); profileForm->setVerticalSpacing(UiSpacing::SectionGap);
-    auto* nickname = new QLineEdit(profile_.nickname()); nickname->setObjectName("profileNickname"); nickname->setMaxLength(32);
-    profileForm->addRow("Nickname", nickname);
-    auto* nicknameError = new QLabel; nicknameError->setObjectName("profileError"); nicknameError->setWordWrap(true);
-    profileForm->addRow(nicknameError);
-    tabs->addTab(profilePage, "Profile");
-    auto* playbackPage = new QWidget; auto* playbackForm = new QFormLayout(playbackPage);
-    playbackForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    playbackForm->setContentsMargins(UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset); playbackForm->setVerticalSpacing(UiSpacing::SectionGap);
-    auto* playbackHeading = new QLabel("Playback defaults"); playbackHeading->setObjectName("SectionHeading"); playbackForm->addRow(playbackHeading);
-    auto* decoder = new QComboBox; decoder->addItem("Automatic", "auto"); decoder->addItem("Software compatibility", "software");
-    styleComboPopup(decoder);
-    decoder->setCurrentIndex(decoder->findData(profile_.decoder())); decoder->setObjectName("profileDecoder");
-    playbackForm->addRow("Video decoding", decoder);
-    auto* volume = new QSpinBox; volume->setRange(0,100); volume->setSuffix(" %"); volume->setValue(profile_.playback().volume); volume->setObjectName("profileVolume");
-    playbackForm->addRow("Initial volume", volume);
-    auto* muted = new QCheckBox("Start muted"); muted->setChecked(profile_.playback().muted); playbackForm->addRow(muted);
-    auto* voice = new QCheckBox("Show voice chat in rooms");
-    voice->setObjectName("profileShowVoice");
-    voice->setChecked(profile_.showVoice());
-    voice->setToolTip("Voice is always opt-in. Turning this off also leaves your current voice chat.");
-    playbackForm->addRow("Voice chat",voice);
-    tabs->addTab(playbackPage, "Playback");
-    alignOptionRows(profileForm); alignOptionRows(playbackForm);
-    tabs->setCurrentIndex(playback ? 1 : 0);
-    layout->addStretch();
-    auto* error = new QLabel; error->setTextFormat(Qt::PlainText); error->setWordWrap(true); error->setObjectName("playbackError"); layout->addWidget(error);
-    connect(nickname, &QLineEdit::textChanged, dialog, [this, nickname, nicknameError] {
-        if (!RoomProfile::normalizeNickname(nickname->text())) { nicknameError->setText("Use 1–32 characters without control characters."); return; }
-        if (!profile_.saveNickname(nickname->text())) { nicknameError->setText("Could not save nickname. Check your settings folder is writable."); return; }
-        nicknameError->clear();
-        if(active_) {
-            active_->profileNicknameResult=[label=QPointer<QLabel>(nicknameError)](const QString& message){if(label)label->setText(message);};
-            active_->setProfileNickname(*RoomProfile::normalizeNickname(nickname->text()));
+    dialog->nicknameChanged = [this](const QString& name, QLabel* warning) {
+        if (active_) {
+            active_->profileNicknameResult = [label = QPointer<QLabel>(warning)](const QString& message) {
+                if (label) { label->setText(message); label->setVisible(!message.isEmpty()); }
+            };
+            active_->setProfileNickname(name);
         }
-        if (shared_) shared_->setNickname(*RoomProfile::normalizeNickname(nickname->text()));
+        if (shared_) shared_->setNickname(name);
         if (profileChanged) profileChanged();
-    });
-    connect(decoder, &QComboBox::currentIndexChanged, dialog, [this, decoder, error] {
-        if (!profile_.saveDecoder(decoder->currentData().toString())) { error->setText("Could not save video decoding preference."); return; }
-        error->clear();
-    });
-    auto savePlayback = [this, volume, muted, error] {
-        if (!profile_.savePlayback({volume->value(), muted->isChecked()})) error->setText("Could not save playback preferences.");
-        else error->clear();
     };
-    connect(volume, &QSpinBox::valueChanged, dialog, savePlayback);
-    connect(voice,&QCheckBox::toggled,dialog,[this,voice,error](bool show) {
-        if (!profile_.saveShowVoice(show)) {
-            error->setText("Could not save the voice preference.");
-            const QSignalBlocker guard(voice);
-            voice->setChecked(!show);
-            return;
-        }
-        if (shared_) shared_->setVoiceVisible(show);
-        error->clear();
-    });
-    connect(muted, &QCheckBox::toggled, dialog, savePlayback);
+    dialog->voiceChanged = [this](bool show) { if (shared_) shared_->setVoiceVisible(show); };
     if (stack) {
         stack->addWidget(dialog); stack->setCurrentWidget(dialog); dialog->show();
     } else dialog->show();
-    if (!playback) nickname->setFocus();
+    dialog->openGeneral(!playback);
 }
 void RoomBrowserWindow::RefreshSources() {
     const auto previous = source_->currentData();
@@ -647,18 +575,8 @@ void RoomBrowserWindow::Launch(bool host) {
     try {
         auto config = ParseRoomSessionConfig(input, loopback_);
         config.media.preferences = profile_.streamPreferences();
-        if (host) {
-            auto& p = config.media.preferences;
-            p.preset = media::StreamPreset(preset_->currentIndex());
-            p.resolution = resolution_->currentIndex() == 0 ? media::ResolutionMode::Auto :
-                resolution_->currentIndex() == 1 ? media::ResolutionMode::Native : media::ResolutionMode::Fixed;
-            if (p.resolution == media::ResolutionMode::Fixed) { const auto size = resolution_->currentData().toSize(); p.width = size.width(); p.height = size.height(); }
-            p.fpsMode = fps_->currentData().toInt() ? media::SettingMode::Manual : media::SettingMode::Auto;
-            if (p.fpsMode == media::SettingMode::Manual) p.fps = fps_->currentData().toInt();
-            const int rate = bitrate_->currentData().toInt();
-            p.bitrateMode = rate ? media::SettingMode::Manual : media::SettingMode::Auto;
-            p.bitrateLimitBps = rate ? std::optional<int>(rate) : std::nullopt;
-            media::ValidateStreamPreferences(p);
+        if (host && !sharedRoom) {
+            StreamFields{preset_, resolution_, fps_, bitrate_}.apply(config.media.preferences);
         }
         const auto playback = profile_.playback();
         config.media.playbackVolume = playback.volume; config.media.playbackMuted = playback.muted;

@@ -1,0 +1,36 @@
+#pragma once
+#include "shared/RoomProfile.h"
+#include <QWidget>
+#include <functional>
+
+class QComboBox;
+class QLineEdit;
+class QLabel;
+class QVBoxLayout;
+class QStackedWidget;
+
+// The classic create form and the app-wide sharing defaults use the same values.
+struct StreamFields {
+    QComboBox *preset, *resolution, *fps, *bitrate;
+    void populate(const screenshare::media::StreamPreferences&) const;
+    void apply(screenshare::media::StreamPreferences&) const;
+};
+
+class AppPreferences final : public QWidget {
+  public:
+    AppPreferences(QWidget* owner, RoomProfile&);
+    void openGeneral(bool editName);
+    std::function<void()> back;
+    std::function<void(const QString&, QLabel*)> nicknameChanged;
+    std::function<void(bool)> voiceChanged;
+
+  private:
+    QVBoxLayout* page(const QString& title, const QString& icon);
+    void general(RoomProfile&);
+    void sharing(RoomProfile&);
+    void showError(const QString&);
+    QLineEdit* nickname_;
+    QStackedWidget* pages_;
+    QVBoxLayout* navigation_;
+    QLabel* error_;
+};
