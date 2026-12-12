@@ -324,6 +324,12 @@ QDialog[homeDialog="true"] { background: rgba(0,0,0,136); }
 QDialog[homeDialog="true"] QWidget#SessionPopupPanel { background: #252c2a; border: 1px solid #485751; border-radius: 12px; }
 QDialog[homeDialog="true"] QWidget#FormCard { background: transparent; border: none; }
 QDialog[homeDialog="true"] QLabel#SectionHeading { font-size: 17pt; font-weight: 600; }
+QLineEdit#roomInvite:focus { border-color: #64c5b5; }
+QPushButton#pasteInvite { background: transparent; color: #83e8db; border: 1px solid transparent; padding: 0; border-radius: 5px; }
+QPushButton#pasteInvite:hover { background: #243d36; }
+QPushButton#pasteInvite:pressed { background: #2a5149; }
+QPushButton#pasteInvite[showKeyboardFocus="true"]:focus { border-color: #64c5b5; }
+QPushButton#pasteInvite:disabled { color: #879d95; }
 QPushButton[homeClose="true"] { padding: 0; background: transparent; border: 1px solid transparent; }
 QPushButton[homeClose="true"]:hover, QPushButton[homeClose="true"][showKeyboardFocus="true"]:focus { background: #35473f; border-color: #526960; }
 QTabWidget#SessionDetailsTabs::pane { border: 0; border-top: 1px solid #293631; }

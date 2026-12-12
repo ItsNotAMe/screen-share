@@ -258,14 +258,31 @@ public:
         invite->setAccessibleName("Invite link or room ID");
         invite->setPlaceholderText("Invite link or room ID");
         invite->setMaxLength(512);
-        invite->addAction(entryIcon("link"), QLineEdit::LeadingPosition);
         row->addWidget(invite,1);
-        paste = new QPushButton(entryIcon("paste"),"Paste");
+        auto* inlineActions = new QHBoxLayout(invite);
+        inlineActions->setContentsMargins(11,0,5,0);
+        auto* link = new QLabel;
+        link->setPixmap(entryIcon("link").pixmap(16,16));
+        link->setAttribute(Qt::WA_TransparentForMouseEvents);
+        inlineActions->addWidget(link);
+        inlineActions->addStretch();
+        paste = new QPushButton(entryIcon("paste","#83e8db"),"Paste");
         paste->setObjectName("pasteInvite");
-        row->addWidget(paste);
+        paste->setAccessibleName("Paste invite from clipboard");
+        paste->setCursor(Qt::PointingHandCursor);
+        paste->setFixedSize(74,30);
+        inlineActions->addWidget(paste);
+        // Leave both decorations clear even as a long invite scrolls under the caret.
+        invite->setTextMargins(25,0,paste->width()+3,0);
         connect(paste,&QPushButton::clicked,this,[this] {
-            invite->setText(QApplication::clipboard()->text().trimmed());
+            const auto text = QApplication::clipboard()->text().trimmed();
             invite->setFocus();
+            if (text.isEmpty()) {
+                feedback->setText("No invite text on the clipboard.");
+                return;
+            }
+            invite->setText(text);
+            invite->selectAll();
         });
         password = new QLineEdit;
         password->setEchoMode(QLineEdit::Password);
@@ -277,7 +294,7 @@ public:
         row->addWidget(password,1);
         password->hide();
         body->addLayout(row);
-        if (listed) { invite->hide(); paste->hide(); }
+        if (listed) invite->hide();
         auto* actions = new QHBoxLayout;
         feedback = new QLabel;
         feedback->setObjectName("browserError");
@@ -295,7 +312,6 @@ public:
             connect(field,&QLineEdit::textChanged,this,[this]{feedback->clear();});
         }
         for (auto* button : {paste,join}) button->setAutoDefault(false);
-        paste->setFixedHeight(40);
         setPanelSize({465,listed ? 154 : 200});
     }
     void reveal() {
@@ -311,7 +327,6 @@ public:
         title->setText("Room password");
         setAccessibleName(title->text());
         invite->hide();
-        paste->hide();
         password->clear();
         password->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
         password->show();
