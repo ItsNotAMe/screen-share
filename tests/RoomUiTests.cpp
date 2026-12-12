@@ -4657,7 +4657,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         }
         Check(retry.elapsed()>=19000 && caseyVideo->session().frameStatistics().received>beforeRetry+5);
         button(*alice,"voiceMic")->click();
-        Wait([&]{return hasVoiceStatus(*casey,"Mic on");});
+        // Alice's synthetic mic can already be transmitting speech by the
+        // first status refresh after reconnection. Casey must stay muted.
+        Wait([&]{return hasVoiceStatus(*casey,"Mic on") || hasVoiceStatus(*casey,"Speaking");});
+        Check(button(*casey,"voiceMic")->text()=="Muted");
         Check(gainFor(*alice,"Casey")->value()==0 && gainFor(*casey,"Alice")->value()==175);
         metrics["voiceRetry"]=true;
         button(*casey,"leaveVoice")->click();
