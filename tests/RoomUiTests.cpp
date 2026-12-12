@@ -4374,7 +4374,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto* mixer=casey->window().findChild<QMenu*>("voiceMixer");
         button(*casey,"voiceLevels")->click();Wait([&]{return mixer->isVisible();});
         auto gains=mixer->findChildren<QSlider*>("voiceVolume");
-        Check(gains.size()==2);gains.front()->setValue(28);
+        Check(gains.size()==2 && gains.front()->minimum()==0 && gains.front()->maximum()==200);
+        Check(gains.front()->value()==100 && gains.back()->value()==100);
+        gains.front()->setValue(200);
+        Check(gains.front()->value()==200);
+        bool fullGain=false;
+        for(auto* label:gains.front()->parentWidget()->findChildren<QLabel*>())
+            if(label->isVisible() && label->text()=="200%" && label->fontMetrics().horizontalAdvance(label->text())<=label->width())fullGain=true;
+        Check(fullGain);
         Check(gains.back()->value()==100 && mixer->isVisible());
         auto* push=mixer->findChild<QCheckBox*>("voicePushToTalk");push->click();
         if(!previews.isEmpty())Check(mixer->grab().save(QDir(previews).filePath("voice-mixer.png")));
@@ -4506,7 +4513,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         button(*casey,"joinVoice")->click();
         Wait([&]{return gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
         gainFor(*alice,"Casey")->setValue(0);
-        gainFor(*casey,"Alice")->setValue(36);
+        gainFor(*casey,"Alice")->setValue(175);
         button(*casey,"voiceMic")->click();
         Check(button(*casey,"voiceMic")->text()=="Mic on");
     }
@@ -4525,7 +4532,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{return gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
         Check(button(*casey,"voiceMic")->text()=="Muted");
         Check(gainFor(*alice,"Casey")->value()==0);
-        Check(gainFor(*casey,"Alice")->value()==36);
+        Check(gainFor(*casey,"Alice")->value()==175);
         auto hasVoiceStatus=[](RoomApplication& app,const QString& status) {
             for (auto* label:app.window().findChildren<QLabel*>("memberVoice"))
                 if(label->accessibleName()==status)return true;
@@ -4541,7 +4548,7 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(retry.elapsed()>=19000 && caseyVideo->session().frameStatistics().received>beforeRetry+5);
         button(*alice,"voiceMic")->click();
         Wait([&]{return hasVoiceStatus(*casey,"Mic on");});
-        Check(gainFor(*alice,"Casey")->value()==0 && gainFor(*casey,"Alice")->value()==36);
+        Check(gainFor(*alice,"Casey")->value()==0 && gainFor(*casey,"Alice")->value()==175);
         metrics["voiceRetry"]=true;
         button(*casey,"leaveVoice")->click();
         button(*alice,"leaveVoice")->click();

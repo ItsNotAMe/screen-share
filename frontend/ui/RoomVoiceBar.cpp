@@ -330,7 +330,7 @@ void RoomVoiceBar::updateMixer(const QHash<qint64, QString>& members) {
         auto* slider = new QSlider(Qt::Horizontal);
         slider->setObjectName("voiceVolume");
         slider->setAccessibleName(names_[seat] + " voice volume");
-        slider->setRange(0, 100);
+        slider->setRange(0, Session::MaxVolume);
         slider->setFixedSize(112, 26);
         slider->setValue(gain);
         auto* amount = new QLabel(QString::number(gain) + "%");

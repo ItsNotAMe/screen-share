@@ -132,6 +132,22 @@ void TestCall() {
         throw std::runtime_error("Voice gain or capture isolation");
     c.voice.SetPeers({{1, 100}, {2, 100}});
     wait("C volume restore", [&] { return c.audio->audibleBlocks >= 3; });
+    // B and C hear the same non-clipping signal from A. Measure five full
+    // 32-block speech cycles after the gain change reaches the audio mixer.
+    c.voice.SetPeers({{1, 200}, {2, 100}});
+    const auto warmup = c.audio->playedBlocks.load();
+    wait("voice boost applied", [&] { return c.audio->playedBlocks >= warmup + 20; });
+    const auto startB = b.audio->renderedEnergy.load(), startC = c.audio->renderedEnergy.load();
+    const auto blocksB = b.audio->playedBlocks.load(), blocksC = c.audio->playedBlocks.load();
+    wait("voice boost measurement", [&] {
+        return b.audio->playedBlocks >= blocksB + 160 && c.audio->playedBlocks >= blocksC + 160;
+    });
+    const auto rmsB = std::sqrt(double(b.audio->renderedEnergy - startB) / (960 * (b.audio->playedBlocks - blocksB)));
+    const auto rmsC = std::sqrt(double(c.audio->renderedEnergy - startC) / (960 * (c.audio->playedBlocks - blocksC)));
+    std::cout << "Voice RMS: 100% " << rmsB << ", 200% " << rmsC << '\n';
+    if (rmsB < 100 || rmsC < 1.8 * rmsB || rmsC > 2.2 * rmsB)
+        throw std::runtime_error("Per-listener voice gain");
+    c.voice.SetPeers({{1, 100}, {2, 100}});
     // Rebuild only A-B during live audio. Delay the old offer until the new
     // exchange and repeat the restart notification to exercise both guards.
     if (oldOffer.empty()) throw std::runtime_error("No initial voice exchange");

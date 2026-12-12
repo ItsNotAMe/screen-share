@@ -379,7 +379,7 @@ void VoiceSession::SetPeers(Volumes volumes) {
     if (volumes.size() >= VoiceCapacity) throw std::invalid_argument("Voice capacity exceeded");
     for (auto& [seat, volume] : volumes) {
         if (seat <= 0 || seat == state_->self) throw std::invalid_argument("Invalid voice seat");
-        volume = std::clamp(volume, 0, 100);
+        volume = std::clamp(volume, 0, MaxVolume);
     }
     std::lock_guard lock(state_->mutex);
     std::erase_if(state_->rounds, [&](const auto& item) { return !volumes.contains(item.first); });

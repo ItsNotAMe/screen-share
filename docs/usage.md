@@ -220,8 +220,9 @@ You always start muted. Click **Muted** to use your default Windows
 microphone, then **Mic on** to mute and close it. The people list highlights
 the person speaking.
 
-Open **Voice** to adjust each person's volume independently of stream volume.
-Zero silences that person for you. For push to talk, check **Push to talk**,
+Open **Voice** to adjust each person's volume from 0% to 200% without changing
+stream volume. Start at 100%, raise a quiet voice above 100%, or set it to 0%
+to mute that person for yourself. For push to talk, check **Push to talk**,
 then hold the mic button or hold Space while that button has focus. Releasing
 the button or moving focus away mutes you. This shortcut is local to the
 button so it doesn't intercept keys in a shared game.

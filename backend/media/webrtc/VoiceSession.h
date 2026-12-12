@@ -12,6 +12,7 @@ inline constexpr int VoiceCapacity = 8;
 class VoiceSession final {
 public:
     using Seat = int64_t;
+    static constexpr int MaxVolume = 200; // Per listener, 100 is unity gain.
     using Volumes = std::map<Seat, int>;
     enum class MicrophoneIssue { None, Unavailable, DeviceChanged };
     struct Peer {
