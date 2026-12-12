@@ -183,7 +183,11 @@ bool extractPackage(const fs::path& packagePath, const fs::path& extractDir)
     command.reserve(powerShellPath.size() + 128);
     command += L'\"';
     command += powerShellPath;
-    command += L"\" -NoProfile -Command \"Expand-Archive -LiteralPath ";
+    // Launching the app from PowerShell 7 can leave its incompatible modules
+    // ahead of the Windows PowerShell archive module in the inherited path.
+    command += L"\" -NoProfile -NonInteractive -Command \""
+               L"$env:PSModulePath = $PSHOME + '\\Modules'; $ErrorActionPreference = 'Stop'; "
+               L"Expand-Archive -LiteralPath ";
     command += powershellLiteral(packagePath);
     command += L" -DestinationPath ";
     command += powershellLiteral(extractDir);
