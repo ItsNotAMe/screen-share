@@ -35,6 +35,7 @@ bool RoomProfile::showVoice() const { return settings_->value("voice/visible",tr
 bool RoomProfile::saveShowVoice(bool show) { return saveValue("voice/visible",show); }
 namespace {
 QString deviceSetting(RoomProfile::Device device) {
+    if (device == RoomProfile::Device::VoiceOutput) return "audio/voiceOutputHash";
     return device == RoomProfile::Device::Microphone ? "audio/microphoneHash" : "audio/outputHash";
 }
 }

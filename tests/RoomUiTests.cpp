@@ -426,7 +426,9 @@ AudioDevices::List TestAudioDevices(RoomProfile::Device role) {
     using Source = screenshare::AudioCaptureSource;
     if (role == RoomProfile::Device::Microphone)
         return {{Source::Microphone,L"mic-id",L"USB microphone"}, {Source::Microphone,L"mic-id-2",L"USB microphone"}};
-    return {{Source::SystemOutput,L"headset-id",L"Headphones (USB Audio)"}, {Source::SystemOutput,L"speaker-id",L"Desktop speakers"}};
+    const bool chat = role == RoomProfile::Device::VoiceOutput;
+    return {{Source::SystemOutput,L"headset-id",L"SteelSeries Sonar - Gaming",!chat},
+            {Source::SystemOutput,L"speaker-id",L"SteelSeries Sonar - Chat",chat}};
 }
 void SelectAudioDevice(QWidget* owner, const char* name, int index) {
     auto* field = owner->findChild<QComboBox*>(name);
@@ -1316,10 +1318,15 @@ void NormalHomeScenario(const QUrl& origin) {
         auto* audioTab = settingsPage->findChild<QPushButton*>("preferencesAudio");
         audioTab->click();
         SelectAudioDevice(settingsPage,"profileMicrophone",2);
+        auto* voiceOutput = settingsPage->findChild<QComboBox*>("profileVoiceOutput");
+        Check(voiceOutput && voiceOutput->currentText().endsWith("Sonar - Chat"));
+        Check(settingsPage->findChild<QComboBox*>("profileOutput")->currentText().endsWith("Sonar - Gaming"));
+        SelectAudioDevice(settingsPage,"profileVoiceOutput",2);
         SelectAudioDevice(settingsPage,"profileOutput",1);
         using Device = RoomProfile::Device;
         Check(RoomProfile(hostFile).deviceKey(Device::Microphone)==AudioDevices::key(L"mic-id-2"));
         Check(RoomProfile(hostFile).deviceKey(Device::Output)==AudioDevices::key(L"headset-id"));
+        Check(RoomProfile(hostFile).deviceKey(Device::VoiceOutput)==AudioDevices::key(L"speaker-id"));
         QFile savedProfile(hostFile);
         Check(savedProfile.open(QIODevice::ReadOnly));
         const auto bytes=savedProfile.readAll(); savedProfile.close();
@@ -1330,14 +1337,19 @@ void NormalHomeScenario(const QUrl& origin) {
         audioTab->click();
         auto* input=settingsPage->findChild<QComboBox*>("profileMicrophone");
         Check(input->currentText().contains("unavailable") && !input->currentData().isValid());
+        Check(voiceOutput->currentText().contains("communications") && !voiceOutput->currentData().isValid());
         Check(RoomProfile(hostFile).deviceKey(Device::Microphone)==AudioDevices::key(L"mic-id-2"));
         attached=true;
         settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
         audioTab->click();
         Check(input->currentIndex()==2 && settingsPage->findChild<QComboBox*>("profileOutput")->currentIndex()==1);
+        Check(voiceOutput->currentIndex()==2);
         Check(input->itemText(1)!=input->itemText(2));
         SelectAudioDevice(settingsPage,"profileMicrophone",0);
         SelectAudioDevice(settingsPage,"profileOutput",0);
+        Check(RoomProfile(hostFile).deviceKey(Device::VoiceOutput)==AudioDevices::key(L"speaker-id"));
+        SelectAudioDevice(settingsPage,"profileVoiceOutput",0);
+        Check(RoomProfile(hostFile).deviceKey(Device::VoiceOutput).isEmpty());
         Check(RoomProfile(hostFile).deviceKey(Device::Microphone).isEmpty() && RoomProfile(hostFile).deviceKey(Device::Output).isEmpty());
         auto* focusedVolume = settingsPage->findChild<QSpinBox*>("profileVolume");
         focusedVolume->setFocus();
@@ -4416,11 +4428,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(joined->text()=="Mic on");
         SelectAudioDevice(&casey->window(),"profileOutput",1);
         Wait([&]{return watched->session().status().playback.selected.deviceId==L"headset-id";});
+        SelectAudioDevice(&casey->window(),"profileVoiceOutput",2);
+        Check(watched->session().status().playback.selected.deviceId==L"headset-id");
         Check(joined->text()=="Mic on");
         SelectAudioDevice(&casey->window(),"profileMicrophone",1);
         Check(joined->text()=="Muted");
         SelectAudioDevice(&casey->window(),"profileOutput",0);
         Wait([&]{return watched->session().status().playback.selected.deviceId.empty();});
+        Check(casey->window().findChild<QComboBox*>("profileVoiceOutput")->currentIndex()==2);
+        SelectAudioDevice(&casey->window(),"profileVoiceOutput",0);
         button(*casey,"preferencesBack")->click();
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         Check(media(*casey,false)==watched && joined->text()=="Muted");

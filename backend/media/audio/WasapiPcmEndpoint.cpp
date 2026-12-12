@@ -102,7 +102,7 @@ private:
 
 class Playout final : public PcmPlayoutEndpoint {
 public:
-    explicit Playout(std::wstring device) : deviceId_(std::move(device)) {}
+    explicit Playout(std::wstring device, ERole role = eConsole) : deviceId_(std::move(device)), role_(role) {}
     ~Playout() override {
         if (notificationsRegistered_) enumerator_->UnregisterEndpointNotificationCallback(notifications_.Get());
         notifications_.Reset(); enumerator_.Reset();
@@ -115,7 +115,7 @@ public:
         Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); com_ = true;
         Check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_)));
         if (deviceId_.empty()) {
-            notifications_ = Microsoft::WRL::Make<DefaultAudioDeviceNotification>();
+            notifications_ = Microsoft::WRL::Make<DefaultAudioDeviceNotification>(eRender, role_);
             if (!notifications_) throw std::runtime_error("Audio notification allocation failed");
             Check(enumerator_->RegisterEndpointNotificationCallback(notifications_.Get()));
             notificationsRegistered_ = true;
@@ -124,7 +124,7 @@ public:
             routeRevision_ = notifications_->revision();
         }
         Microsoft::WRL::ComPtr<IMMDevice> device;
-        if (deviceId_.empty()) Check(enumerator_->GetDefaultAudioEndpoint(eRender, eConsole, &device));
+        if (deviceId_.empty()) Check(enumerator_->GetDefaultAudioEndpoint(eRender, role_, &device));
         else Check(enumerator_->GetDevice(deviceId_.c_str(), &device));
         Check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client_.GetAddressOf())));
         WAVEFORMATEX format{};
@@ -178,6 +178,7 @@ public:
     bool DeviceChanged() const override { return notifications_ && notifications_->revision() != routeRevision_; }
 private:
     std::wstring deviceId_;
+    const ERole role_;
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator_;
     Microsoft::WRL::ComPtr<DefaultAudioDeviceNotification> notifications_;
     bool notificationsRegistered_ = false;
@@ -208,6 +209,6 @@ PcmEndpointFactories WasapiVoiceEndpoints(std::wstring microphone, std::wstring 
                 config.deviceId = microphone;
                 return std::make_unique<Capture>(config);
             },
-            [output] { return std::make_unique<Playout>(output); }};
+            [output] { return std::make_unique<Playout>(output, eCommunications); }};
 }
 }

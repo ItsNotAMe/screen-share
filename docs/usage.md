@@ -220,6 +220,12 @@ You always start muted. Click **Muted** to use your default Windows
 microphone, then **Mic on** to mute and close it. The people list highlights
 the person speaking.
 
+In **Settings → Audio**, **Voice output** follows the Windows default
+communications device. **Stream output** follows the regular playback device.
+You can change either during a call. For SteelSeries ChatMix, choose **Chat**
+for voice and **Game** (or **Sonar - Gaming**) for streams. The ChatMix dial
+then balances the two. A previous output selection applies to streams only.
+
 Open **Voice** to adjust each person's volume from 0% to 200% without changing
 stream volume. Start at 100%, raise a quiet voice above 100%, or set it to 0%
 to mute that person for yourself. For push to talk, check **Push to talk**,

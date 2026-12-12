@@ -24,6 +24,7 @@ public:
     void setVoiceVisible(bool);
     void setInputDevice(const QByteArray& key);
     void setOutputDevice(const QString& id, const QString& name);
+    void setVoiceOutputDevice(const QString& id);
     void setNickname(const QString& name) { connection_.Rename(name); }
     std::function<void()> admitted;
     std::function<void(Error, const QString&)> finished;

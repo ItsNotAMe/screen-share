@@ -283,15 +283,17 @@ void AppPreferences::audio(RoomProfile& profile) {
     const auto addDevice = [&](QVBoxLayout* rows, Device role) {
         auto* combo = new DeviceNameCombo;
         const bool input = role == Device::Microphone;
-        combo->setObjectName(input ? "profileMicrophone" : "profileOutput");
+        const bool chatOutput = role == Device::VoiceOutput;
+        combo->setObjectName(input ? "profileMicrophone" : chatOutput ? "profileVoiceOutput" : "profileOutput");
         combo->setFixedWidth(270);
         styleComboPopup(combo);
-        row(rows, input ? "Microphone" : "Output device", combo);
-        combo->refresh = [this, &profile, role, combo, input] {
+        row(rows, input ? "Microphone" : chatOutput ? "Voice output" : "Stream output", combo);
+        combo->refresh = [this, &profile, role, combo, input, chatOutput] {
             const QSignalBlocker block(combo);
             const auto saved = profile.deviceKey(role);
             combo->clear();
-            combo->addItem("Windows default", QString());
+            const QString system = chatOutput ? "Default communications" : "Windows default";
+            combo->addItem(system, QString());
             int selected = 0;
             bool failed = false;
             try {
@@ -300,7 +302,7 @@ void AppPreferences::audio(RoomProfile& profile) {
                     auto name = QString::fromStdWString(device.name);
                     const int number = ++duplicates[name];
                     if (number > 1) name += QString(" (%1)").arg(number);
-                    if (device.isDefault) combo->setItemText(0,"Windows default · " + name);
+                    if (device.isDefault) combo->setItemText(0,system + " · " + name);
                     combo->addItem(name, QString::fromStdWString(device.id));
                     if (AudioDevices::key(device.id) == saved) selected = combo->count() - 1;
                 }
@@ -310,7 +312,7 @@ void AppPreferences::audio(RoomProfile& profile) {
             if (failed || (!selected && !saved.isEmpty())) {
                 if (!saved.isEmpty()) selected = combo->count();
                 combo->addItem(failed ? "Device list unavailable" :
-                               input ? "Saved mic unavailable" : "Unavailable · Windows default");
+                               input ? "Saved mic unavailable" : "Unavailable · " + system);
                 auto* model = qobject_cast<QStandardItemModel*>(combo->model());
                 if (model) model->item(combo->count()-1)->setEnabled(false);
             }
@@ -329,7 +331,8 @@ void AppPreferences::audio(RoomProfile& profile) {
             }
             showError({});
             if (input && changed && inputChanged) inputChanged(key);
-            if (!input && outputChanged) outputChanged(id,combo->currentText());
+            if (role == Device::VoiceOutput && voiceOutputChanged) voiceOutputChanged(id);
+            if (role == Device::Output && outputChanged) outputChanged(id,combo->currentText());
         });
     };
     heading(body, "Voice chat", "Changing microphones mutes you until you unmute.");
@@ -347,8 +350,9 @@ void AppPreferences::audio(RoomProfile& profile) {
         showError({});
     });
     addDevice(chat, Device::Microphone);
+    addDevice(chat, Device::VoiceOutput);
     body->addSpacing(2);
-    heading(body, "Playback", "The output device is used for voice chat and shared screens.");
+    heading(body, "Playback", "For ChatMix, choose Chat for voice and Game for streams.");
     auto* playback = group(body);
     addDevice(playback, Device::Output);
     auto* volumeRow = new QWidget;

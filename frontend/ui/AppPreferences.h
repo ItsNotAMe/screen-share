@@ -28,6 +28,7 @@ class AppPreferences final : public QWidget {
     AudioDevices::Provider listDevices = AudioDevices::enumerate;
     std::function<void(const QByteArray&)> inputChanged;
     std::function<void(const QString&, const QString&)> outputChanged;
+    std::function<void(const QString&)> voiceOutputChanged;
 
   private:
     QVBoxLayout* page(const QString& title, const QString& icon);

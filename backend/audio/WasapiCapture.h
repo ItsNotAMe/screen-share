@@ -78,7 +78,7 @@ public:
     WasapiCapture(const WasapiCapture&) = delete;
     WasapiCapture& operator=(const WasapiCapture&) = delete;
 
-    static std::vector<AudioDeviceInfo> EnumerateDevices(AudioCaptureSource source);
+    static std::vector<AudioDeviceInfo> EnumerateDevices(AudioCaptureSource source, ERole role = eConsole);
 
     void Start(const AudioCaptureConfig& config, std::stop_token stop = {});
     void Stop();

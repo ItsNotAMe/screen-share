@@ -330,7 +330,6 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     requestRow->addWidget(allowRequest_);requestRow->addWidget(denyRequest_);header->addWidget(requestBar_);requestBar_->hide();
     voice_=new RoomVoiceBar(connection_,loopback_,!profile_ || profile_->showVoice());
     if (profile_) voice_->setInputDevice(profile_->deviceKey(RoomProfile::Device::Microphone));
-    voice_->setOutputDevice(defaults_.media.playbackDeviceId);
     header->addWidget(voice_,0,Qt::AlignVCenter);
     voice_->indicatorsChanged=[this]{RefreshVoiceIndicators();};
     voice_->canJoin=[this]{
@@ -488,9 +487,9 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 }
 void SharedRoomPage::setVoiceVisible(bool show) { voice_->setPreference(show); }
 void SharedRoomPage::setInputDevice(const QByteArray& key) { voice_->setInputDevice(key); }
+void SharedRoomPage::setVoiceOutputDevice(const QString& id) { voice_->setOutputDevice(id.toStdWString()); }
 void SharedRoomPage::setOutputDevice(const QString& id, const QString& name) {
     defaults_.media.playbackDeviceId = id.toStdWString();
-    voice_->setOutputDevice(defaults_.media.playbackDeviceId);
     if (viewer_) viewer_->setOutputDevice(id,name);
 }
 void SharedRoomPage::shortcut(GlobalShortcuts::Action action, bool pressed) {

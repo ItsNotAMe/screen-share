@@ -368,6 +368,13 @@ void AutomaticPlaybackRecovery() {
     notifications->OnDefaultDeviceChanged(eRender, eConsole, nullptr);
     notifications->OnDefaultDeviceChanged(eRender, eConsole, L"new-output");
     Require(notifications->revision() == 2, "Default output loss/arrival was ignored");
+    auto chat = Microsoft::WRL::Make<DefaultAudioDeviceNotification>(eRender, eCommunications);
+    chat->OnDefaultDeviceChanged(eRender, eConsole, L"game");
+    chat->OnDefaultDeviceChanged(eCapture, eCommunications, L"microphone");
+    Require(chat->revision() == 0, "Game or microphone change interrupted chat");
+    chat->OnDefaultDeviceChanged(eRender, eCommunications, nullptr);
+    chat->OnDefaultDeviceChanged(eRender, eCommunications, L"chat");
+    Require(chat->revision() == 2, "Chat output loss/arrival was ignored");
 
     auto now = std::chrono::steady_clock::time_point{};
     auto evidence = std::make_shared<PlaybackEvidence>(); evidence->unavailable = true;

@@ -16,7 +16,9 @@ inline QByteArray key(const std::wstring& id) {
 }
 inline List enumerate(Device role) {
     using Source = screenshare::AudioCaptureSource;
-    return screenshare::WasapiCapture::EnumerateDevices(role == Device::Microphone ? Source::Microphone : Source::SystemOutput);
+    return screenshare::WasapiCapture::EnumerateDevices(
+        role == Device::Microphone ? Source::Microphone : Source::SystemOutput,
+        role == Device::VoiceOutput ? eCommunications : eConsole);
 }
 inline std::optional<std::wstring> resolve(Device role, const QByteArray& hash, const Provider& list = enumerate) {
     if (hash.isEmpty()) return std::wstring{};

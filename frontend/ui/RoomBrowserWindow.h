@@ -54,7 +54,7 @@ private:
     void SetJoinState(JoinState);
     void CancelJoin(bool returnHome = false);
     void Launch(bool host);
-    void LaunchShared(RoomSessionConfig, const QString& outputNotice);
+    void LaunchShared(RoomSessionConfig, QString outputNotice);
     void Refresh(const screenshare::room::qt::RoomDirectory::Status&);
     void RefreshSources();
     void UpdateEntryLayout();

@@ -448,7 +448,7 @@ void WasapiCapture::UninitializeCom()
     }
 }
 
-std::vector<AudioDeviceInfo> WasapiCapture::EnumerateDevices(AudioCaptureSource source)
+std::vector<AudioDeviceInfo> WasapiCapture::EnumerateDevices(AudioCaptureSource source, ERole role)
 {
     if (source == AudioCaptureSource::None) return {};
     ScopedComInitialization com;
@@ -457,7 +457,7 @@ std::vector<AudioDeviceInfo> WasapiCapture::EnumerateDevices(AudioCaptureSource 
 
     std::wstring defaultId;
     Microsoft::WRL::ComPtr<IMMDevice> defaultDevice;
-    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(flow, eConsole, &defaultDevice)) && defaultDevice) {
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(flow, role, &defaultDevice)) && defaultDevice) {
         defaultId = DeviceId(defaultDevice.Get());
     }
 

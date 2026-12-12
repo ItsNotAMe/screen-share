@@ -622,6 +622,7 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
     dialog->voiceChanged = [this](bool show) { if (shared_) shared_->setVoiceVisible(show); };
     dialog->listDevices = listDevices;
     dialog->inputChanged = [this](const QByteArray& key) { if (shared_) shared_->setInputDevice(key); };
+    dialog->voiceOutputChanged = [this](const QString& id) { if (shared_) shared_->setVoiceOutputDevice(id); };
     dialog->outputChanged = [this](const QString& id, const QString& name) {
         if (shared_) shared_->setOutputDevice(id,name);
         if (active_) active_->setOutputDevice(id,name);
@@ -970,10 +971,16 @@ void RoomBrowserWindow::Launch(bool host) {
         }
     } catch (...) { SetJoinState(JoinState::Idle);SetError("Invalid room or capture settings."); }
 }
-void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, const QString& outputNotice) {
+void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, QString outputNotice) {
     const bool creating = config.room.host;
     const bool suppliedPassword = !config.room.password.empty();
     shared_ = std::make_unique<SharedRoomPage>(std::move(config),factory_,loopback_,enumerateSources_,&profile_);
+    const auto role = RoomProfile::Device::VoiceOutput;
+    const auto voice = AudioDevices::resolve(role, profile_.deviceKey(role), listDevices);
+    if (voice) shared_->setVoiceOutputDevice(QString::fromStdWString(*voice));
+    else outputNotice = outputNotice.isEmpty()
+        ? "Saved voice output unavailable. Using the communications default."
+        : "Saved outputs unavailable. Using Windows defaults.";
     if (!creating) SetJoinState(JoinState::Joining);
     auto present = [this] {
         if (presentPage) presentPage(shared_.get()); else { shared_->show(); hide(); }
