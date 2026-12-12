@@ -40,7 +40,7 @@ Full rooms show **Full**; a reconnecting host or unavailable directory shows
 
 ## App settings
 
-Open **Settings** in the title bar. Selecting your nickname opens **General**
+Open **Settings** in the title bar. Selecting the profile icon opens **General**
 with the name selected for editing. **Audio** includes voice chat visibility,
 the microphone, voice and stream outputs, and playback defaults. Changes
 save automatically on this PC.

@@ -77,9 +77,9 @@ try {
         -ZipPath build/release/ScreenShare-release-windows-x64.zip `
         -InstallerPath "build/release/ScreenShare-Setup-$version-windows-x64.exe" `
         -OutputPath $manifest -Notes @(
-            'Create a room or join by invite directly from Home. Search public rooms by room or host name.',
-            'Choose audio devices and save sharing defaults in the redesigned Settings.',
-            'Set global shortcuts for voice, stream audio, picture-in-picture and screen sharing.'
+            'Hear your mic live and adjust noise suppression in Settings > Audio. Room voice pauses during the test.',
+            'Choose separate voice and stream outputs, see your own speaking ring and adjust each person up to 200%.',
+            'Get future updates from the title bar. Install with one click or schedule an update for when you leave the room.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
