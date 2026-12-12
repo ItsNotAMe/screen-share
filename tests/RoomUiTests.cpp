@@ -667,6 +667,23 @@ void DirectoryAvailabilityScenario() {
                 Check(application.window().grab().save(QDir(output).filePath(QString("directory-availability-%1-%2.png").arg(home ? "home" : "join").arg(width))));
             }
         }
+        if (home) {
+            QVector<HomeActiveRoom> sample;
+            for (int count : {1, 12}) {
+                while (sample.size() < count) {
+                    const int n = sample.size();
+                    sample.push_back({QString::number(n), n ? QString("Game night %1").arg(n) : QString("My room"),
+                                      n % 4 + 1, n % 3 == 2, 0, true, n % 2 ? "Sam" : "Alex", 5});
+                }
+                application.home()->setPushedRooms(sample, {}, true);
+                QCoreApplication::processEvents();
+                const auto visibleRows = page->findChildren<QFrame*>("HomeRoomRow");
+                Check(visibleRows.size() == count);
+                Check(visibleRows.front()->findChild<QPushButton*>("HomeTinyButton")->isEnabled());
+                if (const auto output = qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS"); !output.isEmpty())
+                    Check(application.window().grab().save(QDir(output).filePath(QString("home-rooms-%1.png").arg(count))));
+            }
+        }
     }
     application.window().close();
     Wait([&] { return !application.window().isVisible(); });

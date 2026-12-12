@@ -612,31 +612,32 @@ QFrame#HomePanel {
     border: 0;
 }
 QLabel#HomeEmptyState { color: #d2dfda; font-size: 12pt; font-weight: 600; }
-QLabel#HomeRoomCount { background: #303b37; color: #b4c9c0; border-radius: 11px; padding: 0 8px; }
-QFrame#HomeRoomList { background: #242b29; border: 1px solid #3a4742; border-radius: 12px; }
+QLabel#HomeRoomCount { background: #20302b; color: #bdd5cc; border-radius: 11px; padding: 0 8px; }
+QFrame#HomeRoomList { background: #141b19; border: 1px solid #2b3834; border-radius: 12px; }
 QScrollArea#HomeRoomScroll, QScrollArea#HomeRoomScroll > QWidget, QScrollArea#HomeRoomScroll > QWidget > QWidget {
     background: transparent; border: none;
 }
-QFrame#HomeRoomRow { background: transparent; border-bottom: 1px solid #34403c; }
-QFrame#HomeRoomRow:hover { background: #283330; }
+QFrame#HomeRoomRow { background: transparent; border-bottom: 1px solid #25312d; }
+QFrame#HomeRoomRow:hover { background: #1a2824; }
 QLabel#HomeInfoPrimary { color: #f4fbf9; font-size: 10.5pt; font-weight: 600; }
 QLabel#HomeInfoSecondary, QLabel#HomeHostNickname { color: #a4b7af; font-size: 9.5pt; }
 QLabel#HomeViewerCount, QLabel#HomePublicStatus { color: #b7c8c1; }
 QLabel#HomeLockedStatus { color: #e7c68a; }
 QPushButton#HomePrimary, QPushButton#HomeSecondary {
     border-radius: 13px; padding: 0;
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #29302f,stop:1 #2a3634);
-    border: 1px solid #414e49;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #18211e,stop:1 #1b2a26);
+    border: 1px solid #33443e;
 }
 QPushButton#HomePrimary {
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1b413a,stop:1 #1d4a43);
-    border-color: #35786e;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #12332d,stop:1 #15423a);
+    border-color: #2d665c;
 }
 QPushButton#HomePrimary:hover, QPushButton#HomeSecondary:hover,
 QPushButton#HomePrimary[showKeyboardFocus="true"]:focus, QPushButton#HomeSecondary[showKeyboardFocus="true"]:focus {
     border-color: #6edbca;
 }
-QPushButton#HomePrimary:pressed, QPushButton#HomeSecondary:pressed { background: #204d43; }
+QPushButton#HomePrimary:pressed { background: #1b4b41; }
+QPushButton#HomeSecondary:pressed { background: #21362f; }
 QLabel#HomeActionTitlePrimary, QLabel#HomeActionTitle { color: #eff5f3; font-size: 14pt; font-weight: 600; }
 QLabel#HomeActionDetailPrimary, QLabel#HomeActionDetail { color: #bfceca; font-size: 10pt; }
 QScrollArea#PreferenceScroll, QWidget#PreferenceBody { background: transparent; border: 0; }
@@ -686,12 +687,15 @@ QPushButton#clearRoomSearch {
     padding: 7px 10px;
     font-weight: 720;
 }
-QPushButton#HomeTinyButton { background: #2d3935; border-color: #41504a; font-weight: 500; padding: 0; }
-QPushButton#HomeTinyButton:hover,
+QPushButton#HomeTinyButton { background: #20332e; color: #d5f4ea; border-color: #34554b; font-weight: 500; padding: 0; }
+QPushButton#HomeTinyButton:hover, QPushButton#HomeTinyButton[showKeyboardFocus="true"]:focus {
+    background: #22483e; border-color: #62b6a6;
+}
+QPushButton#HomeTinyButton:pressed { background: #193b33; }
 QPushButton#clearRoomSearch:hover {
     background: #203331;
 }
-QPushButton#HomeTinyButton:disabled,
+QPushButton#HomeTinyButton:disabled { background: #1a2421; color: #9bada6; border-color: #26332f; }
 QPushButton#clearRoomSearch:disabled {
     color: #a3b5af;
     border: 1px solid #2d3c3a;
