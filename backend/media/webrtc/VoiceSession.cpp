@@ -16,12 +16,13 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using Seat = VoiceSession::Seat;
+using MicrophoneIssue = VoiceSession::MicrophoneIssue;
 
 // Odd epochs allow recording. Recheck after each blocking read, so even a
 // mute/unmute within a single packet cannot forward audio from before mute.
 struct Gate {
     std::atomic<uint64_t> epoch{0};
-    std::atomic<bool> failed{false};
+    std::atomic<MicrophoneIssue> issue{MicrophoneIssue::None};
 };
 class VoiceCapture final : public PcmCaptureEndpoint {
     std::shared_ptr<Gate> gate_;
@@ -46,7 +47,9 @@ public:
                     if (!mic_) throw std::runtime_error("Missing voice microphone");
                     mic_->Start(stop);
                 }
-                if (mic_->Read(block, stop)) {
+                // Consent applies to this endpoint. Drop an in-flight block if
+                // Windows changed the default during activation or capture.
+                if (!mic_->DeviceChanged() && mic_->Read(block, stop) && !mic_->DeviceChanged()) {
                     if (epoch != gate_->epoch) block.fill(0);
                     return !stop.stop_requested();
                 }
@@ -54,7 +57,8 @@ public:
             } catch (...) {
             }
             auto expected = epoch;
-            if (gate_->epoch.compare_exchange_strong(expected, epoch + 1)) gate_->failed = true;
+            if (gate_->epoch.compare_exchange_strong(expected, epoch + 1))
+                gate_->issue = mic_ && mic_->DeviceChanged() ? MicrophoneIssue::DeviceChanged : MicrophoneIssue::Unavailable;
             mic_.reset();
         }
         return silence_.Read(block, stop);
@@ -210,9 +214,7 @@ struct VoiceSession::State {
         if (self <= 0 || !thread->Start()) throw std::runtime_error("Voice startup failed");
         thread->PostTask([this, synthetic = std::move(synthetic)] {
             try {
-                AudioCaptureConfig config;
-                config.source = AudioCaptureSource::Microphone;
-                auto devices = synthetic ? *synthetic : WasapiPcmEndpoints(config);
+                auto devices = synthetic ? *synthetic : WasapiVoiceEndpoints();
                 playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, devices.playout);
                 devices.playout = [p = playback] { return std::make_unique<ControlledPcmPlayout>(p); };
                 devices.capture = [g = gate, open = devices.capture] {
@@ -308,7 +310,7 @@ VoiceSession::Status VoiceSession::Poll() {
     std::lock_guard lock(state_->mutex);
     auto result = state_->latest;
     state_->latest.outgoing.clear();
-    result.microphoneFailed = state_->gate->failed.exchange(false);
+    result.microphoneIssue = state_->gate->issue.exchange(MicrophoneIssue::None);
     return result;
 }
 } // namespace screenshare::media

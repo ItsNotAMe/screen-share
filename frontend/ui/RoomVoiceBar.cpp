@@ -324,9 +324,13 @@ void RoomVoiceBar::poll() {
         Toast::show(window(), "Voice stopped. Try joining again.");
         return;
     }
-    if (next.microphoneFailed) {
+    if (next.microphoneIssue != Session::MicrophoneIssue::None) {
         microphone(false);
-        Toast::show(window(), "Microphone unavailable. Check your Windows microphone settings.");
+        if (next.microphoneIssue == Session::MicrophoneIssue::DeviceChanged)
+            Toast::show(window(), push_->isChecked() ? "Microphone changed. Release and hold again to talk."
+                                                     : "Microphone changed. Unmute to use the new microphone.");
+        else
+            Toast::show(window(), "Microphone unavailable. Check your Windows microphone settings.");
     }
     if (next.playbackFailed && !status_.playbackFailed) Toast::show(window(), "Voice output unavailable. Retrying…");
     for (auto& [to, sdp] : next.outgoing)

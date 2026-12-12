@@ -13,12 +13,14 @@ class VoiceSession final {
 public:
     using Seat = int64_t;
     using Volumes = std::map<Seat, int>;
+    enum class MicrophoneIssue { None, Unavailable, DeviceChanged };
     struct Peer {
         bool connected = false, failed = false, muted = true, speaking = false;
         bool operator==(const Peer&) const = default;
     };
     struct Status {
-        bool failed = false, microphoneFailed = false, playbackFailed = false;
+        bool failed = false, playbackFailed = false;
+        MicrophoneIssue microphoneIssue = MicrophoneIssue::None;
         std::map<Seat, Peer> peers;
         std::map<Seat, std::string> outgoing;
     };

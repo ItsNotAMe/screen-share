@@ -119,6 +119,7 @@ inline void Run() {
     Check(dynamic_cast<RoutedPcmCapture*>(WasapiPcmEndpoints(config).capture().get())!=nullptr);
     config.source=screenshare::AudioCaptureSource::Microphone;
     Check(dynamic_cast<RoutedPcmCapture*>(WasapiPcmEndpoints(config).capture().get())!=nullptr);
+    Check(dynamic_cast<RoutedPcmCapture*>(WasapiVoiceEndpoints().capture().get())==nullptr);
     config.deviceId=L"pinned-device";Check(dynamic_cast<RoutedPcmCapture*>(WasapiPcmEndpoints(config).capture().get())==nullptr);
     config.source=screenshare::AudioCaptureSource::SystemOutput;
     Check(dynamic_cast<RoutedPcmCapture*>(WasapiPcmEndpoints(config).capture().get())==nullptr);

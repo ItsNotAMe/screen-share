@@ -15,8 +15,9 @@ class TestMic final : public PcmCaptureEndpoint {
     double phase_ = 0;
 
 public:
-    explicit TestMic(std::shared_ptr<proof::AudioEvidence> e) : clock_(false, std::move(e)) {}
+    explicit TestMic(std::shared_ptr<proof::AudioEvidence> e) : clock_(false, std::move(e), true) {}
     void Start() override { clock_.Start(); }
+    bool DeviceChanged() const override { return clock_.DeviceChanged(); }
     uint32_t DelayMs() const override { return 0; }
     bool Read(PcmBlock& block, std::stop_token stop) override {
         if (!clock_.Read(block, stop)) return false;
@@ -81,6 +82,19 @@ void TestCall() {
         throw std::runtime_error("Voice gain or capture isolation");
     c.voice.SetPeers({{1, 100}, {2, 100}});
     wait("C volume restore", [&] { return c.audio->audibleBlocks >= 3; });
+    // A headset disconnect must not silently move the call to another mic.
+    ++a.audio->captureRoute;
+    wait("device change reported", [&] { return a.state.microphoneIssue == VoiceSession::MicrophoneIssue::DeviceChanged; });
+    wait("changed microphone muted", [&] {
+        return !a.audio->liveCaptures && b.state.peers[1].muted && c.state.peers[1].muted &&
+               b.audio->quietStreak >= 12 && c.audio->quietStreak >= 12;
+    });
+    if (a.audio->captureStarts != 1) throw std::runtime_error("Replacement microphone opened without permission");
+    const auto heard = b.audio->audibleBlocks.load();
+    a.voice.SetMicrophone(true);
+    wait("explicit unmute after device change", [&] {
+        return a.audio->captureStarts == 2 && !b.state.peers[1].muted && b.audio->audibleBlocks >= heard + 5;
+    });
     a.voice.SetMicrophone(false);
     wait("mute release", [&] {
         return !a.audio->liveCaptures && b.state.peers[1].muted && b.audio->quietStreak >= 12 &&
@@ -88,7 +102,7 @@ void TestCall() {
     });
     b.audio->captureUnavailable = true;
     b.voice.SetMicrophone(true);
-    wait("missing microphone", [&] { return b.state.microphoneFailed; });
+    wait("missing microphone", [&] { return b.state.microphoneIssue == VoiceSession::MicrophoneIssue::Unavailable; });
     b.audio->captureUnavailable = false;
     b.voice.SetMicrophone(true);
     wait("B to A audio", [&] { return a.audio->audibleBlocks >= 5 && !a.state.peers[2].muted; });

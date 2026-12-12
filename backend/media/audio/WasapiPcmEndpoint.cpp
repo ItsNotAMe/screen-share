@@ -201,4 +201,12 @@ PcmEndpointFactories WasapiPcmEndpoints(AudioCaptureConfig capture, std::wstring
         },
         [playbackDeviceId] { return std::make_unique<Playout>(playbackDeviceId); }};
 }
+PcmEndpointFactories WasapiVoiceEndpoints() {
+    return {[] {
+                AudioCaptureConfig config;
+                config.source = AudioCaptureSource::Microphone;
+                return std::make_unique<Capture>(config);
+            },
+            [] { return std::make_unique<Playout>(std::wstring{}); }};
+}
 }
