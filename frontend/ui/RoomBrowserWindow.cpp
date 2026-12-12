@@ -142,6 +142,45 @@ QWidget* optionField(const QString& text, QWidget* control) {
     auto* label = fieldLabel(text); label->setBuddy(control);
     layout->addWidget(label); layout->addWidget(control); return field;
 }
+QWidget* peopleLimit(QSpinBox* viewers) {
+    auto* editor = new QWidget;
+    editor->setFixedWidth(128);
+    auto* row = new QHBoxLayout(editor);
+    row->setContentsMargins(0,0,0,0);
+    row->setSpacing(0);
+    auto* less = new QPushButton("−");
+    auto* more = new QPushButton("+");
+    less->setObjectName("decreasePeople");
+    more->setObjectName("increasePeople");
+    less->setAccessibleName("Decrease people limit");
+    more->setAccessibleName("Increase people limit");
+    for (auto* button : {less, more}) {
+        button->setFixedSize(38, 40);
+        button->setAutoRepeat(true);
+    }
+    auto* count = new QSpinBox;
+    count->setObjectName("createPeopleLimit");
+    count->setAccessibleName("People limit");
+    count->setToolTip("Total people in the room, including you");
+    count->setAlignment(Qt::AlignCenter);
+    count->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    count->setFixedSize(52, 40);
+    count->setRange(viewers->minimum()+1, viewers->maximum()+1);
+    row->addWidget(less);
+    row->addWidget(count);
+    row->addWidget(more);
+    QObject::connect(less, &QPushButton::clicked, count, &QSpinBox::stepDown);
+    QObject::connect(more, &QPushButton::clicked, count, &QSpinBox::stepUp);
+    QObject::connect(count, &QSpinBox::valueChanged, viewers, [=](int value) {
+        less->setEnabled(value > count->minimum());
+        more->setEnabled(value < count->maximum());
+        viewers->setValue(value-1);
+    });
+    QObject::connect(viewers, &QSpinBox::valueChanged, count, [count](int value) { count->setValue(value+1); });
+    count->setValue(viewers->value()+1);
+    editor->setFocusProxy(count);
+    return optionField("People limit", editor);
+}
 void passwordEye(QLineEdit* field) {
     auto* eye = field->addAction(entryIcon("eye"), QLineEdit::TrailingPosition);
     eye->setObjectName("togglePasswordVisibility"); eye->setCheckable(true); eye->setText("Show password");
@@ -189,7 +228,12 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     : origin_(std::move(origin)), factory_(std::move(factory)), loopback_(loopback), enumerateSources_(enumerateSources), profile_(profileFile), directory_(loopback) {
     setWindowTitle("ScreenShare — Rooms"); setStyleSheet(uiStyleSheet()); resize(900, 720);
     setObjectName("RoomBrowser");
-    auto* layout = new QVBoxLayout(this); UiSpacing::applyPage(layout);
+    auto* outer = new QHBoxLayout(this); UiSpacing::applyPage(outer);
+    entry_ = new QWidget;
+    outer->addWidget(entry_);
+    auto* layout = new QVBoxLayout(entry_);
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(UiSpacing::SectionGap);
     heading_ = new QLabel("Create a room"); heading_->setObjectName("PageHeading"); layout->addWidget(heading_);
     auto* scroll = new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
     scroll->setObjectName("RoomBrowserScroll");
@@ -198,22 +242,45 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     createPanel_ = new QWidget; createColumns_ = new QBoxLayout(QBoxLayout::TopToBottom, createPanel_);
     createColumns_->setSizeConstraint(QLayout::SetMinimumSize);
     createColumns_->setContentsMargins(0,0,0,0); createColumns_->setSpacing(UiSpacing::SectionGap);
-    auto* details = new QWidget; details->setObjectName("FormCard"); detailsBody_ = new QVBoxLayout(details); createColumns_->addWidget(details, 1);
-    detailsBody_->setSizeConstraint(QLayout::SetMinimumSize);
-    detailsBody_->setContentsMargins(UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset); detailsBody_->setSpacing(UiSpacing::SectionGap);
-    auto* detailsHeading = new QLabel("Room details"); detailsHeading->setObjectName("SectionHeading"); detailsBody_->addWidget(detailsHeading);
-    name_ = new QLineEdit("My room"); name_->setObjectName("roomName"); name_->setMaxLength(256); detailsBody_->addWidget(optionField("Room name", name_));
+    auto* details = new QWidget; details->setObjectName("FormCard"); createColumns_->addWidget(details, 1);
+    auto* fields = new QVBoxLayout(details);
+    fields->setSizeConstraint(QLayout::SetMinimumSize);
+    fields->setContentsMargins(UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset,UiSpacing::CardInset);
+    fields->setSpacing(UiSpacing::SectionGap);
+    auto* detailsHeading = new QLabel("Room details"); detailsHeading->setObjectName("SectionHeading");
+    fields->addWidget(detailsHeading); detailsHeading->hide();
+    name_ = new QLineEdit("My room"); name_->setObjectName("roomName"); name_->setMaxLength(256);
+    viewerLimit_ = new QSpinBox; viewerLimit_->setObjectName("createViewerLimit"); viewerLimit_->setRange(1,63); viewerLimit_->setValue(4);
+    auto* capacity = peopleLimit(viewerLimit_);
+    auto* first = new QHBoxLayout;
+    first->setSpacing(UiSpacing::SectionGap);
+    first->addWidget(optionField("Room name", name_), 1);
+    first->addWidget(capacity);
+    fields->addLayout(first);
     public_ = new QCheckBox(this); public_->setObjectName("publicRoom"); public_->setChecked(true); public_->hide();
     auto* visibility = segments({"Public", "Private"}, 0, details, [this](int index) { public_->setChecked(index == 0); });
     visibility->setObjectName("RoomVisibility");
     connect(public_, &QCheckBox::toggled, visibility, [visibility](bool enabled) { visibility->findChild<QButtonGroup*>()->button(enabled ? 0 : 1)->setChecked(true); });
-    detailsBody_->addWidget(optionField("Room visibility", visibility));
+    auto* visibilityRow = new QVBoxLayout;
+    visibilityRow->setSpacing(6);
+    auto* labels = new QHBoxLayout;
+    labels->addWidget(fieldLabel("Visibility"), 1);
+    auto* hint = new QLabel("Listed on Home");
+    hint->setObjectName("FormHint");
+    labels->addWidget(hint);
+    connect(public_, &QCheckBox::toggled, hint, [hint](bool listed) {
+        hint->setText(listed ? "Listed on Home" : "Invite only");
+    });
+    visibilityRow->addLayout(labels);
+    visibilityRow->addWidget(visibility);
+    fields->addLayout(visibilityRow);
     password_ = new QLineEdit; password_->setObjectName("roomPassword"); password_->setEchoMode(QLineEdit::Password); password_->setMaxLength(256);
-    password_->setPlaceholderText("Password");
+    password_->setPlaceholderText("Add a password");
     passwordEye(password_);
-    passwordPanel_ = optionField("Password (optional)", password_); passwordPanel_->setObjectName("RoomPasswordPanel"); detailsBody_->addWidget(passwordPanel_);
-    viewerLimit_ = new QSpinBox; viewerLimit_->setObjectName("createViewerLimit"); viewerLimit_->setRange(1,63); viewerLimit_->setValue(4);
-    detailsBody_->addStretch();
+    auto* passwordPanel = optionField("Password (optional)", password_);
+    passwordPanel->setObjectName("RoomPasswordPanel");
+    fields->addWidget(passwordPanel);
+    fields->addStretch();
     auto* stream = new QWidget; stream->setObjectName("FormCard"); createColumns_->addWidget(stream, 1);
     auto* streamFrame = new QVBoxLayout(stream); streamFrame->setContentsMargins(1,1,1,1);
     auto* streamScroll = new QScrollArea; streamScroll->setObjectName("StreamSectionScroll"); streamScroll->setWidgetResizable(true);
@@ -344,8 +411,8 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     join->setText("Cancelling…");join->setMinimumWidth(join->sizeHint().width());join->setText("Join room");
     const auto actionHeight=std::max({42,roomId_->sizeHint().height(),paste->sizeHint().height(),join->sizeHint().height()});
     for(auto* control:{static_cast<QWidget*>(roomId_),static_cast<QWidget*>(paste),static_cast<QWidget*>(join)})control->setFixedHeight(actionHeight);
-    OpenCreate();
     create->setEnabled(false); create->setText("Checking service…"); stream->hide();
+    OpenCreate();
     // A released single-host service remains usable until its shared-room
     // migration is installed. The feature check carries no credentials.
     auto* network = new QNetworkAccessManager(this);
@@ -355,22 +422,22 @@ RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory
     request.setRawHeader("X-ScreenShare-Shared-Rooms","1");
     auto* reply = network->get(request); reply->setReadBufferSize(4097);
     connect(reply,&QNetworkReply::readyRead,reply,[reply]{ if (reply->bytesAvailable()>4096) reply->abort(); });
-    connect(reply,&QNetworkReply::finished,this,[this,reply,network,stream,create]{
+    connect(reply,&QNetworkReply::finished,this,[this,reply,network,stream,create,detailsHeading,capacity]{
         const bool supported = reply->error()==QNetworkReply::NoError &&
             QJsonDocument::fromJson(reply->read(4096)).object()["sharedRooms"]==true;
         network->deleteLater();
         if (closing_) return;
         checkingService_=false; create->setEnabled(true);
         if (!supported) {
+            capacity->hide(); detailsHeading->show();
             create->setText("Create && start sharing"); stream->show();
+            UpdateEntryLayout();
             if (!createPanel_->isHidden()) RefreshSources();
             return;
         }
         sharedAvailable_=true; directory_.UseSharedRooms();
         create->setText("Create room"); stream->hide();
-        auto* capacity = new QSpinBox; capacity->setRange(2,64); capacity->setValue(viewerLimit_->value()+1);
-        connect(capacity,&QSpinBox::valueChanged,viewerLimit_,[this](int value){viewerLimit_->setValue(value-1);});
-        detailsBody_->insertWidget(detailsBody_->count()-1,optionField("People limit",capacity));
+        UpdateEntryLayout();
     });
 }
 RoomBrowserWindow::~RoomBrowserWindow() = default;
@@ -474,9 +541,10 @@ void RoomBrowserWindow::PromptPassword() {
 void RoomBrowserWindow::ShowBackButton() {
     auto* button = new QPushButton("Home", this); button->setObjectName("roomBack");
     button->setIcon(entryIcon("back")); button->setIconSize(QSize(24,24)); button->setMinimumHeight(42); button->setFlat(true);
-    auto* body = static_cast<QVBoxLayout*>(layout()); body->removeWidget(heading_);
+    auto* body = static_cast<QVBoxLayout*>(entry_->layout()); body->removeWidget(heading_);
     auto* header = new QHBoxLayout; header->setSpacing(20); header->addWidget(button); header->addWidget(heading_); header->addStretch();
     body->insertLayout(0,header);
+    UpdateEntryLayout();
     connect(button, &QPushButton::clicked, this, [this] {
         password_->clear();
         if (joinState_ != JoinState::Idle) { CancelJoin(true); return; }
@@ -510,10 +578,30 @@ void RoomBrowserWindow::CancelJoin(bool returnHome) {
     passwordRetry_=false;passwordRejected_=false;joinFailure_.clear();password_->clear();
     if (active_) active_->close(); else shared_->close();
 }
+void RoomBrowserWindow::UpdateEntryLayout() {
+    const bool compact = !createPanel_->isHidden() && (checkingService_ || sharedAvailable_);
+    entry_->setMaximumWidth(compact ? 548 : QWIDGETSIZE_MAX);
+    // The scroll area also hosts the directory and the classic source picker.
+    // Limit it to the shared form's natural height, not the previous page's size.
+    auto* scroll = findChild<QScrollArea*>("RoomBrowserScroll");
+    scroll->setMaximumHeight(compact ? createPanel_->sizeHint().height() : QWIDGETSIZE_MAX);
+    layout()->setAlignment(entry_, compact ? Qt::AlignVCenter : Qt::Alignment{});
+    if (auto* backButton = findChild<QPushButton*>("roomBack")) {
+        backButton->setAccessibleName("Back to Home");
+        backButton->setToolTip("Back to Home");
+        backButton->setText(compact ? "" : "Home");
+        backButton->setIcon(entryIcon(compact ? "chevron-left" : "back"));
+        backButton->setProperty("compactBack", compact);
+        backButton->style()->unpolish(backButton);
+        backButton->style()->polish(backButton);
+        backButton->setFixedSize(compact ? QSize(40,40) : QSize(backButton->sizeHint().width(),42));
+    }
+    findChild<QPushButton*>("createV2Room")->setMinimumWidth(compact ? 132 : 0);
+}
 void RoomBrowserWindow::OpenCreate() {
     setWindowTitle("ScreenShare — Create room"); heading_->setText("Create a room");
     createPanel_->show(); joinPanel_->hide(); directoryPanel_->hide();
-    detailsBody_->insertWidget(3, passwordPanel_); passwordPanel_->show();
+    UpdateEntryLayout();
     password_->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
     findChild<QPushButton*>("createV2Room")->show(); findChild<QPushButton*>("joinV2Room")->hide();
     if (!sharedAvailable_ && !checkingService_) RefreshSources();
@@ -523,6 +611,7 @@ void RoomBrowserWindow::OpenCreate() {
 void RoomBrowserWindow::OpenJoin(const QString& roomId) {
     setWindowTitle("ScreenShare — Join room"); heading_->setText("Join a room");
     createPanel_->hide(); joinPanel_->show(); directoryPanel_->show();
+    UpdateEntryLayout();
     findChild<QPushButton*>("createV2Room")->hide(); findChild<QPushButton*>("joinV2Room")->show();
     password_->clear(); SetError(); roomId_->setText(roomId); roomId_->setFocus();
     QTimer::singleShot(0, this, [this] { findChild<QScrollArea*>("RoomBrowserScroll")->verticalScrollBar()->setValue(0); });

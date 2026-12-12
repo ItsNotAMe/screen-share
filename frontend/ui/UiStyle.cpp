@@ -442,6 +442,23 @@ QPushButton#OptionsDisclosure { background: transparent; color: #c5d1cb; border:
 QPushButton#OptionsDisclosure:hover { background: #263d33; }
 QPushButton#roomBack { background: transparent; border: 0; padding: 6px 10px; color: #b7c8c0; font-size: 14px; }
 QPushButton#roomBack:hover { background: #20312c; }
+QPushButton#roomBack[compactBack="true"] { padding: 0; border: 1px solid #41524b; background: #252c29; }
+QPushButton#roomBack[compactBack="true"]:hover { background: #33443e; }
+QLineEdit#roomName { min-height: 22px; }
+QPushButton#decreasePeople, QPushButton#increasePeople {
+    padding: 0; background: #28312e; border: 1px solid #41524b; font-size: 18px;
+}
+QPushButton#decreasePeople { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#increasePeople { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton#decreasePeople:hover, QPushButton#increasePeople:hover { background: #33443e; }
+QPushButton#decreasePeople:pressed, QPushButton#increasePeople:pressed { background: #20463b; }
+QPushButton#decreasePeople:disabled, QPushButton#increasePeople:disabled { color: #7b8d85; }
+QSpinBox#createPeopleLimit { padding: 0; border-radius: 0; border: 1px solid #41524b; border-left: 0; border-right: 0; }
+QSpinBox#createPeopleLimit::up-button, QSpinBox#createPeopleLimit::down-button { width: 0; }
+QSpinBox#createPeopleLimit:focus, QPushButton#roomBack[compactBack="true"][showKeyboardFocus="true"]:focus,
+QPushButton#decreasePeople[showKeyboardFocus="true"]:focus, QPushButton#increasePeople[showKeyboardFocus="true"]:focus {
+    border-color: #83e8db;
+}
 QLabel#FormHint { color: #a3b5af; }
 QLabel#gameMouseHint { color: #a3b5af; }
 QLabel#InputShortcutsTitle { color: #a3b5af; font-size: 12px; font-weight: 600; }

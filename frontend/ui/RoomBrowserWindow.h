@@ -52,6 +52,7 @@ private:
     void LaunchShared(RoomSessionConfig);
     void Refresh(const screenshare::room::qt::RoomDirectory::Status&);
     void RefreshSources();
+    void UpdateEntryLayout();
     void PromptPassword();
     void SetError(const QString& message = {});
     QUrl origin_;
@@ -66,7 +67,7 @@ private:
     bool sharedAvailable_ = false;
     bool checkingService_ = true;
     QLineEdit *name_, *roomId_, *password_;
-    QWidget *createPanel_, *joinPanel_;
+    QWidget *entry_, *createPanel_, *joinPanel_;
     QLabel* heading_;
     QComboBox *preset_, *resolution_, *fps_, *bitrate_;
     QSpinBox* viewerLimit_;
@@ -76,12 +77,12 @@ private:
     RoomDirectoryWidget* rooms_;
     QLabel* error_;
     QWidget* actionFooter_;
-    QWidget *passwordPanel_, *directoryPanel_;
+    QWidget *directoryPanel_;
     bool passwordRetry_ = false;
     bool passwordRejected_ = false;
     QString joinFailure_;
     JoinState joinState_ = JoinState::Idle;
-    QVBoxLayout *detailsBody_, *joinBody_;
+    QVBoxLayout* joinBody_;
 };
 int RunRoomBrowserWindow(const QUrl& origin, bool normalHome = false,
                         std::function<void(AppShellWindow&)> initializeShell = {});

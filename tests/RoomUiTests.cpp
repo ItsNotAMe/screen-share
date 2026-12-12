@@ -3472,6 +3472,63 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         auto window = std::make_unique<RoomApplication>(origin,createRuntime,true,path,enumerate);
         window->show(); return window;
     };
+    if (!hostHandoff) {
+        RoomApplication sample(origin, Factory(std::make_shared<proof::AudioEvidence>()), true,
+                               profiles.filePath("create-layout.ini"), false, true);
+        sample.show();
+        auto& shell = sample.window();
+        auto* browser = sample.browser();
+        auto* open = sample.home()->findChild<QPushButton*>("HomePrimary");
+        open->click();
+        Wait([&]{ return browser->supportsSharedRooms() && browser->isVisible(); });
+        auto* name = browser->findChild<QLineEdit*>("roomName");
+        auto* password = browser->findChild<QLineEdit*>("roomPassword");
+        auto* capacity = browser->findChild<QSpinBox*>("createPeopleLimit");
+        auto* viewers = browser->findChild<QSpinBox*>("createViewerLimit");
+        auto* create = browser->findChild<QPushButton*>("createV2Room");
+        auto* visibility = browser->findChild<QWidget*>("RoomVisibility");
+        auto* choices = visibility->findChild<QButtonGroup*>();
+        auto* back = browser->findChild<QPushButton*>("roomBack");
+        auto* scroll = browser->findChild<QScrollArea*>("RoomBrowserScroll");
+        auto* more = browser->findChild<QPushButton*>("increasePeople");
+        auto* less = browser->findChild<QPushButton*>("decreasePeople");
+        Check(capacity && capacity->value()==5 && viewers->value()==4);
+        more->click(); Check(capacity->value()==6 && viewers->value()==5);
+        capacity->setValue(64); Check(!more->isEnabled() && viewers->value()==63);
+        capacity->setValue(2); Check(!less->isEnabled() && viewers->value()==1);
+        capacity->setValue(5);
+        name->setText("Friday games");
+        const auto output = qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS");
+        for (auto size : {QSize(1486,966), QSize(740,600), QSize(1000,820)}) {
+            shell.resize(size);
+            QApplication::processEvents();
+            const auto position = [&](QWidget* w){ return QRect(w->mapTo(&shell,QPoint()),w->size()); };
+            const auto card = position(scroll);
+            if (!output.isEmpty()) {
+                QDir().mkpath(output);
+                Check(shell.grab().save(QDir(output).filePath(QString("create-shared-%1.png").arg(size.width()))));
+            }
+            Check(card.width()<=550 && std::abs(card.center().x()-shell.width()/2)<=2);
+            Check(position(back).left()==card.left() && position(create).right()==card.right());
+            Check(position(create).top()-position(password).bottom()<=48);
+            Check(position(create).bottom()<shell.height() && position(back).top()>0);
+            Check(scroll->verticalScrollBar()->maximum()==0 && scroll->horizontalScrollBar()->maximum()==0);
+            Check(position(name).top()==position(capacity).top() && capacity->width()<=140);
+            Check(name->text()=="Friday games" && capacity->value()==5);
+        }
+        choices->button(1)->click();
+        Check(!browser->findChild<QCheckBox*>("publicRoom")->isChecked());
+        Check(browser->findChild<QLabel*>("FormHint")->text()=="Invite only");
+        password->setText("sample");
+        password->findChild<QAction*>("togglePasswordVisibility")->trigger();
+        back->click(); Check(sample.home()->isVisible() && password->text().isEmpty());
+        sample.home()->findChild<QPushButton*>("HomeSecondary")->click();
+        QApplication::processEvents();
+        Check(scroll->width()>550 && !create->isVisible());
+        back->click(); open->click(); QApplication::processEvents();
+        Check(scroll->width()<=550 && password->echoMode()==QLineEdit::Password);
+        shell.close(); Wait([&]{return sample.finished();});
+    }
     auto alice = app("Alice"), blair = app("Blair"), casey = app("Casey");
     auto button = [](RoomApplication& app,const char* name){ return app.window().findChild<QPushButton*>(name); };
     auto create = button(*alice,"createV2Room");
