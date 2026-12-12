@@ -3973,6 +3973,9 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         };
         Wait([&]{return joined->isVisible() && indicators("Muted")==3;});
         Check(joined->text()=="Muted" && !joined->icon().isNull());
+        auto* hangup=button(*casey,"leaveVoice");
+        Check(hangup->accessibleName()=="Leave voice" && !hangup->icon().pixmap(hangup->iconSize()).isNull());
+        if(!previews.isEmpty())Check(hangup->grab().save(QDir(previews).filePath("leave-voice.png")));
         button(*alice,"voiceMic")->click();
         Wait([&]{return indicators("Mic on")==1;});
         if(!previews.isEmpty())snapshot(*casey,"voice-connected.png");

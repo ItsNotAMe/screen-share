@@ -87,7 +87,7 @@ RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
     levels_->setToolTip("Voice volume and push to talk");
     for (auto* button : {join_, levels_, mic_, leave_}) {
         button->setFixedHeight(34);
-        button->setIconSize({16, 16});
+        button->setIconSize(button == leave_ ? QSize(20, 20) : QSize(16, 16));
         row->addWidget(button);
     }
     menu_ = new RoomInputMenu(this);
