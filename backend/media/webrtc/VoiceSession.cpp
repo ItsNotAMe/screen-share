@@ -6,8 +6,7 @@
 #include "media/audio/RoomEchoReference.h"
 #include "media/audio/SilentPcmCapture.h"
 #include "api/jsep.h"
-#include "api/audio/builtin_audio_processing_builder.h"
-#include "api/environment/environment_factory.h"
+#include "VoiceProcessor.h"
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -53,25 +52,17 @@ class VoiceCapture final : public PcmCaptureEndpoint {
     std::shared_ptr<Gate> gate_;
     std::unique_ptr<PcmCaptureEndpoint> mic_;
     std::shared_ptr<RoomEchoReference> echo_;
-    webrtc::scoped_refptr<webrtc::AudioProcessing> processor_;
+    std::optional<VoiceProcessor> processor_;
     SilentPcmCapture silence_;
     uint64_t active_ = 0;
 
     void Close() {
         echo_->Enable(false);
         mic_.reset();
-        processor_ = nullptr;
+        processor_.reset();
     }
     void Open(std::stop_token stop) {
-        webrtc::AudioProcessing::Config config;
-        config.high_pass_filter.enabled = true;
-        config.echo_canceller.enabled = true;
-        config.noise_suppression.enabled = true;
-        // Preserve softer harmonics, especially on headset mics that have
-        // already been denoised. Keep the separate echo canceller active.
-        config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kLow;
-        processor_ = webrtc::BuiltinAudioProcessingBuilder(config).Build(webrtc::CreateEnvironment());
-        if (!processor_ || processor_->Initialize() != 0) throw std::runtime_error("Voice processing failed");
+        processor_.emplace();
         decltype(gate_->open) open;
         {
             std::lock_guard lock(gate_->mutex);
@@ -84,16 +75,7 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         echo_->Enable(true);
     }
     void Process(PcmBlock& block) {
-        // Feed only the echo analyser with the local speaker mix. The send
-        // signal always originates from the microphone, never from this mix.
-        const webrtc::StreamConfig mono(48000, 1);
-        auto reference = echo_->Take();
-        RoomEchoReference::Mono input;
-        for (size_t i = 0; i < input.size(); ++i) input[i] = int16_t((int(block[2*i]) + block[2*i+1]) / 2);
-        if (processor_->ProcessReverseStream(reference.data(), mono, mono, reference.data()) != 0 ||
-            processor_->set_stream_delay_ms(int(mic_->DelayMs())) != 0 ||
-            processor_->ProcessStream(input.data(), mono, mono, input.data()) != 0)
-            throw std::runtime_error("Voice processing failed");
+        const auto input = processor_->Process(block, mic_->DelayMs(), echo_->Take());
         gate_->activity.Observe(input.data(), input.size(), active_);
         for (size_t i = 0; i < input.size(); ++i) block[2*i] = block[2*i+1] = input[i];
     }

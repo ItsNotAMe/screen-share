@@ -31,6 +31,8 @@ public:
     void sync(const Connection::Roster&, const QHash<QString, QString>& names);
     void disconnectVoice();
     bool active() const { return requested_; }
+    bool microphoneOn() const { return microphone_; }
+    void setTesting(bool active) { testing_ = active; }
     const auto& echoReference() const { return echo_; }
     QString indicator(qint64 seat) const;
     std::function<void()> indicatorsChanged;
@@ -50,6 +52,7 @@ private:
     qint64 self_ = 0;
     bool compact_ = false;
     bool shortcutHeld_ = false;
+    bool testing_ = false;
     qint64 retiring_ = 0;
     QMap<qint64, QString> names_;
     QHash<QString, int> volumeByMember_;

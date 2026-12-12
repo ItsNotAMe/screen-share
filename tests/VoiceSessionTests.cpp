@@ -1,4 +1,5 @@
 #include "media/webrtc/VoiceSession.h"
+#include "media/webrtc/MicrophoneTest.h"
 #include "media/audio/RoomEchoReference.h"
 #include "../tools/webrtc-proof/SyntheticAudio.h"
 #include "rtc_base/ssl_adapter.h"
@@ -8,6 +9,61 @@
 using namespace std::chrono_literals;
 using namespace screenshare::media;
 namespace {
+// Unpaced samples exercise the full five-second processing and codec path
+// without a physical microphone, speaker, or room connection.
+class PreviewMic final : public PcmCaptureEndpoint {
+    bool silent_;
+    int block_ = 0;
+public:
+    explicit PreviewMic(bool silent) : silent_(silent) {}
+    void Start() override {}
+    uint32_t DelayMs() const override { return 0; }
+    bool Read(PcmBlock& pcm, std::stop_token) override {
+        for (int i = 0; i < 480; ++i)
+            pcm[2*i] = pcm[2*i+1] = silent_ ? 0 : int16_t(8000 * std::sin(i * (0.03 + (block_ % 25) * .001)));
+        ++block_;
+        return true;
+    }
+};
+void TestMicrophonePreview() {
+    using Phase = MicrophoneTest::Phase;
+    const auto wait = [](auto ready) {
+        const auto until = std::chrono::steady_clock::now() + 3s;
+        while (!ready()) {
+            if (std::chrono::steady_clock::now() >= until) throw std::runtime_error("Microphone test timeout");
+            std::this_thread::sleep_for(2ms);
+        }
+    };
+    auto evidence = std::make_shared<proof::AudioEvidence>();
+    PcmEndpointFactories devices{[]{ return std::make_unique<PreviewMic>(true); },
+                                 [evidence]{ return std::make_unique<proof::MeasuredPlayout>(evidence); }};
+    {
+        MicrophoneTest silent(devices);
+        wait([&]{return silent.phase()==Phase::NoSignal;});
+        if (evidence->outputStarts) throw std::runtime_error("Silent test started playback");
+    }
+    devices.capture = [evidence]{ return std::make_unique<proof::ToneCapture>(false, evidence, true); };
+    {
+        MicrophoneTest switched(devices);
+        wait([&]{return switched.phase()==Phase::Recording;});
+        ++evidence->captureRoute;
+        wait([&]{return switched.phase()==Phase::InputError;});
+        if (evidence->outputStarts || evidence->liveCaptures) throw std::runtime_error("Changed mic stayed active");
+    }
+    devices.capture = []{ return std::make_unique<PreviewMic>(false); };
+    {
+        MicrophoneTest lostOutput(devices);
+        wait([&]{return evidence->audibleBlocks>0;});
+        ++evidence->outputRoute;
+        wait([&]{return lostOutput.phase()==Phase::OutputError;});
+    }
+    {
+        MicrophoneTest cancelled(devices);
+        wait([&]{return cancelled.phase()==Phase::Playing;});
+    }
+    if (evidence->liveOutputs || evidence->playedBlocks>=500) throw std::runtime_error("Playback did not cancel");
+}
+
 // Speech processing intentionally attenuates continuous, stationary tones.
 // Use voiced bursts with a changing pitch and an envelope for speech activity.
 class TestMic final : public PcmCaptureEndpoint {
@@ -253,6 +309,8 @@ int main() {
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
     int result = 0;
     try {
+        TestMicrophonePreview();
+        std::cout << "Local microphone preview passed\n";
         TestCall();
         std::cout << "Three-way voice passed\n";
     } catch (const std::exception& e) {

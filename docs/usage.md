@@ -226,6 +226,13 @@ communications device. **Stream output** follows the regular playback device.
 Choose either output independently, even during a call. Changing your
 microphone mutes you until you unmute again.
 
+Choose **Test mic** to record five seconds and hear the result through your
+voice output. The test uses the same voice processing and Opus codec as a
+call. The sample stays in memory and is discarded after playback. **Stop**,
+leaving Audio settings or changing either test device cancels it. Mute
+yourself in voice before testing. If you're sharing a separate microphone
+or system output, switch to shared source audio or turn shared audio off first.
+
 Open **Voice** to adjust each person's volume from 0% to 200% without changing
 stream volume. Start at 100%, raise a quiet voice above 100%, or set it to 0%
 to mute that person for yourself. For push to talk, check **Push to talk**,

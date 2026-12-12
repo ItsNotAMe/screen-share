@@ -488,6 +488,18 @@ const SharedRoomPage::Connection::Member* SharedRoomPage::Member(const QString& 
 void SharedRoomPage::setVoiceVisible(bool show) { voice_->setPreference(show); }
 void SharedRoomPage::setInputDevice(const QByteArray& key) { voice_->setInputDevice(key); }
 void SharedRoomPage::setVoiceOutputDevice(const QString& id) { voice_->setOutputDevice(id.toStdWString()); }
+std::shared_ptr<media::RoomEchoReference> SharedRoomPage::micTestEcho() const { return voice_->echoReference(); }
+QString SharedRoomPage::setMicTestActive(bool active) {
+    if (active && voice_->microphoneOn()) return "Mute yourself in voice chat before testing your microphone.";
+    if (active && publisher_) {
+        const auto& session = publisher_->session();
+        const auto source = session.status().audio.selected.kind;
+        if (session.audioPending() || (source != media::AudioKind::None && source != media::AudioKind::SharedSource))
+            return "Choose Shared source audio or No shared audio before testing your microphone.";
+    }
+    voice_->setTesting(active);
+    return {};
+}
 void SharedRoomPage::setOutputDevice(const QString& id, const QString& name) {
     defaults_.media.playbackDeviceId = id.toStdWString();
     if (viewer_) viewer_->setOutputDevice(id,name);

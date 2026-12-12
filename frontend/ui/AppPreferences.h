@@ -1,8 +1,11 @@
 #pragma once
 #include "shared/RoomProfile.h"
 #include "AudioDevices.h"
+#include "media/audio/PcmAudioEndpoint.h"
 #include <QWidget>
 #include <functional>
+
+namespace screenshare::media { class RoomEchoReference; }
 
 class GlobalShortcuts;
 class QComboBox;
@@ -29,6 +32,9 @@ class AppPreferences final : public QWidget {
     std::function<void(const QByteArray&)> inputChanged;
     std::function<void(const QString&, const QString&)> outputChanged;
     std::function<void(const QString&)> voiceOutputChanged;
+    std::function<QString(bool)> micTestActive;
+    std::shared_ptr<screenshare::media::RoomEchoReference> micTestEcho;
+    std::function<screenshare::media::PcmEndpointFactories(std::wstring, std::wstring)> micTestDevices;
 
   private:
     QVBoxLayout* page(const QString& title, const QString& icon);

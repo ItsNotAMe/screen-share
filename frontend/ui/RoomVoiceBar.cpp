@@ -171,7 +171,7 @@ void RoomVoiceBar::holdToTalk(bool pressed) {
     // a manual mute, device failure, or a fresh voice session.
     if (!pressed) {
         if (shortcutHeld_) microphone(false);
-    } else if (session_ && !microphone_ && visible_ && connection_.Ready()) {
+    } else if (session_ && !microphone_ && !testing_ && visible_ && connection_.Ready()) {
         shortcutHeld_ = true;
         microphone(true);
     }
@@ -193,7 +193,7 @@ void RoomVoiceBar::setOutputDevice(const std::wstring& id) {
 }
 void RoomVoiceBar::microphone(bool enabled) {
     if (!enabled) shortcutHeld_ = false;
-    if (!session_ || enabled == microphone_) return;
+    if (!session_ || enabled == microphone_ || (enabled && testing_)) return;
     microphone_ = enabled;
     status_.localSpeaking = false;
     session_->SetMicrophone(enabled);

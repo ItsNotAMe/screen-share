@@ -25,6 +25,8 @@ public:
     void setInputDevice(const QByteArray& key);
     void setOutputDevice(const QString& id, const QString& name);
     void setVoiceOutputDevice(const QString& id);
+    QString setMicTestActive(bool);
+    std::shared_ptr<screenshare::media::RoomEchoReference> micTestEcho() const;
     void setNickname(const QString& name) { connection_.Rename(name); }
     std::function<void()> admitted;
     std::function<void(Error, const QString&)> finished;

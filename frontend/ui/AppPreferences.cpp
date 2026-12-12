@@ -1,5 +1,6 @@
 #include "ui/AppPreferences.h"
 #include "ui/DeviceNameCombo.h"
+#include "ui/MicTestControl.h"
 #include <QStandardItemModel>
 #include "ui/UiStyle.h"
 #include "ui/GlobalShortcuts.h"
@@ -171,6 +172,7 @@ AppPreferences::AppPreferences(QWidget* owner, RoomProfile& profile, GlobalShort
     error_->setTextFormat(Qt::PlainText);
     error_->hide();
     layout->addWidget(error_);
+    connect(pages_, &QStackedWidget::currentChanged, this, [this] { showError({}); });
 }
 
 QVBoxLayout* AppPreferences::page(const QString& title, const QString& icon) {
@@ -274,6 +276,26 @@ void AppPreferences::audio(RoomProfile& profile) {
     using Device = RoomProfile::Device;
     auto* body = page("Audio", "headphones");
     const int index = pages_->count() - 1;
+    auto* test = new MicTestControl;
+    test->error = [this](const QString& message) { showError(message); };
+    test->finished = [this] { if (micTestActive) micTestActive(false); };
+    test->startTest = [this, &profile]() -> std::unique_ptr<media::MicrophoneTest> {
+        // Never substitute the default microphone for an unavailable selection.
+        const auto mic = AudioDevices::resolve(Device::Microphone, profile.deviceKey(Device::Microphone), listDevices);
+        const auto output = AudioDevices::resolve(Device::VoiceOutput, profile.deviceKey(Device::VoiceOutput), listDevices);
+        if (!mic || !output || !micTestDevices) {
+            showError(!mic ? "Select an available microphone first." : "Select an available voice output first.");
+            return {};
+        }
+        if (micTestActive) {
+            const auto reason = micTestActive(true);
+            if (!reason.isEmpty()) {
+                showError(reason);
+                return {};
+            }
+        }
+        return std::make_unique<media::MicrophoneTest>(micTestDevices(*mic, *output), micTestEcho);
+    };
     const auto addDevice = [&](QVBoxLayout* rows, Device role) {
         auto* combo = new DeviceNameCombo;
         const bool input = role == Device::Microphone;
@@ -315,10 +337,11 @@ void AppPreferences::audio(RoomProfile& profile) {
         connect(pages_, &QStackedWidget::currentChanged, combo, [combo,index](int page) {
             if (page == index) combo->refresh();
         });
-        connect(combo, &QComboBox::activated, this, [this, &profile, combo, role, input] {
+        connect(combo, &QComboBox::activated, this, [this, &profile, combo, role, input, test] {
             const auto id = combo->currentData().toString();
             const auto key = AudioDevices::key(id.toStdWString());
             const bool changed = profile.deviceKey(role) != key;
+            if (role != Device::Output) test->stop();
             if (changed && !profile.saveDeviceKey(role,key)) {
                 combo->refresh();
                 return showError("Could not save the audio device.");
@@ -345,6 +368,7 @@ void AppPreferences::audio(RoomProfile& profile) {
     });
     addDevice(chat, Device::Microphone);
     addDevice(chat, Device::VoiceOutput);
+    row(chat, "Microphone test", test);
     body->addSpacing(2);
     heading(body, "Playback");
     auto* playback = group(body);

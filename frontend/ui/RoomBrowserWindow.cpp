@@ -1,5 +1,6 @@
 #include "ui/RoomBrowserWindow.h"
 #include "ui/AppPreferences.h"
+#include "media/audio/WasapiPcmEndpoint.h"
 #include "ui/SharedRoomPage.h"
 #include <QNetworkReply>
 #include <QJsonDocument>
@@ -621,6 +622,18 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
     };
     dialog->voiceChanged = [this](bool show) { if (shared_) shared_->setVoiceVisible(show); };
     dialog->listDevices = listDevices;
+    if (!loopback_) dialog->micTestDevices = screenshare::media::WasapiVoiceEndpoints;
+    if (shared_) dialog->micTestEcho = shared_->micTestEcho();
+    dialog->micTestActive = [room = QPointer(shared_.get()), classic = QPointer(active_.get())](bool active) -> QString {
+        if (room) return room->setMicTestActive(active);
+        if (active && classic) {
+            const auto& session = classic->session();
+            const auto status = session.status();
+            if (status.host && (session.audioPending() || status.audio.selected.kind != screenshare::media::AudioKind::None))
+                return "Turn off shared audio before testing your microphone.";
+        }
+        return {};
+    };
     dialog->inputChanged = [this](const QByteArray& key) { if (shared_) shared_->setInputDevice(key); };
     dialog->voiceOutputChanged = [this](const QString& id) { if (shared_) shared_->setVoiceOutputDevice(id); };
     dialog->outputChanged = [this](const QString& id, const QString& name) {
