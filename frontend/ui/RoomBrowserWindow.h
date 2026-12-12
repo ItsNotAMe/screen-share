@@ -6,6 +6,7 @@
 #include "room/qt/RoomDirectory.h"
 class QLineEdit;
 class QDialog;
+class HomeJoinDialog;
 class RoomDirectoryWidget;
 class QCheckBox;
 class QComboBox;
@@ -35,6 +36,7 @@ public:
     std::function<void(const screenshare::room::qt::RoomDirectory::Status&)> directoryChanged;
     void OpenCreate(QWidget* home = nullptr);
     void OpenJoin(const QString& roomId = {});
+    void OpenHomeJoin(QWidget* home, const QString& roomId);
     void JoinListedRoom(const QString& id);
     void ShowBackButton();
     QString profileName() const { return profile_.nickname(); }
@@ -73,6 +75,8 @@ private:
     QLineEdit *name_, *roomId_, *password_;
     QWidget *entry_, *createPanel_, *details_, *joinPanel_;
     QDialog* createDialog_ = nullptr;
+    HomeJoinDialog* joinDialog_ = nullptr;
+    QString inviteDraft_;
     QLabel* heading_;
     QComboBox *preset_, *resolution_, *fps_, *bitrate_;
     QSpinBox* viewerLimit_;

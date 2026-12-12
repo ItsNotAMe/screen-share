@@ -22,12 +22,7 @@ RoomApplication::RoomApplication(QUrl origin, QtRoomSession::Factory factory,
         HomeWindow::Actions actions;
         actions.createRoom = [this] { OpenRoom(true); };
         actions.joinRoom = [this] { OpenRoom(false); };
-        actions.openRoom = [this](const QString& id) {
-            if(closing_ || browser_->inRoom())return;
-            browser_->OpenJoin(id);
-            browser_->JoinListedRoom(id);
-            if(!browser_->inRoom())Present(browser_.get());
-        };
+        actions.openRoom = [this](const QString& id) { OpenRoom(false,id); };
         actions.requestRooms = [this] {
             // Only an explicit Refresh replaces the live subscription.
             if (browser_->directory().status().phase == screenshare::room::qt::RoomDirectory::Phase::Connecting) return;
@@ -64,8 +59,7 @@ void RoomApplication::ShowHome() {
 void RoomApplication::OpenRoom(bool host, const QString& roomId) {
     if (closing_ || !browser_ || browser_->inRoom()) return;
     if (host) { browser_->OpenCreate(home_.get()); return; }
-    browser_->OpenJoin(roomId);
-    Present(browser_.get());
+    browser_->OpenHomeJoin(home_.get(),roomId);
 }
 
 RoomApplication::RoomApplication(RoomSessionConfig config, QtRoomSession::Factory factory, bool loopback, FramePresentationFactory presentation) {

@@ -182,12 +182,15 @@ QWidget* peopleLimit(QSpinBox* viewers) {
     editor->setFocusProxy(count);
     return optionField("People limit", editor);
 }
-class CreateRoomDialog final : public SessionPopup {
+class HomeDialog : public SessionPopup {
 public:
-    explicit CreateRoomDialog(QWidget* home) : SessionPopup("Create a room", home) {
-        setObjectName("CreateRoomDialog");
+    HomeDialog(QWidget* home, const QString& title, const QString& name) : SessionPopup(title, home) {
+        setObjectName(name + "Dialog");
+        setProperty("homeDialog", true);
+        setAccessibleName(title);
         auto* close = findChild<QPushButton*>();
-        close->setObjectName("closeCreateRoom");
+        close->setObjectName("close" + name);
+        close->setProperty("homeClose",true);
         close->setAutoDefault(false);
         close->setFixedSize(32,32);
     }
@@ -241,6 +244,101 @@ QWidget* disclosure(const QString& title, QWidget* content, QWidget* owner) {
     return block;
 }
 }
+
+// One overlay stays in place through admission, password retries and errors.
+// Direct list joins normally finish before we need to show any progress UI.
+class HomeJoinDialog final : public HomeDialog {
+public:
+    HomeJoinDialog(QWidget* home, const QString& id, const QString& draft)
+        : HomeDialog(home, id.isEmpty() ? "Join with invite" : "Join room", "JoinRoom"),
+          listed(!id.isEmpty()) {
+        auto* row = new QHBoxLayout;
+        invite = new QLineEdit(listed ? id : draft);
+        invite->setObjectName("roomInvite");
+        invite->setAccessibleName("Invite link or room ID");
+        invite->setPlaceholderText("Invite link or room ID");
+        invite->setMaxLength(512);
+        invite->addAction(entryIcon("link"), QLineEdit::LeadingPosition);
+        row->addWidget(invite,1);
+        paste = new QPushButton(entryIcon("paste"),"Paste");
+        paste->setObjectName("pasteInvite");
+        row->addWidget(paste);
+        connect(paste,&QPushButton::clicked,this,[this] {
+            invite->setText(QApplication::clipboard()->text().trimmed());
+            invite->setFocus();
+        });
+        password = new QLineEdit;
+        password->setEchoMode(QLineEdit::Password);
+        password->setMaxLength(256);
+        password->setPlaceholderText("Room password");
+        password->setAccessibleName("Room password");
+        password->setObjectName("joinPassword");
+        passwordEye(password);
+        row->addWidget(password,1);
+        password->hide();
+        body->addLayout(row);
+        if (listed) { invite->hide(); paste->hide(); }
+        auto* actions = new QHBoxLayout;
+        feedback = new QLabel;
+        feedback->setObjectName("browserError");
+        feedback->setTextFormat(Qt::PlainText);
+        feedback->setWordWrap(true);
+        actions->addWidget(feedback,1);
+        join = new QPushButton("Join");
+        join->setObjectName("joinWithPassword");
+        join->setFixedSize(116,42);
+        actions->addWidget(join);
+        body->addLayout(actions);
+        for (auto* field : {invite,password}) {
+            field->setFixedHeight(40);
+            connect(field,&QLineEdit::returnPressed,join,&QPushButton::click);
+            connect(field,&QLineEdit::textChanged,this,[this]{feedback->clear();});
+        }
+        for (auto* button : {paste,join}) button->setAutoDefault(false);
+        paste->setFixedHeight(40);
+        setPanelSize({465,listed ? 154 : 200});
+    }
+    void reveal() {
+        if (!isVisible()) open();
+        if (join->isEnabled()) {
+            if (!password->isHidden()) password->setFocus();
+            else if (!listed) invite->setFocus();
+            else join->setFocus();
+        }
+    }
+    void askPassword(bool retry) {
+        auto* title = findChild<QLabel*>("SectionHeading");
+        title->setText("Room password");
+        setAccessibleName(title->text());
+        invite->hide();
+        paste->hide();
+        password->clear();
+        password->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
+        password->show();
+        join->setText("Join room");
+        setPanelSize({465,200});
+        feedback->setText(retry ? "Incorrect password. Try again." : "");
+        reveal();
+    }
+    void updateStatus(const QString& message, bool pending) {
+        join->setEnabled(!pending);
+        join->setText(pending ? "Joining…" : password->isHidden() ? "Join" : "Join room");
+        invite->setReadOnly(pending);
+        paste->setEnabled(!pending);
+        password->setReadOnly(pending);
+        if (pending) {
+            password->findChild<QAction*>("togglePasswordVisibility")->setChecked(false);
+            password->clear();
+            if (isVisible()) setFocus();
+        }
+        feedback->setText(pending ? QString{} : message);
+        if (!pending && !message.isEmpty()) reveal();
+    }
+    const bool listed;
+    QLineEdit *invite, *password;
+    QPushButton *paste, *join;
+    QLabel* feedback;
+};
 
 RoomBrowserWindow::RoomBrowserWindow(QUrl origin, QtRoomSession::Factory factory, bool loopback, QString profileFile, bool enumerateSources)
     : origin_(std::move(origin)), factory_(std::move(factory)), loopback_(loopback), enumerateSources_(enumerateSources), profile_(profileFile), directory_(loopback) {
@@ -473,7 +571,7 @@ void RoomBrowserWindow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
 }
 void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
-    if (closing_ || createDialog_) return;
+    if (closing_ || createDialog_ || joinDialog_) return;
     if (!owner) owner = window();
     if (auto* existing = owner->findChild<QWidget*>("ProfilePreferences")) {
         static_cast<AppPreferences*>(existing)->openGeneral(!playback);
@@ -541,6 +639,10 @@ void RoomBrowserWindow::JoinListedRoom(const QString& id) {
     Launch(false);
 }
 void RoomBrowserWindow::PromptPassword() {
+    if (joinDialog_) {
+        joinDialog_->askPassword(passwordRejected_);
+        return;
+    }
     if(findChild<QDialog*>("RoomPasswordDialog"))return;
     if(presentPage)presentPage(this);else show();
     auto* dialog=new SessionPopup("Room password",this);dialog->setObjectName("RoomPasswordDialog");dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setPanelSize(QSize(480,300));
@@ -581,6 +683,10 @@ void RoomBrowserWindow::ShowBackButton() {
     });
 }
 void RoomBrowserWindow::SetError(const QString& message) {
+    if (joinDialog_) {
+        joinDialog_->updateStatus(message,joinState_ != JoinState::Idle);
+        return;
+    }
     error_->setText(message);
     error_->setProperty("joinPending", joinState_ != JoinState::Idle);
     error_->style()->unpolish(error_);error_->style()->polish(error_);error_->update();
@@ -599,7 +705,7 @@ void RoomBrowserWindow::SetJoinState(JoinState state) {
     cancel->setToolTip(pending?"Cancel this join attempt":"Paste a room link or room ID");
     cancel->setEnabled(!pending || state==JoinState::Joining);
     SetError(!pending?QString{}:state==JoinState::Joining?"Joining room…":"Cancelling join…");
-    if (state==JoinState::Joining) cancel->setFocus();
+    if (state==JoinState::Joining && !joinDialog_) cancel->setFocus();
 }
 void RoomBrowserWindow::CancelJoin(bool returnHome) {
     if (joinState_==JoinState::Idle || !inRoom()) return;
@@ -629,7 +735,7 @@ void RoomBrowserWindow::UpdateEntryLayout() {
     findChild<QPushButton*>("createV2Room")->setMinimumWidth(compact ? 132 : 0);
 }
 void RoomBrowserWindow::OpenCreate(QWidget* home) {
-    if (createDialog_) return;
+    if (createDialog_ || joinDialog_) return;
     setWindowTitle("ScreenShare — Create room"); heading_->setText("Create a room");
     createPanel_->show(); joinPanel_->hide(); directoryPanel_->hide();
     UpdateEntryLayout();
@@ -648,7 +754,7 @@ void RoomBrowserWindow::OpenCreate(QWidget* home) {
 void RoomBrowserWindow::ShowCreateDialog(QWidget* home) {
     // Share the same editors, validation and service checks with the standalone
     // form. The classic capture picker stays on its full page.
-    auto* dialog = new CreateRoomDialog(home);
+    auto* dialog = new HomeDialog(home, "Create a room", "CreateRoom");
     createDialog_ = dialog;
     const auto inset = details_->layout()->contentsMargins();
     details_->layout()->setContentsMargins(0,0,0,0);
@@ -677,6 +783,39 @@ void RoomBrowserWindow::ShowCreateDialog(QWidget* home) {
     name_->selectAll();
 }
 
+void RoomBrowserWindow::OpenHomeJoin(QWidget* home, const QString& roomId) {
+    if (closing_ || inRoom() || createDialog_ || joinDialog_) return;
+    auto* dialog = new HomeJoinDialog(home,roomId,inviteDraft_);
+    joinDialog_ = dialog;
+    connect(dialog,&QDialog::finished,this,[this,dialog](int result) {
+        joinDialog_ = nullptr;
+        dialog->setObjectName({});
+        dialog->deleteLater();
+        if (result == QDialog::Accepted) inviteDraft_.clear();
+        else if (!dialog->listed) inviteDraft_ = dialog->invite->text();
+        dialog->password->clear();
+        password_->clear();
+        if (result == QDialog::Rejected) CancelJoin(true);
+    });
+    connect(dialog->join,&QPushButton::clicked,this,[this,dialog] {
+        if (inRoom() || closing_ || dialog != joinDialog_) return;
+        if (!dialog->password->isHidden() && dialog->password->text().isEmpty()) {
+            dialog->password->setFocus();
+            return;
+        }
+        roomId_->setText(dialog->invite->text().trimmed());
+        password_->setText(dialog->password->text());
+        Launch(false);
+    });
+    if (!dialog->listed) dialog->reveal();
+    else {
+        dialog->join->click();
+        // Fast public joins go straight to the room. Expose Cancel if admission takes longer.
+        QTimer::singleShot(300,this,[this,dialog=QPointer<HomeJoinDialog>(dialog)] {
+            if (dialog && dialog == joinDialog_ && !closing_ && !dialog->isVisible()) dialog->reveal();
+        });
+    }
+}
 void RoomBrowserWindow::OpenJoin(const QString& roomId) {
     setWindowTitle("ScreenShare — Join room"); heading_->setText("Join a room");
     createPanel_->hide(); joinPanel_->show(); directoryPanel_->show();
@@ -711,7 +850,7 @@ void RoomBrowserWindow::Launch(bool host) {
         if (roomName.isEmpty()) { SetError("Use a room name with 1–64 characters and no control or direction-changing characters.");name_->setFocus();return; }
     }
     const auto invalidPassword=passwordError(password_->text());
-    if (!invalidPassword.isEmpty()) { SetError(invalidPassword);password_->setFocus();return; }
+    if (!invalidPassword.isEmpty()) { SetError(invalidPassword);if (!joinDialog_) password_->setFocus();return; }
     const auto nickname = RoomProfile::normalizeNickname(profile_.nickname());
     const auto roomId = ParseRoomReference(roomId_->text().trimmed());
     if (!nickname || (!host && !roomId)) { SetError("Enter a valid room ID or room link."); return; }
@@ -764,6 +903,7 @@ void RoomBrowserWindow::Launch(bool host) {
                     // Admission opens the viewer once. Later status updates must not
                     // navigate away from profile or application settings.
                     admitted = true;
+                    if (joinDialog_) { joinDialog_->accept(); directory_.Stop(); }
                     SetJoinState(JoinState::Idle);
                     if(presentPage)presentPage(active_.get());else {active_->show();hide();}
                     if (!outputNotice.isEmpty()) Toast::show(active_.get(),outputNotice);
@@ -791,10 +931,17 @@ void RoomBrowserWindow::Launch(bool host) {
             }
             if (passwordRetry_) {
                 passwordRetry_ = false;
-                if (presentPage) presentPage(this); else show();
                 PromptPassword(); return;
             }
-            if(!joinFailure_.isEmpty()) {if(presentPage)presentPage(this);else show();SetError(joinFailure_);joinFailure_.clear();return;}
+            if (!joinFailure_.isEmpty()) {
+                const auto failure = joinFailure_;
+                joinFailure_.clear();
+                if (!joinDialog_ && returnFromSession) { returnFromSession(failure); return; }
+                if (!joinDialog_) { if (presentPage) presentPage(this); else show(); }
+                SetError(failure);
+                return;
+            }
+            if (joinDialog_) joinDialog_->accept();
             if (returnFromSession) returnFromSession(notice);
             else {
                 if (presentPage) presentPage(this); else show();
@@ -818,8 +965,8 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, const QString& ou
     };
     shared_->admitted = [this,present,outputNotice]{
         if (closing_ || joinState_ == JoinState::Cancelling || joinState_ == JoinState::ReturningHome) return;
-        if (createDialog_) {
-            createDialog_->accept();
+        if (createDialog_ || joinDialog_) {
+            if (createDialog_) createDialog_->accept(); else joinDialog_->accept();
             directory_.Stop(); // The browser page was never shown, so it has no hide event.
         }
         SetJoinState(JoinState::Idle); present();
@@ -845,16 +992,24 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, const QString& ou
                     details_->setEnabled(true);
                     actionFooter_->setEnabled(true);
                     name_->setFocus();
-                } else if (presentPage) presentPage(this); else show();
-                if (!creating && error == Error::Forbidden) { passwordRejected_=suppliedPassword; PromptPassword(); return; }
+                } else if (!joinDialog_ && !returnFromSession) {
+                    if (presentPage) presentPage(this); else show();
+                }
+                if (!creating && error == Error::Forbidden && (joinDialog_ || !returnFromSession)) {
+                    passwordRejected_=suppliedPassword; PromptPassword(); return;
+                }
                 auto reason = v2::RoomError::AdmissionUnconfirmed;
                 if (error == Error::Full) reason = v2::RoomError::RoomFull;
                 if (error == Error::Closed) reason = v2::RoomError::RoomClosed;
                 if (error == Error::NotFound) reason = v2::RoomError::RoomNotFound;
                 if (error == Error::RateLimited) reason = v2::RoomError::RateLimited;
-                SetError(RoomEntryError(reason,creating)); return;
+                const auto failure = RoomEntryError(reason,creating);
+                if (!createDialog_ && !joinDialog_ && returnFromSession) returnFromSession(failure);
+                else SetError(failure);
+                return;
             }
             if (createDialog_) createDialog_->accept();
+            if (joinDialog_) joinDialog_->accept();
             if (returnFromSession) returnFromSession(notice);
             else { if (presentPage) presentPage(this); else show(); if (!notice.isEmpty()) Toast::show(this,notice); }
         });

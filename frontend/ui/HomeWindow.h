@@ -72,7 +72,7 @@ private:
     QPushButton* clearSearch_ = nullptr;
     QPushButton* refreshRoomsButton_ = nullptr;
     QLabel* directoryStatus_ = nullptr;
-    QLabel *hostHeading_ = nullptr, *countHeading_ = nullptr;
+    QLabel *roomCount_ = nullptr, *emptyHint_ = nullptr;
     bool shared_ = false;
     QLineEdit* search_ = nullptr;
 };

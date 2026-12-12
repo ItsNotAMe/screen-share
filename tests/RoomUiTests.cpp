@@ -579,6 +579,11 @@ void DirectoryStateScenario() {
     auto* row = directory.findChild<QFrame*>("HomeRoomRow"); Check(row);
     auto* join = row->findChild<QPushButton*>("HomeTinyButton");
     auto* viewers = row->findChild<QLabel*>("HomeViewerCount");
+    Check(row->height()==54 && row->findChild<QLabel*>("HomeHostNickname")->text()=="Hosted by Alex");
+    auto* count = directory.findChild<QLabel*>("HomeRoomCount");
+    directory.findChild<QLineEdit*>("roomSearch")->setText("aLex");
+    Check(count->text()=="1" && !row->isHidden());
+    directory.findChild<QLineEdit*>("roomSearch")->clear();
     Check(viewers->text() == "2 / 4" && viewers->accessibleName().contains("2 of 4"));
     join->click(); Check(joins == 1);
     directory.activateWindow(); join->setFocus(); Wait([&] { return join->hasFocus(); });
@@ -591,7 +596,7 @@ void DirectoryStateScenario() {
     Check(row->findChild<QLabel*>("HomePublicStatus") && !row->findChild<QLabel*>("HomeLockedStatus"));
     auto* search = directory.findChild<QLineEdit*>("roomSearch"); search->setText("not present");
     auto* empty = directory.findChild<QLabel*>("HomeEmptyState");
-    Check(row->isHidden() && empty && empty->isVisible() && empty->text() == "No matching rooms");
+    Check(row->isHidden() && empty && empty->isVisible() && empty->text() == "No matching rooms" && count->text()=="0");
     auto* clear = directory.findChild<QPushButton*>("clearRoomSearch"); Check(clear && clear->isVisible());
     if (const auto output = qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS"); !output.isEmpty()) {
         QDir().mkpath(output); QCoreApplication::processEvents();
@@ -612,13 +617,13 @@ void DirectoryStateScenario() {
     room.availability = HomeActiveRoom::Availability::Full;
     directory.setPushedRooms({room}); Check(!join->isEnabled() && join->text() == "Full");
     room.availability = HomeActiveRoom::Availability::Open; room.viewerLimit = 6;
-    directory.setPushedRooms({room}); Check(join->isEnabled() && !join->icon().isNull() && join->text() == "Join" && viewers->text() == "4 / 6");
+    directory.setPushedRooms({room}); Check(join->isEnabled() && join->icon().isNull() && join->text() == "Join" && viewers->text() == "4 / 6");
     Check(!join->toolTip().contains("reconnecting") && !join->toolTip().contains("full"));
     QCoreApplication::processEvents(); Check(join->geometry() == actionGeometry);
     join->click(); Check(joins == 2);
     room.viewerLimit = 0; directory.setPushedRooms({room}); Check(viewers->text() == "4");
     directory.setPushedRooms({});
-    Check(empty->isVisible() && empty->text() == "No open rooms" && clear->isHidden());
+    Check(empty->isVisible() && empty->text() == "No public rooms yet" && clear->isHidden());
 }
 void DirectoryAvailabilityScenario() {
     using Directory = screenshare::room::qt::RoomDirectory;
@@ -630,7 +635,10 @@ void DirectoryAvailabilityScenario() {
         {"full-room", "Work together", "full", 4, 4, true, "Sam"},
         {"reconnecting-room", "Movie night", "reconnecting", 1, 6, false, "Robin"}};
     for (bool home : {true, false}) {
-        if (!home) application.home()->findChild<QPushButton*>("HomeSecondary")->click();
+        if (!home) {
+            application.browser()->OpenJoin();
+            application.browser()->presentPage(application.browser());
+        }
         application.browser()->directory().Stop();
         Wait([&] { return !application.browser()->directory().running(); });
         application.browser()->directory().changed(status);
@@ -1448,10 +1456,12 @@ void NormalHomeScenario(const QUrl& origin) {
         if (size.height() >= 820) Check(host.browser()->findChild<QScrollArea*>("RoomBrowserScroll")->verticalScrollBar()->maximum() == 0);
         host.browser()->findChild<QPushButton*>("roomBack")->click();
         host.home()->findChild<QPushButton*>("HomeSecondary")->click();
-        Check(host.browser()->findChild<QPushButton*>("joinV2Room")->isVisible());
+        auto* invite = host.home()->findChild<QDialog*>("JoinRoomDialog");
+        Check(invite && !invite->isWindow() && invite->isVisible() && stack->currentWidget()==host.home());
         Check(!host.browser()->findChild<QPushButton*>("createV2Room")->isVisible());
         snapshot(QString("join-%1").arg(size.width()));
-        host.browser()->findChild<QPushButton*>("roomBack")->click();
+        invite->findChild<QPushButton*>("closeJoinRoom")->click();
+        Check(!invite->isVisible() && stack->currentWidget()==host.home());
     }
     for (int i = 0; i < 3; ++i) {
         host.home()->findChild<QPushButton*>("HomePrimary")->click();
@@ -1463,8 +1473,9 @@ void NormalHomeScenario(const QUrl& origin) {
     }
     Check(host.browser()->directory().connectionAttempts() >= attempts && stack->count() == 2);
     viewer.home()->findChild<QPushButton*>("HomeSecondary")->click();
-    Check(viewer.browser()->findChild<QLineEdit*>("joinRoomId")->text().isEmpty());
-    viewer.browser()->findChild<QPushButton*>("roomBack")->click();
+    auto* inviteDialog=viewer.home()->findChild<QDialog*>("JoinRoomDialog");
+    Check(inviteDialog && inviteDialog->findChild<QLineEdit*>("roomInvite")->text().isEmpty());
+    inviteDialog->reject();
     host.home()->findChild<QPushButton*>("HomePrimary")->click();
     host.browser()->findChild<QLineEdit*>("roomName")->setText("<b>Normal home</b>");
     host.browser()->findChild<QWidget*>("StreamPresets")->findChild<QButtonGroup*>()->button(1)->click();
@@ -1495,9 +1506,9 @@ void NormalHomeScenario(const QUrl& origin) {
     if(!previews.isEmpty()){QCoreApplication::processEvents();Check(viewer.window().grab().save(QDir(previews).filePath("room-list-populated.png")));}
     Check(selectedRow() == stableRow);
     selectedRow()->findChild<QPushButton*>("HomeTinyButton")->click();
-    Check(!viewer.session() && viewer.window().findChild<QStackedWidget*>("AppPageStack")->currentWidget()==viewer.browser());
-    Wait([&]{return viewer.browser()->findChild<QDialog*>("RoomPasswordDialog");});
-    auto* passwordPrompt=viewer.browser()->findChild<QDialog*>("RoomPasswordDialog");
+    Check(!viewer.session() && viewer.window().findChild<QStackedWidget*>("AppPageStack")->currentWidget()==viewer.home());
+    auto* passwordPrompt=viewer.home()->findChild<QDialog*>("JoinRoomDialog");
+    Check(passwordPrompt && passwordPrompt->findChild<QLineEdit*>("joinPassword")->isVisible());
     passwordPrompt->findChild<QLineEdit*>("joinPassword")->setText("normal-home-secret");
     passwordPrompt->findChild<QPushButton*>("joinWithPassword")->click();
     Wait([&] { return viewer.session() && viewer.session()->session().status().phase == RoomPhase::Active; });
@@ -3580,8 +3591,15 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(!dialog() && sample.home()->isVisible() && password->text().isEmpty());
         sample.home()->findChild<QPushButton*>("HomeSecondary")->click();
         QApplication::processEvents();
-        Check(browser->isVisible() && browser->findChild<QScrollArea*>("RoomBrowserScroll")->width()>550 && !create->isVisible());
-        browser->findChild<QPushButton*>("roomBack")->click();
+        auto* invite = sample.home()->findChild<QDialog*>("JoinRoomDialog");
+        Check(invite && invite->isVisible() && !browser->isVisible() && !create->isVisible());
+        auto* reference = invite->findChild<QLineEdit*>("roomInvite");
+        reference->setText("https://invalid.example/");
+        invite->findChild<QPushButton*>("joinWithPassword")->click();
+        Check(!browser->inRoom() && !invite->findChild<QLabel*>("browserError")->text().isEmpty());
+        QKeyEvent dismiss(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(reference,&dismiss);
+        Check(!invite->isVisible());
         open->click(); QApplication::processEvents();
         Check(dialog() && password->echoMode()==QLineEdit::Password && name->text()=="Friday games");
         Check(choices->button(1)->isChecked() && create->isVisible());
@@ -3614,6 +3632,36 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Wait([&]{ auto* share=shell.findChild<QPushButton*>("shareRoomScreen"); return share && share->isEnabled() && share->isVisible(); });
         Check(!dialog() && !sample.home()->isVisible() && password->text().isEmpty());
         Wait([&]{ return !browser->directory().running(); });
+        RoomApplication guest(origin, Factory(std::make_shared<proof::AudioEvidence>()), true,
+                              profiles.filePath("invite-guest.ini"), false, true);
+        guest.show();
+        Wait([&]{return guest.browser()->supportsSharedRooms();});
+        shell.findChild<QPushButton*>("copySharedRoomInvite")->click();
+        auto* joinCard=guest.home()->findChild<QPushButton*>("HomeSecondary");
+        auto* search=guest.home()->findChild<QLineEdit*>("roomSearch");
+        search->setText("Friday");
+        joinCard->click();
+        auto* popup=guest.home()->findChild<QDialog*>("JoinRoomDialog");
+        auto* join=popup->findChild<QPushButton*>("joinWithPassword");
+        popup->findChild<QPushButton*>("pasteInvite")->click();
+        auto* link=popup->findChild<QLineEdit*>("roomInvite");
+        Check(link->text().startsWith("screenshare://room/v3/"));
+        QApplication::sendEvent(link,&enter);
+        auto* secret=popup->findChild<QLineEdit*>("joinPassword");
+        Wait([&]{return secret->isVisible() && join->isEnabled();});
+        Check(guest.home()->isVisible() && !guest.browser()->isVisible() && !link->isVisible());
+        secret->setText("wrong");
+        join->click();
+        Wait([&]{return join->isEnabled() && popup->findChild<QLabel*>("browserError")->text().contains("Incorrect");});
+        Check(secret->text().isEmpty());
+        secret->setText("sample");
+        QApplication::sendEvent(secret,&enter);
+        Wait([&]{auto* leave=guest.window().findChild<QPushButton*>("leaveSharedRoom");return leave && leave->isVisible();});
+        Check(!guest.home()->findChild<QDialog*>("JoinRoomDialog"));
+        guest.window().findChild<QPushButton*>("leaveSharedRoom")->click();
+        Wait([&]{return !guest.browser()->inRoom() && guest.home()->isVisible();});
+        Check(search->text()=="Friday");
+        guest.window().close(); Wait([&]{return guest.finished();});
         shell.findChild<QPushButton*>("leaveSharedRoom")->click();
         Wait([&]{return !browser->inRoom() && sample.home()->isVisible();});
         open->setFocus(); open->click(); QApplication::processEvents();
@@ -3625,6 +3673,19 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         }
         dialog()->reject();
         Check(shell.focusWidget()==open);
+        if (const auto path=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS"); !path.isEmpty()) {
+            Wait([&]{return browser->directory().status().phase==screenshare::room::qt::RoomDirectory::Phase::Ready;});
+            shell.resize(1000,670);
+            sample.home()->setPushedRooms({
+                {"demo-1","Friday games",2,false,0,true,"Alice",4},
+                {"demo-2","Watch party",3,true,0,true,"Blair",7},
+                {"demo-3","Co-op night",1,false,0,true,"Casey",5},
+                {"demo-4","Study room",2,false,0,false,"Sam",2,HomeActiveRoom::Availability::Full},
+                {"demo-5","Design review",0,false,0,true,"",3}
+            },{},true);
+            QApplication::processEvents();
+            Check(shell.grab().save(QDir(path).filePath("quick-actions.png")));
+        }
         shell.close(); Wait([&]{return sample.finished();});
     }
     auto alice = app("Alice"), blair = app("Blair"), casey = app("Casey");
@@ -3635,6 +3696,32 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     Wait([&]{return !blair->browser()->directory().status().rooms.empty();});
     const auto id = blair->browser()->directory().status().rooms.front().id;
     Check(IsSharedRoomId(id));
+    if (!hostHandoff) {
+        RoomApplication guest(origin, Factory(std::make_shared<proof::AudioEvidence>()),true,
+                              profiles.filePath("list-guest.ini"),false,true);
+        guest.show();
+        Wait([&]{return guest.home()->findChild<QFrame*>("HomeRoomRow")!=nullptr;});
+        auto* home = guest.home();
+        auto* row = home->findChild<QFrame*>("HomeRoomRow");
+        Check(row->findChild<QLabel*>("HomeViewerCount")->text()=="1 / 5");
+        if (const auto path=qEnvironmentVariable("SCREENSHARE_UI_PREVIEWS"); !path.isEmpty()) {
+            Check(guest.window().grab().save(QDir(path).filePath("shared-home.png")));
+        }
+        row->findChild<QPushButton*>("HomeTinyButton")->click();
+        Wait([&]{return button(guest,"leaveSharedRoom") && button(guest,"leaveSharedRoom")->isVisible();});
+        button(guest,"leaveSharedRoom")->click();
+        Wait([&]{return !guest.browser()->inRoom() && home->isVisible();});
+        Check(!home->findChild<QDialog*>("JoinRoomDialog"));
+        home->findChild<QPushButton*>("HomeSecondary")->click();
+        auto* popup=home->findChild<QDialog*>("JoinRoomDialog");
+        popup->findChild<QLineEdit*>("roomInvite")->setText(id);
+        popup->findChild<QPushButton*>("joinWithPassword")->click();
+        Check(guest.browser()->inRoom());
+        popup->reject();
+        Wait([&]{return !guest.browser()->inRoom();});
+        Check(home->isVisible() && !guest.browser()->isVisible());
+        guest.window().close(); Wait([&]{return guest.finished();});
+    }
     for (auto* participant : {blair.get(),casey.get()}) {
         participant->browser()->OpenJoin(participant==casey.get()?MakeRoomLink(id):id);
         button(*participant,"joinV2Room")->click();
