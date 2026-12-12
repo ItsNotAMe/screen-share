@@ -77,9 +77,9 @@ try {
         -ZipPath build/release/ScreenShare-release-windows-x64.zip `
         -InstallerPath "build/release/ScreenShare-Setup-$version-windows-x64.exe" `
         -OutputPath $manifest -Notes @(
-            'Create a room where multiple people can share at once. Switch streams from the preview tiles.',
-            'See who is watching your screen and manage mouse, keyboard and controller access for each viewer.',
-            'Keep watching when the room creator leaves. Change your shared window without leaving the room.'
+            'Watch a stream in an always-on-top picture-in-picture window with optional click-through.',
+            'Join optional room voice chat. Start muted, use push to talk and adjust individual volumes.',
+            'Keep your playback volume and mute setting when switching streams.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
