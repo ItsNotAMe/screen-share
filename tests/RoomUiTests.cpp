@@ -3684,6 +3684,31 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         watch(*blair,a);
         audience(*alice,{"Blair","Casey"});
     }
+    {
+        // Playback changes in the floating player also belong to the next stream.
+        auto* panel=media(*casey,false);
+        auto* video=panel->findChild<QWidget*>("roomVideo");
+        button(*casey,"sessionPictureInPicture")->click();
+        auto* player=video->window();
+        auto* gain=player->findChild<QSlider*>("sessionVolume");
+        auto* mute=player->findChild<QPushButton*>("sessionMute");
+        Check(gain && mute);
+        const auto initial=panel->session().status().playback.selected;
+        gain->setValue(32);mute->click();
+        Wait([&]{const auto applied=panel->session().status().playback.selected;
+            return applied.volume==32 && applied.muted!=initial.muted;});
+        player->findChild<QPushButton*>("playerBack")->click();
+        watch(*casey,b);
+        const auto switched=media(*casey,false)->session().status().playback.selected;
+        Check(switched.volume==32 && switched.muted!=initial.muted);
+        button(*casey,"sessionMute")->click();
+        casey->window().findChild<QSlider*>("sessionVolume")->setValue(int(initial.volume));
+        // Switch back immediately, before the slider submits its update.
+        watch(*casey,a);
+        const auto restored=media(*casey,false)->session().status().playback.selected;
+        Check(restored.volume==initial.volume && restored.muted==initial.muted);
+        audience(*alice,{"Blair","Casey"});
+    }
     auto* watcherSettings=openSettings(*casey,{"Playback"},"Playback")->currentWidget();
     auto* watcherDetails=watcherSettings->findChild<QPushButton*>("sessionDetails");
     watcherDetails->click();Check(watcherSettings->findChild<QWidget*>("SharedStreamDetails")->isVisible());

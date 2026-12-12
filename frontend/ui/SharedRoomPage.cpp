@@ -817,7 +817,14 @@ void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QSt
 void SharedRoomPage::MediaClosed(bool publishing) {
     auto& panel = publishing ? publisher_ : viewer_;
     if (!panel) return;
-    if(!publishing){gameMouse_=panel->inputControls()->gameMouse();panel->inputControls()->viewerMenu()->hide();}
+    if(!publishing){
+        gameMouse_=panel->inputControls()->gameMouse();
+        panel->inputControls()->viewerMenu()->hide();
+        const auto playback=panel->playbackForNextStream();
+        defaults_.media.playbackVolume=playback.volume;
+        defaults_.media.playbackMuted=playback.muted;
+        defaults_.media.playbackDeviceId=playback.deviceId;
+    }
     else static_cast<AudienceButton*>(audience_)->access->hide();
     auto* tabs=settingsDrawer_->tabs;
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));

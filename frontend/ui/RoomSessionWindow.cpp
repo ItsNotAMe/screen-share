@@ -1240,6 +1240,11 @@ void RoomSessionWindow::RefreshHostPreview() {
     });
     previewWorker_->start();
 }
+screenshare::media::PlaybackSelection RoomSessionWindow::playbackForNextStream() const {
+    // A stream switch can beat the volume slider's debounce timer. Keep the
+    // latest controls, but only reuse an output device the session accepted.
+    return {session_.status().playback.selected.deviceId, unsigned(playbackVolume_->value()), playbackMuted_->isChecked()};
+}
 void RoomSessionWindow::revokeControl() { if (gamepad_) gamepad_->Revoke(); }
 void RoomSessionWindow::setProfileNickname(const QString& nickname) {
     const auto edit=++profileNicknameEdit_;

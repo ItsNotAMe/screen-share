@@ -34,6 +34,7 @@ public:
     QWidget* sharedActions() const { return sharedActions_; }
     QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
     RoomGamepadControl* inputControls() const { return gamepad_; }
+    screenshare::media::PlaybackSelection playbackForNextStream() const;
     bool leaveSharedDetails(bool restoreFocus);
     void setVideoOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
