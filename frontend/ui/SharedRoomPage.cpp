@@ -537,14 +537,18 @@ void SharedRoomPage::RefreshVoiceIndicators() {
         auto* row=static_cast<MemberRow*>(memberRows_.value(member.id));
         if(!row)continue;
         const auto state=voice_->indicator(member.voice);
-        if(row->voice->accessibleName()==state)continue;
+        const auto previous=row->voice->accessibleName();
+        if(previous==state)continue;
         row->voice->setAccessibleName(state);row->voice->setToolTip(state);
         row->voice->setVisible(!state.isEmpty());
         const bool speaking=state=="Speaking";
         setFlag(row->avatar,"speaking",speaking);
         if(state.isEmpty())continue;
-        const auto icon=speaking?"speaking":state=="Mic on"?"mic":state=="Connecting"?"headphones":"mic-off";
-        const auto color=speaking?"#82e6d0":state=="Voice unavailable"?"#ffafa1":"#b2c6be";
+        // Speech changes the avatar ring and accessible status only.
+        const bool micOn=speaking || state=="Mic on";
+        if(micOn && (previous=="Speaking" || previous=="Mic on"))continue;
+        const auto icon=micOn?"mic":state=="Connecting"?"headphones":"mic-off";
+        const auto color=state=="Voice unavailable"?"#ffafa1":"#b2c6be";
         row->voice->setPixmap(uiIcon(icon,color).pixmap(16,16));
     }
 }

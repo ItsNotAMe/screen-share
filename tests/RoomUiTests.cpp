@@ -4358,13 +4358,18 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(joined->text()=="Muted");
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
         Check(joined->text()=="Mic on");
+        auto* ownMic=ownAvatar->parentWidget()->findChild<QLabel*>("memberVoice");
+        Check(ownMic && ownMic->accessibleName()=="Mic on" && !ownMic->pixmap().isNull());
+        const auto micIcon=ownMic->pixmap().cacheKey();
         Wait([&]{return ring() && indicators("Speaking")==1;});
+        Check(ownMic->accessibleName()=="Speaking" && ownMic->pixmap().cacheKey()==micIcon);
         if(!previews.isEmpty())snapshot(*casey,"voice-speaking.png");
         shortcuts->shortcut(GlobalShortcuts::Talk,true);
         shortcuts->shortcut(GlobalShortcuts::Talk,false);
         Check(joined->text()=="Mic on");
         shortcuts->shortcut(GlobalShortcuts::Microphone,true);
         Check(joined->text()=="Muted" && !ring());
+        Check(ownMic->accessibleName()=="Muted" && ownMic->pixmap().cacheKey()!=micIcon);
         auto* hangup=button(*casey,"leaveVoice");
         Check(hangup->accessibleName()=="Leave voice" && !hangup->icon().pixmap(hangup->iconSize()).isNull());
         if(!previews.isEmpty())Check(hangup->grab().save(QDir(previews).filePath("leave-voice.png")));
