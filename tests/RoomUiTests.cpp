@@ -421,6 +421,18 @@ public:
     void Retire() noexcept override {source_->Retire();}
     void Rebuild() override {source_->Rebuild();}
 };
+AudioDevices::List TestAudioDevices(RoomProfile::Device role) {
+    using Source = screenshare::AudioCaptureSource;
+    if (role == RoomProfile::Device::Microphone)
+        return {{Source::Microphone,L"mic-id",L"USB microphone"}, {Source::Microphone,L"mic-id-2",L"USB microphone"}};
+    return {{Source::SystemOutput,L"headset-id",L"Headphones (USB Audio)"}, {Source::SystemOutput,L"speaker-id",L"Desktop speakers"}};
+}
+void SelectAudioDevice(QWidget* owner, const char* name, int index) {
+    auto* field = owner->findChild<QComboBox*>(name);
+    Check(field && field->isVisible() && index < field->count());
+    field->setCurrentIndex(index);
+    field->activated(index);
+}
 QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSize captureSize=QSize(320,180), std::shared_ptr<std::atomic_bool> closed={}, std::shared_ptr<std::atomic_bool> minimized={}, std::shared_ptr<std::atomic_bool> failed={}, webrtc::scoped_refptr<webrtc::I420Buffer> example={}) {
     return [audio,captureSize,closed,minimized,failed,example](WindowsRoomRuntimeOptions windows) -> RoomRuntimeFactory {
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
@@ -1212,7 +1224,12 @@ void NormalHomeScenario(const QUrl& origin) {
     RoomApplication host(origin, [factory = Factory(audio), &createdPreferences](WindowsRoomRuntimeOptions options) {
         createdPreferences = options.preferences; return factory(std::move(options));
     }, true, hostFile, false, true);
-    RoomApplication viewer(origin, Factory(audio), true, profiles.filePath("normal-viewer.ini"), false, true);
+    const auto viewerProfile = profiles.filePath("normal-viewer.ini");
+    Check(RoomProfile(viewerProfile).saveDeviceKey(RoomProfile::Device::Output, AudioDevices::key(L"headset-id")));
+    RoomApplication viewer(origin, Factory(audio), true, viewerProfile, false, true);
+    viewer.browser()->listDevices = TestAudioDevices;
+    bool attached = true;
+    host.browser()->listDevices = [&](RoomProfile::Device role) { return attached ? TestAudioDevices(role) : AudioDevices::List{}; };
     host.show(); viewer.show();
     Check(host.window().focusWidget() == &host.window());
     Check(viewer.window().focusWidget() == &viewer.window());
@@ -1286,12 +1303,38 @@ void NormalHomeScenario(const QUrl& origin) {
         Check(host.browser()->findChild<QLineEdit*>("roomName")->text() == "Friday games");
         host.window().findChild<QPushButton*>("TitleSettings")->click();
         auto* settingsPage = host.window().findChild<QWidget*>("ProfilePreferences"); Check(settingsPage && !settingsPage->isWindow());
+        snapshot(QString("settings-%1").arg(size.width()));
+        auto* audioTab = settingsPage->findChild<QPushButton*>("preferencesAudio");
+        audioTab->click();
+        SelectAudioDevice(settingsPage,"profileMicrophone",2);
+        SelectAudioDevice(settingsPage,"profileOutput",1);
+        using Device = RoomProfile::Device;
+        Check(RoomProfile(hostFile).deviceKey(Device::Microphone)==AudioDevices::key(L"mic-id-2"));
+        Check(RoomProfile(hostFile).deviceKey(Device::Output)==AudioDevices::key(L"headset-id"));
+        QFile savedProfile(hostFile);
+        Check(savedProfile.open(QIODevice::ReadOnly));
+        const auto bytes=savedProfile.readAll(); savedProfile.close();
+        Check(!bytes.contains("headset-id") && !bytes.contains("mic-id") && !bytes.contains("USB microphone"));
+        snapshot(QString("audio-%1").arg(size.width()));
+        attached=false;
+        settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
+        audioTab->click();
+        auto* input=settingsPage->findChild<QComboBox*>("profileMicrophone");
+        Check(input->currentText().contains("unavailable") && !input->currentData().isValid());
+        Check(RoomProfile(hostFile).deviceKey(Device::Microphone)==AudioDevices::key(L"mic-id-2"));
+        attached=true;
+        settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
+        audioTab->click();
+        Check(input->currentIndex()==2 && settingsPage->findChild<QComboBox*>("profileOutput")->currentIndex()==1);
+        Check(input->itemText(1)!=input->itemText(2));
+        SelectAudioDevice(settingsPage,"profileMicrophone",0);
+        SelectAudioDevice(settingsPage,"profileOutput",0);
+        Check(RoomProfile(hostFile).deviceKey(Device::Microphone).isEmpty() && RoomProfile(hostFile).deviceKey(Device::Output).isEmpty());
         auto* focusedVolume = settingsPage->findChild<QSpinBox*>("profileVolume");
         focusedVolume->setFocus();
         QMouseEvent emptyClick(QEvent::MouseButtonPress, QPointF(4,4), QPointF(settingsPage->mapToGlobal(QPoint(4,4))), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(settingsPage, &emptyClick);
         Check(host.window().focusWidget() == nullptr);
-        snapshot(QString("settings-%1").arg(size.width()));
         settingsPage->findChild<QPushButton*>("preferencesSharing")->click();
         auto* fps = settingsPage->findChild<QComboBox*>("profileFps");
         auto* include = settingsPage->findChild<QCheckBox*>("profileAudio");
@@ -1327,9 +1370,11 @@ void NormalHomeScenario(const QUrl& origin) {
         Check(RoomProfile(hostFile).shortcut("talk")==0 && talk->text()=="Set shortcut");
         settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
         if (!previews.isEmpty()) {
+            audioTab->click();
             auto* volume = settingsPage->findChild<QSpinBox*>("profileVolume");
             volume->setFocus(); volume->selectAll();
             snapshot(QString("volume-focused-%1").arg(size.width()));
+            settingsPage->findChild<QPushButton*>("preferencesGeneral")->click();
             auto* decoder = settingsPage->findChild<QComboBox*>("profileDecoder");
             decoder->showPopup(); QCoreApplication::processEvents();
             Check(!decoder->view()->verticalScrollBar()->isVisible());
@@ -1457,6 +1502,7 @@ void NormalHomeScenario(const QUrl& origin) {
     passwordPrompt->findChild<QPushButton*>("joinWithPassword")->click();
     Wait([&] { return viewer.session() && viewer.session()->session().status().phase == RoomPhase::Active; });
     Wait([&] { return viewer.session()->session().frameStatistics().received >= 3; });
+    Check(viewer.session()->session().status().playback.selected.deviceId==L"headset-id");
     std::optional<RoomCloseReason> observedClosure;
     auto observeEnd=viewer.session()->session().statusChanged;
     viewer.session()->session().statusChanged=[&,observeEnd](const auto& status) {
@@ -4242,17 +4288,34 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         QApplication::sendEvent(joined,&down);Check(joined->text()=="Mic on");
         QApplication::sendEvent(joined,&up);Check(joined->text()=="Hold to talk");
         push->click();joined->click();Check(joined->text()=="Mic on");
+        casey->browser()->listDevices = TestAudioDevices;
+        button(*casey,"TitleSettings")->click();
+        button(*casey,"preferencesAudio")->click();
+        Check(joined->text()=="Mic on");
+        SelectAudioDevice(&casey->window(),"profileOutput",1);
+        Wait([&]{return watched->session().status().playback.selected.deviceId==L"headset-id";});
+        Check(joined->text()=="Mic on");
+        SelectAudioDevice(&casey->window(),"profileMicrophone",1);
+        Check(joined->text()=="Muted");
+        SelectAudioDevice(&casey->window(),"profileOutput",0);
+        Wait([&]{return watched->session().status().playback.selected.deviceId.empty();});
+        button(*casey,"preferencesBack")->click();
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        Check(media(*casey,false)==watched && joined->text()=="Muted");
+        joined->click();Check(joined->text()=="Mic on");
         button(*casey,"leaveVoice")->click();
         Wait([&]{return enter->isVisible() && enter->isEnabled() && enter->accessibleName().contains("2 in voice");});
         Check(indicators("Mic on")==0 && media(*casey,false)==watched);
         enter->click();Wait([&]{return joined->isVisible() && joined->text()=="Muted" && indicators("Mic on")==1;});
         button(*casey,"TitleSettings")->click();
+        button(*casey,"preferencesAudio")->click();
         auto* show=casey->window().findChild<QCheckBox*>("profileShowVoice");
         Check(show && show->isChecked());show->click();
         Check(!RoomProfile(profiles.filePath("Casey.ini")).showVoice());
         button(*casey,"preferencesBack")->click();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         Check(!enter->isVisible() && !joined->isVisible());
         button(*casey,"TitleSettings")->click();
+        button(*casey,"preferencesAudio")->click();
         casey->window().findChild<QCheckBox*>("profileShowVoice")->click();
         button(*casey,"preferencesBack")->click();
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);

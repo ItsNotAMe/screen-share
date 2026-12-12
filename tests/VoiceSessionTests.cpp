@@ -78,7 +78,7 @@ struct Participant {
                                              if (echo) return std::make_unique<EchoMic>(e, ref, talk);
                                              return std::make_unique<TestMic>(e);
                                          },
-                                         [e = audio] { return std::make_unique<proof::MeasuredPlayout>(e); }}, reference) {}
+                                         [e = audio] { return std::make_unique<proof::MeasuredPlayout>(e); }}, reference, false) {}
 };
 void TestCall() {
     Participant a(1), b(2), c(3, true);
@@ -205,12 +205,23 @@ void TestCall() {
     b.audio->captureUnavailable = false;
     b.voice.SetMicrophone(true);
     wait("B to A audio", [&] { return a.audio->audibleBlocks >= prior + 5 && !a.state.peers[2].muted; });
+    auto replacement = std::make_shared<proof::AudioEvidence>();
+    a.voice.SetOutputDevice([replacement] { return std::make_unique<proof::MeasuredPlayout>(replacement); });
+    wait("new output receives voice", [&] { return !a.audio->liveOutputs && replacement->audibleBlocks >= 5; });
+    b.voice.SetInputDevice([replacement] { return std::make_unique<TestMic>(replacement); });
+    wait("input switch mutes", [&] { return !b.audio->liveCaptures && a.state.peers[2].muted && replacement->quietStreak >= 12; });
+    if (replacement->captureStarts) throw std::runtime_error("New input recorded without explicit unmute");
+    const auto newOutput = replacement->audibleBlocks.load();
+    b.voice.SetMicrophone(true);
+    wait("new input after explicit unmute", [&] {
+        return replacement->liveCaptures && replacement->audibleBlocks >= newOutput + 5 && !a.state.peers[2].muted;
+    });
     const auto before = c.audio->audibleBlocks.load();
     a.voice.SetPeers({});
     b.voice.SetPeers({{3, 100}});
     c.voice.SetPeers({{2, 100}});
     wait("remaining peers continue", [&] {
-        return !a.audio->liveOutputs && c.audio->audibleBlocks >= before + 5 && c.state.peers.size() == 1 &&
+        return !replacement->liveOutputs && c.audio->audibleBlocks >= before + 5 && c.state.peers.size() == 1 &&
                c.state.peers[2].connected;
     });
 }

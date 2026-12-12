@@ -507,6 +507,12 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
         if (profileChanged) profileChanged();
     };
     dialog->voiceChanged = [this](bool show) { if (shared_) shared_->setVoiceVisible(show); };
+    dialog->listDevices = listDevices;
+    dialog->inputChanged = [this](const QByteArray& key) { if (shared_) shared_->setInputDevice(key); };
+    dialog->outputChanged = [this](const QString& id, const QString& name) {
+        if (shared_) shared_->setOutputDevice(id,name);
+        if (active_) active_->setOutputDevice(id,name);
+    };
     if (stack) {
         stack->addWidget(dialog); stack->setCurrentWidget(dialog); dialog->show();
     } else dialog->show();
@@ -730,17 +736,24 @@ void RoomBrowserWindow::Launch(bool host) {
             StreamFields{preset_, resolution_, fps_, bitrate_}.apply(config.media.preferences);
         }
         const auto playback = profile_.playback();
+        QString outputNotice;
+        if (sharedRoom || !host) {
+            const auto output = RoomProfile::Device::Output;
+            const auto saved = AudioDevices::resolve(output, profile_.deviceKey(output), listDevices);
+            if (saved) config.media.playbackDeviceId = *saved;
+            else outputNotice = "Saved output unavailable. Using the Windows default.";
+        }
         config.media.playbackVolume = playback.volume; config.media.playbackMuted = playback.muted;
         SetError();
         if (sharedRoom) {
             config.media.preferHardwareDecoding = profile_.decoder() != "software";
-            LaunchShared(std::move(config)); return;
+            LaunchShared(std::move(config),outputNotice); return;
         }
         active_ = std::make_unique<RoomSessionWindow>(std::move(config), factory_, loopback_, &profile_);
         if (!host) {
             SetJoinState(JoinState::Joining);
             auto update = active_->session().statusChanged;
-            active_->session().statusChanged = [this, update, suppliedPassword = !password_->text().isEmpty(), admitted = false](const auto& status) mutable {
+            active_->session().statusChanged = [this, update, outputNotice, suppliedPassword = !password_->text().isEmpty(), admitted = false](const auto& status) mutable {
                 if (update) update(status);
                 if (joinState_==JoinState::Cancelling || joinState_==JoinState::ReturningHome) return;
                 if(!closing_ && active_ && status.removedByHost && status.phase==v2::RoomPhase::Stopped && joinFailure_.isEmpty()) {
@@ -753,6 +766,7 @@ void RoomBrowserWindow::Launch(bool host) {
                     admitted = true;
                     SetJoinState(JoinState::Idle);
                     if(presentPage)presentPage(active_.get());else {active_->show();hide();}
+                    if (!outputNotice.isEmpty()) Toast::show(active_.get(),outputNotice);
                 }
                 if(!closing_ && active_ && !admitted && status.phase==v2::RoomPhase::Failed && status.error!=v2::RoomError::AdmissionDenied) {
                     joinFailure_=RoomEntryError(status.error);
@@ -794,7 +808,7 @@ void RoomBrowserWindow::Launch(bool host) {
         }
     } catch (...) { SetJoinState(JoinState::Idle);SetError("Invalid room or capture settings."); }
 }
-void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
+void RoomBrowserWindow::LaunchShared(RoomSessionConfig config, const QString& outputNotice) {
     const bool creating = config.room.host;
     const bool suppliedPassword = !config.room.password.empty();
     shared_ = std::make_unique<SharedRoomPage>(std::move(config),factory_,loopback_,enumerateSources_,&profile_);
@@ -802,13 +816,14 @@ void RoomBrowserWindow::LaunchShared(RoomSessionConfig config) {
     auto present = [this] {
         if (presentPage) presentPage(shared_.get()); else { shared_->show(); hide(); }
     };
-    shared_->admitted = [this,present]{
+    shared_->admitted = [this,present,outputNotice]{
         if (closing_ || joinState_ == JoinState::Cancelling || joinState_ == JoinState::ReturningHome) return;
         if (createDialog_) {
             createDialog_->accept();
             directory_.Stop(); // The browser page was never shown, so it has no hide event.
         }
         SetJoinState(JoinState::Idle); present();
+        if (!outputNotice.isEmpty()) Toast::show(shared_.get(),outputNotice);
         shortcuts_.triggered = [this](GlobalShortcuts::Action action, bool pressed) {
             if (shared_ && (!closing_ || !pressed)) shared_->shortcut(action, pressed);
         };

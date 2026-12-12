@@ -23,6 +23,8 @@ public:
         if (loopbackDevices_ && !requested_) loopbackDevices_ = std::move(devices);
     }
     void setPreference(bool show);
+    void setInputDevice(const QByteArray& key);
+    void setOutputDevice(const std::wstring& id);
     void toggleMic();
     void holdToTalk(bool pressed);
     void setCompact(bool compact);
@@ -43,6 +45,7 @@ private:
     bool eventFilter(QObject*, QEvent*) override;
     Connection& connection_;
     std::optional<screenshare::media::PcmEndpointFactories> loopbackDevices_;
+    screenshare::media::PcmEndpointFactories devices_;
     bool visible_, supported_ = false, requested_ = false, microphone_ = false;
     qint64 self_ = 0;
     bool compact_ = false;

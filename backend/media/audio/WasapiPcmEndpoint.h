@@ -5,5 +5,5 @@
 namespace screenshare::media {
 PcmEndpointFactories WasapiPcmEndpoints(AudioCaptureConfig capture, std::wstring playbackDeviceId = {});
 // Expose microphone route changes to voice instead of following them automatically.
-PcmEndpointFactories WasapiVoiceEndpoints();
+PcmEndpointFactories WasapiVoiceEndpoints(std::wstring microphone = {}, std::wstring output = {});
 }

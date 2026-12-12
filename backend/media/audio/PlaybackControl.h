@@ -31,7 +31,18 @@ public:
         queued_ = std::make_unique<Request>(Request{std::move(selection), std::move(factory), {}}); busy_ = true;
         return queued_->reply.get_future();
     }
-    std::unique_ptr<Request> Take() { std::lock_guard lock(mutex_); return std::move(queued_); }
+    // Voice has no volume transaction. Remember its latest route even before
+    // the first peer connects and retire the old speaker on the audio worker.
+    void RouteVoice(Factory factory) {
+        std::lock_guard lock(mutex_);
+        factory_ = std::move(factory);
+        reroute_ = active_;
+    }
+    std::unique_ptr<Request> Take(Factory& route) {
+        std::lock_guard lock(mutex_);
+        if (reroute_) { route = factory_; reroute_ = false; }
+        return std::move(queued_);
+    }
     void Complete(std::unique_ptr<Request> request, AudioUpdateError error) {
         if (!request) return;
         std::lock_guard lock(mutex_);
@@ -50,7 +61,7 @@ private:
     Factory factory_;
     const std::function<void(const PcmBlock&)> rendered_;
     std::unique_ptr<Request> queued_;
-    bool active_ = false, busy_ = false, closed_ = false;
+    bool active_ = false, busy_ = false, closed_ = false, reroute_ = false;
 };
 
 // Runs entirely on the existing ADM playout worker, without an extra audio queue.
@@ -99,7 +110,10 @@ public:
     void Write(const PcmBlock& block, std::stop_token stop) override {
         if (stop.stop_requested()) return;
         if (device_ && device_->DeviceChanged()) Reroute();
-        if (auto request = control_->Take()) {
+        PlaybackControl::Factory route;
+        auto request = control_->Take(route);
+        if (route) { factory_ = std::move(route); Reroute(); }
+        if (request) {
             try {
                 std::unique_ptr<PcmPlayoutEndpoint> replacement;
                 if (!device_ || request->selected.deviceId != selected_.deviceId) {

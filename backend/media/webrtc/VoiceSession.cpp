@@ -5,7 +5,6 @@
 #include "media/audio/PlaybackControl.h"
 #include "media/audio/RoomEchoReference.h"
 #include "media/audio/SilentPcmCapture.h"
-#include "media/audio/WasapiPcmEndpoint.h"
 #include "api/jsep.h"
 #include "api/audio/builtin_audio_processing_builder.h"
 #include "api/environment/environment_factory.h"
@@ -26,10 +25,11 @@ using MicrophoneIssue = VoiceSession::MicrophoneIssue;
 struct Gate {
     std::atomic<uint64_t> epoch{0};
     std::atomic<MicrophoneIssue> issue{MicrophoneIssue::None};
+    std::mutex mutex;
+    decltype(PcmEndpointFactories::capture) open;
 };
 class VoiceCapture final : public PcmCaptureEndpoint {
     std::shared_ptr<Gate> gate_;
-    std::function<std::unique_ptr<PcmCaptureEndpoint>()> open_;
     std::unique_ptr<PcmCaptureEndpoint> mic_;
     std::shared_ptr<RoomEchoReference> echo_;
     webrtc::scoped_refptr<webrtc::AudioProcessing> processor_;
@@ -48,7 +48,13 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         config.noise_suppression.enabled = true;
         processor_ = webrtc::BuiltinAudioProcessingBuilder(config).Build(webrtc::CreateEnvironment());
         if (!processor_ || processor_->Initialize() != 0) throw std::runtime_error("Voice processing failed");
-        mic_ = open_();
+        decltype(gate_->open) open;
+        {
+            std::lock_guard lock(gate_->mutex);
+            if (active_ != gate_->epoch) throw std::runtime_error("Microphone permission changed");
+            open = gate_->open;
+        }
+        mic_ = open();
         if (!mic_) throw std::runtime_error("Missing voice microphone");
         mic_->Start(stop);
         echo_->Enable(true);
@@ -67,8 +73,8 @@ class VoiceCapture final : public PcmCaptureEndpoint {
         for (size_t i = 0; i < input.size(); ++i) block[2*i] = block[2*i+1] = input[i];
     }
 public:
-    VoiceCapture(std::shared_ptr<Gate> gate, decltype(open_) open, std::shared_ptr<RoomEchoReference> echo)
-        : gate_(std::move(gate)), open_(std::move(open)), echo_(std::move(echo)) {}
+    VoiceCapture(std::shared_ptr<Gate> gate, std::shared_ptr<RoomEchoReference> echo)
+        : gate_(std::move(gate)), echo_(std::move(echo)) {}
     ~VoiceCapture() override { Close(); }
     void Start() override { silence_.Start(); }
     bool Read(PcmBlock& block, std::stop_token stop) override {
@@ -256,21 +262,22 @@ struct VoiceSession::State {
     std::shared_ptr<PlaybackControl> playback;
     bool stopping = false;
 
-    State(Seat id, std::optional<PcmEndpointFactories> synthetic, std::shared_ptr<RoomEchoReference> echo) : self(id), stun(!synthetic) {
+    State(Seat id, PcmEndpointFactories devices, std::shared_ptr<RoomEchoReference> echo, bool useStun) : self(id), stun(useStun) {
         if (self <= 0 || !thread->Start()) throw std::runtime_error("Voice startup failed");
         if (!echo) echo = std::make_shared<RoomEchoReference>();
-        thread->PostTask([this, synthetic = std::move(synthetic), echo = std::move(echo)] {
+        gate->open = std::move(devices.capture);
+        playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, std::move(devices.playout), [echo](const PcmBlock& block) {
+            echo->Push(RoomEchoReference::Source::Voice, block);
+        });
+        thread->PostTask([this, echo = std::move(echo)] {
             try {
-                auto devices = synthetic ? *synthetic : WasapiVoiceEndpoints();
-                playback = std::make_shared<PlaybackControl>(PlaybackSelection{}, devices.playout, [echo](const PcmBlock& block) {
-                    echo->Push(RoomEchoReference::Source::Voice, block);
-                });
-                devices.playout = [p = playback] { return std::make_unique<ControlledPcmPlayout>(p); };
-                devices.capture = [g = gate, open = devices.capture, echo] {
-                    return std::make_unique<VoiceCapture>(g, open, echo);
+                PcmEndpointFactories endpoints;
+                endpoints.playout = [p = playback] { return std::make_unique<ControlledPcmPlayout>(p); };
+                endpoints.capture = [g = gate, echo] {
+                    return std::make_unique<VoiceCapture>(g, echo);
                 };
                 engine = std::make_unique<MediaEngine>(
-                    CreatePcmAudioDeviceModule(devices, std::make_shared<PcmAudioDiagnostics>()), nullptr, nullptr);
+                    CreatePcmAudioDeviceModule(endpoints, std::make_shared<PcmAudioDiagnostics>()), nullptr, nullptr);
                 track = engine->CreateAudioTrack();
                 track->set_enabled(false);
                 Tick();
@@ -334,9 +341,17 @@ struct VoiceSession::State {
     }
 };
 
-VoiceSession::VoiceSession(Seat id, std::optional<PcmEndpointFactories> synthetic, std::shared_ptr<RoomEchoReference> echo)
-    : state_(std::make_unique<State>(id, std::move(synthetic), std::move(echo))) {}
+VoiceSession::VoiceSession(Seat id, PcmEndpointFactories devices, std::shared_ptr<RoomEchoReference> echo, bool useStun)
+    : state_(std::make_unique<State>(id, std::move(devices), std::move(echo), useStun)) {}
 VoiceSession::~VoiceSession() = default;
+void VoiceSession::SetInputDevice(decltype(PcmEndpointFactories::capture) open) {
+    std::lock_guard lock(state_->gate->mutex);
+    SetMicrophone(false);
+    state_->gate->open = std::move(open);
+}
+void VoiceSession::SetOutputDevice(decltype(PcmEndpointFactories::playout) open) {
+    state_->playback->RouteVoice(std::move(open));
+}
 void VoiceSession::SetMicrophone(bool enabled) {
     auto& epoch = state_->gate->epoch;
     auto previous = epoch.load();

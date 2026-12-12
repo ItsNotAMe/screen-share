@@ -22,6 +22,8 @@ public:
     void revokeControl();
     void shortcut(GlobalShortcuts::Action, bool pressed);
     void setVoiceVisible(bool);
+    void setInputDevice(const QByteArray& key);
+    void setOutputDevice(const QString& id, const QString& name);
     void setNickname(const QString& name) { connection_.Rename(name); }
     std::function<void()> admitted;
     std::function<void(Error, const QString&)> finished;

@@ -35,6 +35,7 @@ public:
     QWidget* sharedSettingsPage() const { return sharedSettingsPage_; }
     RoomGamepadControl* inputControls() const { return gamepad_; }
     screenshare::media::PlaybackSelection playbackForNextStream() const;
+    void setOutputDevice(const QString& id, const QString& name);
     bool leaveSharedDetails(bool restoreFocus);
     void setVideoOverlay(QWidget* panel);
     void setCompactSharedActions(bool);
@@ -76,6 +77,8 @@ private:
     QLabel* audioState_;
     QLabel* audioHealth_;
     QComboBox* playbackDevice_;
+    QTimer* playbackDelay_ = nullptr;
+    std::optional<std::wstring> preferredOutput_;
     QSpinBox* playbackVolume_;
     QCheckBox* playbackMuted_;
     QPushButton *applyPlayback_, *refreshPlayback_;

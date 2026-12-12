@@ -4,6 +4,7 @@
 #include <QStylePainter>
 #include <QStyleOptionComboBox>
 #include <QToolTip>
+#include <functional>
 
 // Windows endpoint and controller names can be wider than the settings drawer.
 class DeviceNameCombo : public QComboBox {
@@ -11,6 +12,8 @@ public:
     explicit DeviceNameCombo(QWidget* parent=nullptr):QComboBox(parent){
         setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon);setMinimumContentsLength(8);
     }
+    std::function<void()> refresh;
+    void showPopup() override { if (refresh) refresh(); QComboBox::showPopup(); }
 protected:
     void paintEvent(QPaintEvent*) override{
         QStylePainter painter(this);QStyleOptionComboBox option;initStyleOption(&option);

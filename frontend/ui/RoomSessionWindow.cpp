@@ -84,11 +84,6 @@ public:
     QSize sizeHint() const override{return (layout()->sizeHint()+QSize(12,8)).expandedTo(QSize(0,36));}
     QSize minimumSizeHint() const override{return sizeHint();}
 };
-class OutputDeviceCombo final : public DeviceNameCombo {
-public:
-    std::function<void()> refresh;
-    void showPopup() override {if(refresh)refresh();QComboBox::showPopup();}
-};
 class SessionVolumeSlider final : public QSlider {
 public:
     SessionVolumeSlider() : QSlider(Qt::Horizontal) {setFixedHeight(36);setAccessibleName("Playback volume");}
@@ -249,7 +244,8 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto* playbackWidget = new QWidget(this); auto* playbackForm = new QFormLayout(playbackWidget);
     playbackForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     playbackWidget->setVisible(!config.room.host); layout->addWidget(playbackWidget);
-    playbackDevice_ = new OutputDeviceCombo; playbackDevice_->setObjectName("playbackDevice");
+    auto* output = new DeviceNameCombo;
+    playbackDevice_ = output; playbackDevice_->setObjectName("playbackDevice");
     playbackDevice_->addItem(config.media.playbackDeviceId.empty() ? "Default output" : "Current output", QString::fromStdWString(config.media.playbackDeviceId));
     playbackForm->addRow("Playback device", playbackDevice_);
     playbackVolume_ = new QSpinBox; playbackVolume_->setRange(0, 100); playbackVolume_->setSuffix("%");
@@ -274,7 +270,7 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             auto index = playbackDevice_->findData(selected); if(index<0){playbackDevice_->addItem(label,selected);index=playbackDevice_->count()-1;} playbackDevice_->setCurrentIndex(index);
         } catch (...) { playbackError("Could not enumerate output devices."); }
     });
-    static_cast<OutputDeviceCombo*>(playbackDevice_)->refresh=[this]{refreshPlayback_->click();};
+    output->refresh=[this]{refreshPlayback_->click();};
     playbackForm->setRowVisible(refreshPlayback_,false);
     playbackForm->setRowVisible(applyPlayback_,false);
     auto submitPlayback=[this]{
@@ -944,18 +940,21 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         footer->addWidget(mute);
         auto* volume=new SessionVolumeSlider; volume->setObjectName("sessionVolume"); volume->setRange(0,100);volume->setValue(playbackVolume_->value());volume->setMinimumWidth(90);volume->setMaximumWidth(160);footer->addWidget(volume);
         auto* volumeText=new QLabel(QString("%1%").arg(volume->value()));volumeText->setObjectName("sessionVolumePercent");volumeText->setMinimumWidth(36);footer->addWidget(volumeText);footer->addStretch();
-        auto* volumeDelay=new QTimer(this); volumeDelay->setSingleShot(true);
+        playbackDelay_ = new QTimer(this);
+        auto* volumeDelay = playbackDelay_;
+        volumeDelay->setSingleShot(true);
         auto queuePlayback=[volumeDelay]{volumeDelay->start(100);};
         connect(volume,&QSlider::valueChanged,this,[this,queuePlayback,volumeText](int value){playbackVolume_->setValue(value);volumeText->setText(QString("%1%").arg(value));queuePlayback();});
         connect(volumeDelay,&QTimer::timeout,this,[this,queuePlayback,submitPlayback]{
             if(session_.playbackPending())queuePlayback();
             else if(session_.status().phase==RoomPhase::Active)submitPlayback();
+            else if (preferredOutput_) queuePlayback();
         });
         connect(mute,&QPushButton::toggled,this,[this,volumeDelay,syncMute](bool checked){syncMute(checked);playbackMuted_->setChecked(checked);volumeDelay->start(0);});
         connect(playbackMuted_,&QCheckBox::toggled,mute,[mute,syncMute](bool checked){const QSignalBlocker block(mute);mute->setChecked(checked);syncMute(checked);});
         connect(playbackVolume_,&QSpinBox::valueChanged,volume,[volume,volumeText](int value){const QSignalBlocker block(volume);volume->setValue(value);volumeText->setText(QString("%1%").arg(value));});
         connect(applyPlayback_,&QPushButton::clicked,volumeDelay,&QTimer::stop);
-        connect(playbackDevice_,&QComboBox::activated,this,queuePlayback);
+        connect(playbackDevice_,&QComboBox::activated,this,[this,queuePlayback]{preferredOutput_.reset();queuePlayback();});
         connect(playbackVolume_,&QSpinBox::valueChanged,this,[this,queuePlayback]{if(playbackVolume_->hasFocus())queuePlayback();});
         connect(playbackMuted_,&QCheckBox::clicked,this,queuePlayback);
         auto* fullscreen=new QPushButton("Fullscreen"); fullscreen->setObjectName("sessionFullscreen");fullscreen->setIcon(uiIcon("fullscreen"));fullscreen->setFixedHeight(42);fullscreen->setIconSize(QSize(20,20));
@@ -1253,10 +1252,21 @@ void RoomSessionWindow::RefreshHostPreview() {
     });
     previewWorker_->start();
 }
+void RoomSessionWindow::setOutputDevice(const QString& id, const QString& name) {
+    if (!playbackDelay_) return;
+    preferredOutput_ = id.toStdWString();
+    int index = playbackDevice_->findData(id);
+    if (index < 0) {
+        index = playbackDevice_->count();
+        playbackDevice_->addItem(id.isEmpty() ? "Default output" : name,id);
+    }
+    playbackDevice_->setCurrentIndex(index);
+    playbackDelay_->start(0);
+}
 screenshare::media::PlaybackSelection RoomSessionWindow::playbackForNextStream() const {
     // A stream switch can beat the volume slider's debounce timer. Keep the
-    // latest controls, but only reuse an output device the session accepted.
-    return {session_.status().playback.selected.deviceId, unsigned(playbackVolume_->value()), playbackMuted_->isChecked()};
+    // latest controls and app default even before the room accepts the change.
+    return {preferredOutput_.value_or(session_.status().playback.selected.deviceId), unsigned(playbackVolume_->value()), playbackMuted_->isChecked()};
 }
 void RoomSessionWindow::revokeControl() { if (gamepad_) gamepad_->Revoke(); }
 void RoomSessionWindow::setProfileNickname(const QString& nickname) {

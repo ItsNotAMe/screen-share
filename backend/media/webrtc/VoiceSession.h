@@ -26,10 +26,11 @@ public:
         std::map<Seat, Peer> peers;
         std::map<Seat, std::string> outgoing;
     };
-    explicit VoiceSession(Seat self, std::optional<PcmEndpointFactories> synthetic = {},
-                          std::shared_ptr<class RoomEchoReference> echo = {});
+    VoiceSession(Seat self, PcmEndpointFactories devices, std::shared_ptr<class RoomEchoReference> echo, bool useStun);
     ~VoiceSession();
     void SetMicrophone(bool enabled);
+    void SetInputDevice(decltype(PcmEndpointFactories::capture));
+    void SetOutputDevice(decltype(PcmEndpointFactories::playout));
     void SetPeers(Volumes);
     void Receive(Seat from, std::string sdp, int64_t round = 0);
     void Restart(Seat remote, int64_t round);

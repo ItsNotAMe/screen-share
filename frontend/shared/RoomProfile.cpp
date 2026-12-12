@@ -33,6 +33,18 @@ bool RoomProfile::saveStreamPreferences(const screenshare::media::StreamPreferen
 }
 bool RoomProfile::showVoice() const { return settings_->value("voice/visible",true).toBool(); }
 bool RoomProfile::saveShowVoice(bool show) { return saveValue("voice/visible",show); }
+namespace {
+QString deviceSetting(RoomProfile::Device device) {
+    return device == RoomProfile::Device::Microphone ? "audio/microphoneHash" : "audio/outputHash";
+}
+}
+QByteArray RoomProfile::deviceKey(Device device) const {
+    return settings_->value(deviceSetting(device)).toByteArray();
+}
+bool RoomProfile::saveDeviceKey(Device device, const QByteArray& hash) {
+    if (!hash.isEmpty() && (hash.size()!=64 || QByteArray::fromHex(hash).toHex()!=hash)) return false;
+    return saveValue(deviceSetting(device), hash);
+}
 RoomProfile::Playback RoomProfile::playback() const {
     const auto bytes = settings_->value("playback/v1").toByteArray();
     if (bytes.size() > 256) return {};

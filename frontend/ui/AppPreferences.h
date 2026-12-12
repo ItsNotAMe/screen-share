@@ -1,5 +1,6 @@
 #pragma once
 #include "shared/RoomProfile.h"
+#include "AudioDevices.h"
 #include <QWidget>
 #include <functional>
 
@@ -24,10 +25,14 @@ class AppPreferences final : public QWidget {
     std::function<void()> back;
     std::function<void(const QString&, QLabel*)> nicknameChanged;
     std::function<void(bool)> voiceChanged;
+    AudioDevices::Provider listDevices = AudioDevices::enumerate;
+    std::function<void(const QByteArray&)> inputChanged;
+    std::function<void(const QString&, const QString&)> outputChanged;
 
   private:
     QVBoxLayout* page(const QString& title, const QString& icon);
     void general(RoomProfile&);
+    void audio(RoomProfile&);
     void sharing(RoomProfile&);
     void shortcuts(GlobalShortcuts&);
     void showError(const QString&);

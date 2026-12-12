@@ -1,4 +1,6 @@
 #include "ui/AppPreferences.h"
+#include "ui/DeviceNameCombo.h"
+#include <QStandardItemModel>
 #include "ui/UiStyle.h"
 #include "ui/GlobalShortcuts.h"
 #include <QKeyEvent>
@@ -165,6 +167,7 @@ AppPreferences::AppPreferences(QWidget* owner, RoomProfile& profile, GlobalShort
     columns->addWidget(pages_, 1);
     layout->addLayout(columns, 1);
     general(profile);
+    audio(profile);
     sharing(profile);
     shortcuts(bindings);
     navigation_->addStretch();
@@ -251,20 +254,8 @@ void AppPreferences::general(RoomProfile& profile) {
         if (nicknameChanged)
             nicknameChanged(*name, warning);
     });
-    auto* voice = toggle(identity, "profileShowVoice", "Show voice chat in rooms", profile.showVoice());
-    voice->setToolTip("Turning this off also leaves your current voice chat.");
-    connect(voice, &QCheckBox::toggled, this, [this, &profile, voice](bool show) {
-        if (!profile.saveShowVoice(show)) {
-            const QSignalBlocker block(voice);
-            voice->setChecked(!show);
-            return showError("Could not save the voice preference.");
-        }
-        if (voiceChanged)
-            voiceChanged(show);
-        showError({});
-    });
     body->addSpacing(2);
-    heading(body, "Playback defaults");
+    heading(body, "Video playback");
     auto* playback = group(body);
     auto* decoder = new QComboBox;
     decoder->setObjectName("profileDecoder");
@@ -282,6 +273,84 @@ void AppPreferences::general(RoomProfile& profile) {
         }
         showError({});
     });
+    body->addStretch();
+}
+
+void AppPreferences::audio(RoomProfile& profile) {
+    using Device = RoomProfile::Device;
+    auto* body = page("Audio", "headphones");
+    const int index = pages_->count() - 1;
+    const auto addDevice = [&](QVBoxLayout* rows, Device role) {
+        auto* combo = new DeviceNameCombo;
+        const bool input = role == Device::Microphone;
+        combo->setObjectName(input ? "profileMicrophone" : "profileOutput");
+        combo->setFixedWidth(270);
+        styleComboPopup(combo);
+        row(rows, input ? "Microphone" : "Output device", combo);
+        combo->refresh = [this, &profile, role, combo, input] {
+            const QSignalBlocker block(combo);
+            const auto saved = profile.deviceKey(role);
+            combo->clear();
+            combo->addItem("Windows default", QString());
+            int selected = 0;
+            bool failed = false;
+            try {
+                QHash<QString,int> duplicates;
+                for (const auto& device : listDevices(role)) {
+                    auto name = QString::fromStdWString(device.name);
+                    const int number = ++duplicates[name];
+                    if (number > 1) name += QString(" (%1)").arg(number);
+                    if (device.isDefault) combo->setItemText(0,"Windows default · " + name);
+                    combo->addItem(name, QString::fromStdWString(device.id));
+                    if (AudioDevices::key(device.id) == saved) selected = combo->count() - 1;
+                }
+            } catch (...) {
+                failed = true;
+            }
+            if (failed || (!selected && !saved.isEmpty())) {
+                if (!saved.isEmpty()) selected = combo->count();
+                combo->addItem(failed ? "Device list unavailable" :
+                               input ? "Saved mic unavailable" : "Unavailable · Windows default");
+                auto* model = qobject_cast<QStandardItemModel*>(combo->model());
+                if (model) model->item(combo->count()-1)->setEnabled(false);
+            }
+            combo->setCurrentIndex(selected);
+        };
+        connect(pages_, &QStackedWidget::currentChanged, combo, [combo,index](int page) {
+            if (page == index) combo->refresh();
+        });
+        connect(combo, &QComboBox::activated, this, [this, &profile, combo, role, input] {
+            const auto id = combo->currentData().toString();
+            const auto key = AudioDevices::key(id.toStdWString());
+            const bool changed = profile.deviceKey(role) != key;
+            if (changed && !profile.saveDeviceKey(role,key)) {
+                combo->refresh();
+                return showError("Could not save the audio device.");
+            }
+            showError({});
+            if (input && changed && inputChanged) inputChanged(key);
+            if (!input && outputChanged) outputChanged(id,combo->currentText());
+        });
+    };
+    heading(body, "Voice chat", "Changing microphones mutes you until you unmute.");
+    auto* chat = group(body);
+    auto* voice = toggle(chat, "profileShowVoice", "Show voice chat in rooms", profile.showVoice());
+    voice->setToolTip("Turning this off also leaves your current voice chat.");
+    connect(voice, &QCheckBox::toggled, this, [this, &profile, voice](bool show) {
+        if (!profile.saveShowVoice(show)) {
+            const QSignalBlocker block(voice);
+            voice->setChecked(!show);
+            return showError("Could not save the voice preference.");
+        }
+        if (voiceChanged)
+            voiceChanged(show);
+        showError({});
+    });
+    addDevice(chat, Device::Microphone);
+    body->addSpacing(2);
+    heading(body, "Playback", "The output device is used for voice chat and shared screens.");
+    auto* playback = group(body);
+    addDevice(playback, Device::Output);
     auto* volumeRow = new QWidget;
     auto* inlineVolume = new QHBoxLayout(volumeRow);
     inlineVolume->setContentsMargins(0, 0, 0, 0);
@@ -303,9 +372,9 @@ void AppPreferences::general(RoomProfile& profile) {
     slider->setValue(initial.volume);
     inlineVolume->addWidget(slider, 1);
     inlineVolume->addWidget(volume);
-    volumeRow->setFixedWidth(222);
-    row(playback, "Initial volume", volumeRow);
-    auto* muted = toggle(playback, "profileMuted", "Start muted", initial.muted);
+    volumeRow->setFixedWidth(270);
+    row(playback, "Initial stream volume", volumeRow);
+    auto* muted = toggle(playback, "profileMuted", "Start streams muted", initial.muted);
     connect(slider, &QSlider::valueChanged, volume, &QSpinBox::setValue);
     connect(volume, &QSpinBox::valueChanged, slider, &QSlider::setValue);
     auto save = [this, &profile, muted, volume, slider] {

@@ -17,6 +17,9 @@ public:
     struct Playback { int volume = 100; bool muted = false; };
     Playback playback() const;
     bool savePlayback(Playback);
+    enum class Device { Microphone, Output };
+    QByteArray deviceKey(Device) const;
+    bool saveDeviceKey(Device, const QByteArray&);
     bool includeAudio() const { return settings_->value("sharing/includeAudio", true).toBool(); }
     bool saveIncludeAudio(bool include) { return saveValue("sharing/includeAudio", include); }
     int shortcut(const QString& action) const { return settings_->value("shortcuts/" + action).toInt(); }

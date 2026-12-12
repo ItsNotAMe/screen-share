@@ -1,4 +1,6 @@
 #include "RoomVoiceBar.h"
+#include "AudioDevices.h"
+#include "media/audio/WasapiPcmEndpoint.h"
 #include "RoomInputMenu.h"
 #include "Toast.h"
 #include "UiStyle.h"
@@ -64,7 +66,7 @@ public:
 } // namespace
 
 RoomVoiceBar::RoomVoiceBar(Connection& connection, bool loopback, bool visible)
-    : connection_(connection), visible_(visible) {
+    : connection_(connection), devices_(WasapiVoiceEndpoints()), visible_(visible) {
     if (loopback)
         loopbackDevices_ = PcmEndpointFactories{[] { return std::make_unique<SilentPcmCapture>(); },
                                               [] { return std::make_unique<DiscardPcmPlayout>(); }};
@@ -174,6 +176,21 @@ void RoomVoiceBar::holdToTalk(bool pressed) {
         microphone(true);
     }
 }
+void RoomVoiceBar::setInputDevice(const QByteArray& key) {
+    microphone(false);
+    // Resolve on the capture worker only after explicit unmute. If a saved
+    // microphone is missing, never substitute a different recording device.
+    devices_.capture = [key] {
+        const auto id = AudioDevices::resolve(RoomProfile::Device::Microphone, key);
+        if (!id) throw std::runtime_error("Selected microphone unavailable");
+        return WasapiVoiceEndpoints(*id).capture();
+    };
+    if (session_ && !loopbackDevices_) session_->SetInputDevice(devices_.capture);
+}
+void RoomVoiceBar::setOutputDevice(const std::wstring& id) {
+    devices_.playout = WasapiVoiceEndpoints({},id).playout;
+    if (session_ && !loopbackDevices_) session_->SetOutputDevice(devices_.playout);
+}
 void RoomVoiceBar::microphone(bool enabled) {
     if (!enabled) shortcutHeld_ = false;
     if (!session_ || enabled == microphone_) return;
@@ -266,7 +283,7 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
         deadline_.stop();
         self_ = seat;
         try {
-            session_ = std::make_unique<Session>(seat, loopbackDevices_, echo_);
+            session_ = std::make_unique<Session>(seat, loopbackDevices_.value_or(devices_), echo_, !loopbackDevices_);
             poll_.start(80);
             rebuild = true;
         } catch (...) {
@@ -361,7 +378,7 @@ void RoomVoiceBar::poll() {
             Toast::show(window(), push_->isChecked() ? "Microphone changed. Release and hold again to talk."
                                                      : "Microphone changed. Unmute to use the new microphone.");
         else
-            Toast::show(window(), "Microphone unavailable. Check your Windows microphone settings.");
+            Toast::show(window(), "Microphone unavailable. Check Settings → Audio and Windows microphone access.");
     }
     if (next.playbackFailed && !status_.playbackFailed) Toast::show(window(), "Voice output unavailable. Retrying…");
     for (auto& [to, sdp] : next.outgoing)

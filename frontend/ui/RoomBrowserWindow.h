@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/RoomSessionWindow.h"
 #include "ui/GlobalShortcuts.h"
+#include "ui/AudioDevices.h"
 #include "shared/RoomProfile.h"
 #include "room/qt/RoomDirectory.h"
 class QLineEdit;
@@ -39,6 +40,7 @@ public:
     QString profileName() const { return profile_.nickname(); }
     void OpenPreferences(bool playback, QWidget* owner = nullptr);
     std::function<void()> profileChanged;
+    AudioDevices::Provider listDevices = AudioDevices::enumerate;
     bool keepDirectoryOnHide = false; // Shared home/form navigation keeps one subscription.
 protected:
     void resizeEvent(QResizeEvent*) override;
@@ -50,7 +52,7 @@ private:
     void SetJoinState(JoinState);
     void CancelJoin(bool returnHome = false);
     void Launch(bool host);
-    void LaunchShared(RoomSessionConfig);
+    void LaunchShared(RoomSessionConfig, const QString& outputNotice);
     void Refresh(const screenshare::room::qt::RoomDirectory::Status&);
     void RefreshSources();
     void UpdateEntryLayout();
