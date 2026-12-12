@@ -32,7 +32,7 @@ private:
     void render();
     void microphone(bool);
     void poll();
-    void updateMixer();
+    void updateMixer(const QHash<qint64, QString>& members);
     bool eventFilter(QObject*, QEvent*) override;
     Connection& connection_;
     bool loopback_, visible_, supported_ = false, requested_ = false, microphone_ = false;
@@ -40,6 +40,7 @@ private:
     bool compact_ = false;
     qint64 retiring_ = 0;
     QMap<qint64, QString> names_;
+    QHash<QString, int> volumeByMember_;
     Session::Volumes volumes_;
     Session::Status status_;
     std::unique_ptr<Session> session_;

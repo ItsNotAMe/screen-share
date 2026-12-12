@@ -219,11 +219,16 @@ void RoomVoiceBar::leave() {
 void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, QString>& labels) {
     supported_ = roster.voiceLimit == VoiceCapacity;
     QMap<qint64, QString> names;
+    QHash<qint64, QString> members;
+    // A reconnect replaces voice seats, but preserves the room identity.
+    // Keep local mute/gain only while that member is still in the roster.
+    volumeByMember_.removeIf([&](auto it) { return !labels.contains(it.key()); });
     qint64 seat = 0;
     for (const auto& m : roster.members)
         if (m.voice && m.connected) {
             if (m.id == connection_.self()) seat = m.voice;
             names.insert(m.voice, labels.value(m.id, m.name));
+            members.insert(m.voice, m.id);
         }
     if (retiring_ != seat) retiring_ = 0;
     if (session_ && seat != self_) disconnectVoice();
@@ -248,15 +253,15 @@ void RoomVoiceBar::sync(const Connection::Roster& roster, const QHash<QString, Q
     }
     if (rebuild && session_) {
         Session::Volumes next;
-        for (auto id : names_.keys())
-            if (id != self_) next[id] = volumes_.contains(id) ? volumes_.at(id) : 100;
+        for (auto it = members.cbegin(); it != members.cend(); ++it)
+            if (it.key() != self_) next[it.key()] = volumeByMember_.value(it.value(), 100);
         volumes_ = std::move(next);
         session_->SetPeers(volumes_);
-        updateMixer();
+        updateMixer(members);
     }
     render();
 }
-void RoomVoiceBar::updateMixer() {
+void RoomVoiceBar::updateMixer(const QHash<qint64, QString>& members) {
     while (list_->count()) {
         auto* item = list_->takeAt(0);
         delete item->widget();
@@ -294,10 +299,11 @@ void RoomVoiceBar::updateMixer() {
         row->addWidget(slider);
         row->addWidget(amount);
         list_->addWidget(item);
-        connect(slider, &QSlider::valueChanged, this, [this, seat, amount](int value) {
+        connect(slider, &QSlider::valueChanged, this, [this, seat, member = members.value(seat), amount](int value) {
             if (!session_ || !volumes_.contains(seat)) return;
             amount->setText(QString::number(value) + "%");
             volumes_[seat] = value;
+            volumeByMember_[member] = value;
             session_->SetPeers(volumes_);
             if (indicatorsChanged) indicatorsChanged();
         });

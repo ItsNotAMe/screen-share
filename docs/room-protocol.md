@@ -41,6 +41,8 @@ sends `{type: "voice", join: true}` only after an explicit join. A zero
 seat means disconnected. A positive seat is unique to that join on that
 room socket. Leaving voice, removal, or replacing the socket retires it.
 The UI requires a fresh join after room reconnection and always starts muted.
+Local listening volume and mute follow the room member across voice rejoins
+and temporary disconnects. A departed member's settings are discarded.
 Changing the Windows default microphone during capture mutes voice. Unmute
 or press push-to-talk again to use the new microphone.
 While the mic is open, the local echo canceller uses room voice playback,

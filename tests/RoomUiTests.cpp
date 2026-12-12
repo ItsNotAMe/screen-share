@@ -3981,9 +3981,17 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     };
     auto* caseyVideo=media(*casey,false);auto* aliceVideo=media(*alice,false);
     auto* surface=dynamic_cast<VideoFrameWidget*>(caseyVideo->findChild<QWidget*>("roomVideo"));Check(surface);
+    auto gainFor=[](RoomApplication& app, const QString& member) -> QSlider* {
+        for(auto* gain:app.window().findChildren<QSlider*>("voiceVolume"))
+            if(gain->accessibleName()==member+" voice volume")return gain;
+        return nullptr;
+    };
     if(!hostHandoff){
+        button(*alice,"joinVoice")->click();
         button(*casey,"joinVoice")->click();
-        Wait([&]{return button(*casey,"voiceMic")->isVisible();});
+        Wait([&]{return button(*casey,"voiceMic")->isVisible() && gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
+        gainFor(*alice,"Casey")->setValue(0);
+        gainFor(*casey,"Alice")->setValue(36);
         button(*casey,"voiceMic")->click();
         Check(button(*casey,"voiceMic")->text()=="Mic on");
     }
@@ -3995,6 +4003,14 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
     if(!hostHandoff){
         Wait([&]{return button(*casey,"joinVoice")->isVisible() && button(*casey,"joinVoice")->isEnabled();});
         Check(!button(*casey,"voiceMic")->isVisible());
+        Wait([&]{return !gainFor(*alice,"Casey");});
+        button(*casey,"joinVoice")->click();
+        Wait([&]{return button(*casey,"voiceMic")->isVisible() && gainFor(*alice,"Casey") && gainFor(*casey,"Alice");});
+        Check(button(*casey,"voiceMic")->text()=="Muted");
+        Check(gainFor(*alice,"Casey")->value()==0);
+        Check(gainFor(*casey,"Alice")->value()==36);
+        button(*casey,"leaveVoice")->click();
+        button(*alice,"leaveVoice")->click();
     }
     audience(*alice,{"Blair","Casey"});tileCount(*casey,a,2);
     Check(stateFor(input,c).value().granted==screenshare::input::Gamepad);
