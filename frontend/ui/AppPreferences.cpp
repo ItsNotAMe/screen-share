@@ -269,6 +269,19 @@ void AppPreferences::general(RoomProfile& profile) {
         }
         showError({});
     });
+    body->addSpacing(2);
+    heading(body, "Updates");
+    auto* automatic = toggle(group(body), "automaticUpdates", "Install updates automatically on exit", profile.automaticUpdates());
+    automatic->setToolTip("Download verified updates in the background and install when ScreenShare closes.");
+    connect(automatic, &QCheckBox::toggled, this, [this, &profile, automatic](bool enabled) {
+        if (!profile.saveAutomaticUpdates(enabled)) {
+            const QSignalBlocker block(automatic);
+            automatic->setChecked(!enabled);
+            return showError("Could not save update preference.");
+        }
+        showError({});
+        if (automaticUpdatesChanged) automaticUpdatesChanged(enabled);
+    });
     body->addStretch();
 }
 

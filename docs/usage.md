@@ -45,6 +45,15 @@ with the name selected for editing. **Audio** includes voice chat visibility,
 the microphone, voice and stream outputs, and playback defaults. Changes
 save automatically on this PC.
 
+**Install updates automatically on exit** is on by default in **General**.
+ScreenShare downloads updates outside rooms and checks the signed manifest
+and package before installing. Closing the app leaves it closed. If the app
+was interrupted after an update was prepared, the next launch can finish it.
+Windows may ask for administrator approval for installed copies.
+Turn off automatic updates to use only the update icon beside Profile.
+In a room, clicking the icon schedules an update for when you choose Leave.
+Click again to cancel that schedule.
+
 **Sharing** sets the preset, resolution, frame rate, bitrate limit and initial
 audio checkbox for the next screen you share in a shared room. You can override
 audio in the source picker. To adjust a running stream, use the bottom room gear.

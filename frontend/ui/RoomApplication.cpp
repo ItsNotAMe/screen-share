@@ -74,7 +74,7 @@ RoomApplication::RoomApplication(RoomSessionConfig config, QtRoomSession::Factor
 }
 
 void RoomApplication::Initialize() {
-    shell_.hasActiveSession = [this] { return session_ || (browser_ && browser_->inRoom()) || closing_; };
+    shell_.hasActiveSession = [this] { return !finished_ && (session_ || (browser_ && browser_->inRoom()) || closing_); };
     shell_.setPanicHotkeyHandler([this] {
         if (session_) session_->revokeControl();
         if (browser_) browser_->revokeControl();

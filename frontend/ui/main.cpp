@@ -2,7 +2,7 @@
 #include "ui/AppShellWindow.h"
 #include "ui/UpdateManager.h"
 #ifdef SCREENSHARE_HAS_ROOM_V2_UI
-#include "ui/RoomBrowserWindow.h"
+#include "ui/RoomApplication.h"
 #include "ui/RoomSessionWindow.h"
 #include "shared/RoomLaunch.h"
 #endif
@@ -51,10 +51,15 @@ int main(int argc, char** argv)
             if (arguments.size() != 2) throw std::invalid_argument("Usage: ScreenShareUi --room-v2-browser HTTPS_ORIGIN");
             return RunRoomBrowserWindow(ParseRoomHomeLaunch({"--signal-server", arguments[1]}));
         }
-        return RunRoomBrowserWindow(ParseRoomHomeLaunch(arguments), true, [](AppShellWindow& shell) {
-            auto* updater = new UpdateManager(shell);
-            shell.sessionChanged = [updater](bool leftByUser) { updater->sessionChanged(leftByUser); };
-            updater->start();
+        return RunRoomBrowserWindow(ParseRoomHomeLaunch(arguments), true, [](RoomApplication& window) {
+            auto* updater = new UpdateManager(window.window());
+            window.window().sessionChanged = [updater](bool leftByUser) { updater->sessionChanged(leftByUser); };
+            window.browser()->automaticUpdatesChanged = [updater](bool enabled) { updater->setAutomatic(enabled); };
+            window.closed = [updater, &window] {
+                if (window.browser()->automaticUpdates()) updater->installOnExit();
+                QApplication::quit();
+            };
+            return updater->start(window.browser()->automaticUpdates());
         });
     } catch (const std::exception& error) {
         qCritical("Room launch: %s", error.what());

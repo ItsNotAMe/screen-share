@@ -6,7 +6,10 @@
   Show the nickname in the profile tooltip and accessible name. Keep Profile
   and Settings stationary when a signed update appears or disappears.
   Check at startup, every 30 minutes and on foreground return after 5 minutes.
-  The update action downloads, verifies and restarts from Home. In a room it
+  By default, stage a verified update outside rooms, install after the final
+  window drains and exits, and recover prepared updates before showing Home.
+  Settings → General can disable staging and automatic installation.
+  The update action verifies and restarts from Home. In a room it
   schedules an update for an explicit Leave, with a second click to cancel.
   An interrupted download can finish, but joining a room cancels auto-restart.
 

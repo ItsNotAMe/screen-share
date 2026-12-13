@@ -305,7 +305,7 @@ void restartApp(const fs::path& restartExe, const fs::path& workingDir)
         SW_SHOWNORMAL);
 }
 
-bool launchInstallerUpdate(const fs::path& packagePath)
+bool launchInstallerUpdate(const fs::path& packagePath, bool restart)
 {
     const std::wstring workingDirectory = packagePath.parent_path().wstring();
     SHELLEXECUTEINFOW executeInfo = {};
@@ -313,8 +313,9 @@ bool launchInstallerUpdate(const fs::path& packagePath)
     executeInfo.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     executeInfo.lpVerb = L"runas";
     executeInfo.lpFile = packagePath.c_str();
-    executeInfo.lpParameters =
-        L"/VERYSILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTSCREENSHARE";
+    executeInfo.lpParameters = restart
+        ? L"/VERYSILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTSCREENSHARE"
+        : L"/VERYSILENT /NORESTART /NOCLOSEAPPLICATIONS";
     executeInfo.lpDirectory = workingDirectory.c_str();
     executeInfo.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&executeInfo)) {
@@ -394,6 +395,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     const fs::path restartExe = argumentValue(arguments, L"--restart");
     const std::wstring expectedSha256 = argumentValue(arguments, L"--sha256");
     const bool installerUpdate = hasArgument(arguments, L"--installer");
+    const bool restart = !hasArgument(arguments, L"--no-restart");
 
     if (packagePath.empty() || expectedSha256.empty() ||
         (!installerUpdate && (targetDir.empty() || restartExe.empty()))) {
@@ -420,7 +422,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     }
 
     if (installerUpdate) {
-        return launchInstallerUpdate(packagePath) ? 0 : 8;
+        if (launchInstallerUpdate(packagePath, restart)) return 0;
+        // A declined Windows elevation prompt must not swallow a normal launch.
+        if (restart && !restartExe.empty()) restartApp(restartExe, restartExe.parent_path());
+        return 8;
     }
 
     wchar_t tempPath[MAX_PATH] = {};
@@ -440,6 +445,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         return 6;
     }
 
-    restartApp(restartExe, targetDir);
+    if (restart) restartApp(restartExe, targetDir);
     return 0;
 }

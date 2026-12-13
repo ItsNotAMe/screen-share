@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTimer>
@@ -85,6 +86,7 @@ bool verifyUpdateSignature(
 
 namespace {
 
+constexpr qint64 kMaxPackageBytes = 512LL * 1024 * 1024;
 constexpr qsizetype kMaxManifestBytes = 256 * 1024;
 
 QString appVersion()
@@ -148,8 +150,30 @@ UpdateManager::UpdateManager(AppShellWindow& shell)
     connect(shell_.updateButton(), &QPushButton::clicked, this, &UpdateManager::activate);
 }
 
-void UpdateManager::start()
+bool UpdateManager::start(bool automatic)
 {
+    automatic_ = automatic;
+    const QDir app(QCoreApplication::applicationDirPath());
+    const auto base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (!base.isEmpty() && !app.exists("CMakeCache.txt") && !app.exists("CMakeFiles") &&
+        app.exists("ScreenShareUpdater.exe")) {
+        // Isolate installed and portable copies, even under the same Windows account.
+        const auto id = QCryptographicHash::hash(app.canonicalPath().toLower().toUtf8(), QCryptographicHash::Sha256);
+        cachePath_ = QDir(base).filePath("updates/" + QString::fromLatin1(id.toHex().left(24)));
+        if (QDir().mkpath(cachePath_)) {
+            const QDir dir(cachePath_);
+            instance_ = std::make_unique<QLockFile>(dir.filePath(QString::number(QCoreApplication::applicationPid()) + ".live"));
+            instance_->setStaleLockTime(0);
+            if (instance_->tryLock(0)) {
+                owner_ = std::make_unique<QLockFile>(dir.filePath("download.lock"));
+                owner_->setStaleLockTime(0);
+                if (canStage() && !otherInstanceRunning()) {
+                    if (applyPending(true)) return false;
+                    if (!automatic_ || !dir.exists("ready.json")) discardPending();
+                }
+            }
+        }
+    }
     using namespace std::chrono_literals;
     QTimer::singleShot(1500ms, this, &UpdateManager::checkForUpdates);
     auto* timer = new QTimer(this);
@@ -158,6 +182,103 @@ void UpdateManager::start()
     connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive && lastCheck_.isValid()) checkForUpdates();
     });
+    return true;
+}
+
+bool UpdateManager::canStage()
+{
+    return owner_ && (owner_->isLocked() || owner_->tryLock(0));
+}
+
+bool UpdateManager::otherInstanceRunning() const
+{
+    if (!instance_) return false;
+    const QDir dir(cachePath_);
+    for (const auto& file : dir.entryList({"*.live"}, QDir::Files)) {
+        if (file == QString::number(QCoreApplication::applicationPid()) + ".live") continue;
+        QLockFile peer(dir.filePath(file));
+        peer.setStaleLockTime(0);
+        if (!peer.tryLock(0)) return true;
+    }
+    return false;
+}
+
+void UpdateManager::setAutomatic(bool enabled)
+{
+    automatic_ = enabled;
+    if (!enabled) {
+        if (background_ && transfer_) transfer_->abort();
+        if (canStage()) QFile::remove(QDir(cachePath_).filePath("ready.json"));
+    } else if (state_ == State::Ready && canStage()) {
+        savePending();
+    } else {
+        stageWhenIdle();
+    }
+    refresh();
+}
+
+void UpdateManager::stageWhenIdle()
+{
+    if (automatic_ && state_ == State::Available && !busy() && canStage() && !otherInstanceRunning())
+        downloadUpdate(true);
+}
+
+void UpdateManager::discardPending()
+{
+    const QDir dir(cachePath_);
+    QFile::remove(dir.filePath("ready.json"));
+    QFile::remove(dir.filePath("pending.zip"));
+    QFile::remove(dir.filePath("pending.exe"));
+}
+
+bool UpdateManager::savePending()
+{
+    const QDir dir(cachePath_);
+    const auto path = dir.filePath(update_.packageKind == screenshare::ui::UpdatePackageKind::WindowsInstaller
+        ? "pending.exe" : "pending.zip");
+    if (package_.fileName() != path) {
+        discardPending();
+        if (!package_.rename(path)) return false;
+    }
+    // Publish the signed manifest last. A partial file is never an install request.
+    QSaveFile marker(dir.filePath("ready.json"));
+    return marker.open(QIODevice::WriteOnly) && marker.write(update_.manifest) == update_.manifest.size() && marker.commit();
+}
+
+bool UpdateManager::applyPending(bool restart)
+{
+    if (!automatic_ || busy() || !canStage() || otherInstanceRunning()) return false;
+    QDir dir(cachePath_);
+    QFile marker(dir.filePath("ready.json"));
+    if (!marker.open(QIODevice::ReadOnly)) return false;
+    const auto candidate = verifiedOffer(marker.read(kMaxManifestBytes + 1));
+    marker.close();
+    if (!candidate) {
+        discardPending();
+        return false;
+    }
+    const auto path = dir.filePath(candidate->packageKind == screenshare::ui::UpdatePackageKind::WindowsInstaller
+        ? "pending.exe" : "pending.zip");
+    // Recheck the cached bytes before handing off, including after an unclean exit.
+    QFile file(path);
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxPackageBytes || !digest.addData(&file) ||
+        digest.result().toHex() != candidate->sha256.toLower().toLatin1()) {
+        file.close();
+        discardPending();
+        return false;
+    }
+    file.close();
+    QString error;
+    if (!launchUpdater(*candidate, path, &error, restart)) return false;
+    marker.remove();
+    state_ = State::Restarting;
+    return true;
+}
+
+void UpdateManager::installOnExit()
+{
+    if (state_ != State::Restarting) applyPending(false);
 }
 
 void UpdateManager::checkForUpdates()
@@ -192,13 +313,18 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
     }
 
     const QByteArray body = reply->read(kMaxManifestBytes + 1);
+    if (const auto update = verifiedOffer(body)) offer(*update);
+}
+
+std::optional<UpdateManager::UpdateInfo> UpdateManager::verifiedOffer(const QByteArray& body)
+{
     if (body.size() > kMaxManifestBytes) {
-        return;
+        return std::nullopt;
     }
 
     const QJsonDocument document = QJsonDocument::fromJson(body);
     if (!document.isObject()) {
-        return;
+        return std::nullopt;
     }
 
     const QJsonObject root = document.object();
@@ -206,7 +332,7 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
         QCoreApplication::applicationDirPath());
     const auto selectedAsset = screenshare::ui::SelectUpdatePackageAsset(root, installedApplication);
     if (!selectedAsset) {
-        return;
+        return std::nullopt;
     }
 
     UpdateInfo update;
@@ -221,7 +347,7 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
         !packageUrl.isValid() ||
         packageUrl.scheme() != QLatin1String("https") ||
         !isValidSha256(update.sha256)) {
-        return;
+        return std::nullopt;
     }
 
     // Verify the manifest is signed by the pinned release key BEFORE offering
@@ -229,10 +355,11 @@ void UpdateManager::handleManifestReply(QNetworkReply* reply)
     // matching {malicious package, sha256} pair; the signature binds the
     // trusted sha256 to a key an attacker does not hold. Fails closed.
     if (!verifyUpdateSignature(update.version, update.packageUrl, update.sha256, selectedAsset->signatureBase64)) {
-        return;
+        return std::nullopt;
     }
 
-    offer(update);
+    update.manifest = body;
+    return update;
 }
 
 void UpdateManager::offer(const UpdateInfo& update)
@@ -242,6 +369,7 @@ void UpdateManager::offer(const UpdateInfo& update)
     update_ = update;
     state_ = State::Available;
     refresh();
+    stageWhenIdle();
 }
 
 bool UpdateManager::busy() const
@@ -252,11 +380,17 @@ bool UpdateManager::busy() const
 void UpdateManager::sessionChanged(bool leftByUser)
 {
     if (state_ == State::Hidden) return;
-    if (state_ == State::Downloading) interrupted_ = true;
+    if (state_ == State::Downloading) {
+        interrupted_ = true;
+        if (busy() && background_ && transfer_) transfer_->abort();
+    }
     const bool requested = scheduled_ && leftByUser && !busy();
     scheduled_ = false;
     if (requested) activate();
-    else refresh();
+    else {
+        refresh();
+        stageWhenIdle();
+    }
 }
 
 void UpdateManager::activate()
@@ -265,7 +399,8 @@ void UpdateManager::activate()
     if (busy()) {
         scheduled_ = !scheduled_;
         refresh();
-        shell_.showToast(scheduled_ ? "ScreenShare will update when you leave the room." : "Scheduled update canceled.");
+        shell_.showToast(scheduled_ ? "ScreenShare will update when you leave the room." :
+            automatic_ ? "Update on leave canceled. Automatic updates are still on." : "Scheduled update canceled.");
     } else if (state_ == State::Ready) {
         install();
     } else {
@@ -300,7 +435,8 @@ void UpdateManager::refresh()
         label = "Retry update to " + version;
     } else if (state_ == State::Ready) {
         icon = "refresh";
-        label = "Restart to finish installing " + version;
+        label = automatic_ ? "Restart now to install " + version + " or update automatically on exit"
+                           : "Restart to finish installing " + version;
     } else {
         icon = "download";
         label = "Install " + version + " and restart ScreenShare";
@@ -335,12 +471,14 @@ void UpdateManager::fail(const QString& message)
     staging_.reset();
     state_ = State::Failed;
     refresh();
-    shell_.showToast(message);
+    if (!background_) shell_.showToast(message);
+    background_ = false;
 }
 
-void UpdateManager::downloadUpdate()
+void UpdateManager::downloadUpdate(bool background)
 {
-    staging_ = std::make_unique<QTemporaryDir>(QDir(tempUpdateDir()).filePath("transfer-XXXXXX"));
+    background_ = background;
+    staging_ = std::make_unique<QTemporaryDir>(QDir(background ? cachePath_ : tempUpdateDir()).filePath("transfer-XXXXXX"));
     if (!staging_->isValid()) {
         fail("Could not create the update folder.");
         return;
@@ -360,12 +498,13 @@ void UpdateManager::downloadUpdate()
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ScreenShareUi/%1").arg(appVersion()));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     auto* reply = network_->get(request);
+    transfer_ = reply;
     reply->setReadBufferSize(512 * 1024);
     // Hash as data arrives instead of reading the entire file again on the UI thread.
     auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
     const auto drain = [this, reply, hash] {
         const auto bytes = reply->readAll();
-        if (package_.pos() + bytes.size() > 512LL * 1024 * 1024 || package_.write(bytes) != bytes.size()) return false;
+        if (package_.pos() + bytes.size() > kMaxPackageBytes || package_.write(bytes) != bytes.size()) return false;
         hash->addData(bytes);
         return true;
     };
@@ -384,6 +523,14 @@ void UpdateManager::downloadUpdate()
         reply->deleteLater();
         const bool saved = reply->error() == QNetworkReply::NoError && drain() && package_.flush();
         package_.close();
+        transfer_ = nullptr;
+        if (background_ && (!automatic_ || interrupted_)) {
+            background_ = false;
+            staging_.reset();
+            state_ = State::Available;
+            refresh();
+            return;
+        }
         if (!saved) {
             fail("Download failed. Click the update icon to retry.");
             return;
@@ -393,9 +540,16 @@ void UpdateManager::downloadUpdate()
             return;
         }
         state_ = State::Ready;
+        if (background_) {
+            background_ = false;
+            if (!savePending()) return fail("Could not save the update. Click to retry.");
+            refresh();
+            return;
+        }
         // Joining a room revokes the initial restart request, even if the
         // session ended again before the download finished.
         if (interrupted_ || busy() || QApplication::activeModalWidget()) {
+            if (automatic_ && canStage()) savePending();
             refresh();
             if (!busy()) shell_.showToast("Update ready. Click the update icon to restart.");
             return;
@@ -411,14 +565,18 @@ void UpdateManager::install()
         fail(error);
         return;
     }
-    staging_->setAutoRemove(false);
+    if (owner_ && owner_->isLocked()) discardPending();
     state_ = State::Restarting;
     refresh();
     QCoreApplication::quit();
 }
 
-bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packagePath, QString* errorMessage)
+bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packagePath, QString* errorMessage, bool restart)
 {
+    if (otherInstanceRunning()) {
+        *errorMessage = "Close the other ScreenShare window before updating.";
+        return false;
+    }
     if (busy()) {
         *errorMessage = QStringLiteral("Leave your room before installing this update.");
         return false;
@@ -437,8 +595,10 @@ bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packa
         return false;
     }
 
-    const QString tempHelper = QFileInfo(packagePath).dir().filePath("ScreenShareUpdater.exe");
-    if (!QFile::copy(helperPath, tempHelper)) {
+    QTemporaryDir handoff(QDir(tempUpdateDir()).filePath("install-XXXXXX"));
+    const auto tempHelper = handoff.filePath("ScreenShareUpdater.exe");
+    const auto payload = handoff.filePath(screenshare::ui::UpdatePackageFileName(update.version, update.packageKind));
+    if (!handoff.isValid() || !QFile::copy(helperPath, tempHelper) || !QFile::copy(packagePath, payload)) {
         *errorMessage = QStringLiteral("Could not stage the updater helper.");
         return false;
     }
@@ -446,22 +606,24 @@ bool UpdateManager::launchUpdater(const UpdateInfo& update, const QString& packa
     QStringList arguments;
     arguments
         << QStringLiteral("--pid") << QString::number(QCoreApplication::applicationPid())
-        << QStringLiteral("--package") << packagePath
+        << QStringLiteral("--package") << payload
         // The helper re-verifies this hash immediately before extraction or
         // elevation to close the TOCTOU window while the app exits.
         << QStringLiteral("--sha256") << update.sha256;
+    if (!restart) arguments << QStringLiteral("--no-restart");
     if (update.packageKind == screenshare::ui::UpdatePackageKind::WindowsInstaller) {
         arguments << QStringLiteral("--installer");
+        if (restart) arguments << QStringLiteral("--restart") << QCoreApplication::applicationFilePath();
     } else {
         arguments
             << QStringLiteral("--target") << appDir
             << QStringLiteral("--restart") << QCoreApplication::applicationFilePath();
     }
 
-    if (!QProcess::startDetached(tempHelper, arguments, QFileInfo(packagePath).absolutePath())) {
+    if (!QProcess::startDetached(tempHelper, arguments, handoff.path())) {
         *errorMessage = QStringLiteral("Could not start the updater helper.");
         return false;
     }
-
+    handoff.setAutoRemove(false);
     return true;
 }

@@ -11,7 +11,7 @@ class RoomDirectoryWidget;
 class QCheckBox;
 class QComboBox;
 class QLabel;
-class AppShellWindow;
+class RoomApplication;
 class QSpinBox;
 class QBoxLayout;
 class QVBoxLayout;
@@ -43,6 +43,8 @@ public:
     QString profileName() const { return profile_.nickname(); }
     void OpenPreferences(bool playback, QWidget* owner = nullptr);
     std::function<void()> profileChanged;
+    bool automaticUpdates() const { return profile_.automaticUpdates(); }
+    std::function<void(bool)> automaticUpdatesChanged;
     AudioDevices::Provider listDevices = AudioDevices::enumerate;
     bool keepDirectoryOnHide = false; // Shared home/form navigation keeps one subscription.
 protected:
@@ -95,4 +97,4 @@ private:
     QVBoxLayout* joinBody_;
 };
 int RunRoomBrowserWindow(const QUrl& origin, bool normalHome = false,
-                        std::function<void(AppShellWindow&)> initializeShell = {});
+                        std::function<bool(RoomApplication&)> initializeApp = {});

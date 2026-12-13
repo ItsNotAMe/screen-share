@@ -1972,6 +1972,10 @@ void BrowserScenario(const QUrl& origin) {
     auto* initialMute = profileDialog->findChild<QCheckBox*>("profileMuted");
     initialMute->setChecked(true); Check(RoomProfile(viewerFile).playback().muted);
     initialMute->setChecked(false);
+    auto* automatic = profileDialog->findChild<QCheckBox*>("automaticUpdates");
+    Check(automatic && automatic->isVisible() && automatic->isChecked());
+    automatic->click();
+    Check(!RoomProfile(viewerFile).automaticUpdates());
     auto* initialDecoder = profileDialog->findChild<QComboBox*>("profileDecoder");
     initialDecoder->setCurrentIndex(1); Check(RoomProfile(viewerFile).decoder() == "software");
     profileDialog->findChild<QPushButton*>("preferencesBack")->click();
@@ -1989,7 +1993,7 @@ void BrowserScenario(const QUrl& origin) {
     Check(viewer.findChild<QLineEdit*>("roomPassword")->text().isEmpty());
     Check(RoomProfile(viewerFile).nickname() == "Browser viewer");
     { QSettings saved(hostFile, QSettings::IniFormat); Check(saved.allKeys() == QStringList{"nickname"}); }
-    { QSettings saved(viewerFile, QSettings::IniFormat); Check(saved.allKeys() == QStringList{"decoder/v1", "nickname", "playback/v1"}); }
+    { QSettings saved(viewerFile, QSettings::IniFormat); Check(saved.allKeys() == QStringList{"decoder/v1", "nickname", "playback/v1", "updates/automatic"}); }
     auto* hostWindow = host.activeSession(); auto* viewerWindow = viewer.activeSession();
     for(auto* browser:{&host,&viewer}) {
         browser->OpenPreferences(false);
@@ -2093,7 +2097,8 @@ void BrowserScenario(const QUrl& origin) {
     Check(viewer.activeSession()->session().status().playback.selected.muted);
     for (const auto& path : {hostFile, viewerFile}) {
         QSettings saved(path, QSettings::IniFormat);
-        for (const auto& key : saved.allKeys()) Check(key == "nickname" || key == "stream/v1" || key == "playback/v1" || key == "decoder/v1");
+        for (const auto& key : saved.allKeys()) Check(key == "nickname" || key == "stream/v1" || key == "playback/v1" ||
+            key == "decoder/v1" || (path == viewerFile && key == "updates/automatic"));
     }
     for(auto* toast:viewer.window()->findChildren<QWidget*>("Toast"))toast->close();
     viewer.activeSession()->close();

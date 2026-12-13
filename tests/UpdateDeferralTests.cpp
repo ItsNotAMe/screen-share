@@ -176,6 +176,60 @@ struct UpdateManagerTestAccess {
         finish();
         Wait([&] { return manager.state_ == State::Ready; });
         Check(transfers == 4 && button->toolTip().contains("Restart"));
+
+        // Exercise background staging with an isolated cache and synthetic
+        // unsigned metadata. It must never be trusted across a process boundary.
+        QTemporaryDir cache;
+        Check(cache.isValid());
+        AppShellWindow autoShell;
+        UpdateManager automatic(autoShell);
+        autoShell.hasActiveSession = [&] { return active; };
+        automatic.cachePath_ = cache.path();
+        automatic.owner_ = std::make_unique<QLockFile>(cache.filePath("download.lock"));
+        automatic.instance_ = std::make_unique<QLockFile>(cache.filePath("test.lock"));
+        Check(automatic.instance_->tryLock());
+        const auto marker = cache.filePath("ready.json");
+        const auto staged = cache.filePath("pending.zip");
+        active = true;
+        automatic.setAutomatic(true);
+        update.manifest = R"({"version":"1.2.2"})";
+        automatic.offer(update);
+        Check(automatic.state_ == State::Available && !QFile::exists(marker));
+        active = false;
+        automatic.sessionChanged(true);
+        Wait([&] { return pending && automatic.package_.pos() == 4096; });
+        Check(!QFile::exists(marker));
+        active = true;
+        automatic.sessionChanged(false);
+        Wait([&] { return automatic.state_ == State::Available; });
+        Check(!QFile::exists(marker) && !QFile::exists(staged));
+        pending = nullptr;
+        active = false;
+        automatic.sessionChanged(true);
+        Wait([&] { return pending && automatic.package_.pos() == 4096; });
+        automatic.setAutomatic(false);
+        Wait([&] { return automatic.state_ == State::Available; });
+        pending = nullptr;
+        Check(!QFile::exists(marker) && !QFile::exists(staged));
+        automatic.setAutomatic(true);
+        Wait([&] { return pending && automatic.package_.pos() == 4096; });
+        pending->write(payload.mid(4096));
+        pending->disconnectFromHost();
+        Wait([&] { return automatic.state_ == State::Ready; });
+        Check(QFile::exists(marker) && QFile::exists(staged));
+        automatic.setAutomatic(false);
+        Check(!QFile::exists(marker) && QFile::exists(staged));
+        automatic.setAutomatic(true);
+        Check(QFile::exists(marker));
+        {
+            QLockFile second(cache.filePath("other.live"));
+            Check(second.tryLock());
+            automatic.installOnExit();
+            Check(QFile::exists(marker));
+        }
+        automatic.installOnExit();
+        Check(!QFile::exists(marker) && !QFile::exists(staged));
+        Check(automatic.state_ != State::Restarting);
     }
 };
 

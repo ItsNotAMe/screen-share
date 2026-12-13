@@ -620,6 +620,7 @@ void RoomBrowserWindow::OpenPreferences(bool playback, QWidget* owner) {
         if (shared_) shared_->setNickname(name);
         if (profileChanged) profileChanged();
     };
+    dialog->automaticUpdatesChanged = automaticUpdatesChanged;
     dialog->voiceChanged = [this](bool show) { if (shared_) shared_->setVoiceVisible(show); };
     dialog->listDevices = listDevices;
     if (!loopback_) dialog->micTestDevices = screenshare::media::WasapiVoiceEndpoints;
@@ -1084,7 +1085,7 @@ void RoomBrowserWindow::closeEvent(QCloseEvent* event) {
     }
     event->accept(); if (!closedNotified_) { closedNotified_ = true; if (closed) closed(); }
 }
-int RunRoomBrowserWindow(const QUrl& origin, bool normalHome, std::function<void(AppShellWindow&)> initializeShell) {
+int RunRoomBrowserWindow(const QUrl& origin, bool normalHome, std::function<bool(RoomApplication&)> initializeApp) {
     try { ParseRoomSessionConfig(QJsonObject{{"origin", origin.toString()}, {"host", true}}); }
     catch (...) { QMessageBox::critical(nullptr, "Invalid service", "Use an HTTPS service origin without credentials or a path."); return 1; }
     webrtc::WinsockInitializer winsock;
@@ -1094,7 +1095,11 @@ int RunRoomBrowserWindow(const QUrl& origin, bool normalHome, std::function<void
     webrtc::InitializeLogging(std::move(logging));
     const bool previous = QApplication::quitOnLastWindowClosed(); QApplication::setQuitOnLastWindowClosed(false);
     RoomApplication window(origin, screenshare::media::WindowsRoomRuntimeFactory, false, {}, true, normalHome);
-    if (initializeShell) initializeShell(window.window());
-    window.closed = [] { QApplication::quit(); }; window.show();
+    window.closed = [] { QApplication::quit(); };
+    if (initializeApp && !initializeApp(window)) {
+        QApplication::setQuitOnLastWindowClosed(previous);
+        return 0;
+    }
+    window.show();
     const int result = QApplication::exec(); QApplication::setQuitOnLastWindowClosed(previous); return result;
 }

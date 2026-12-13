@@ -25,6 +25,11 @@ public:
     bool saveIncludeAudio(bool include) { return saveValue("sharing/includeAudio", include); }
     int shortcut(const QString& action) const { return settings_->value("shortcuts/" + action).toInt(); }
     bool saveShortcut(const QString& action, int keys) { return saveValue("shortcuts/" + action, keys); }
+    bool automaticUpdates() const {
+        settings_->sync(); // Another window may have opted out before this one closes.
+        return settings_->value("updates/automatic", true).toBool();
+    }
+    bool saveAutomaticUpdates(bool enabled) { return saveValue("updates/automatic", enabled); }
     bool showVoice() const;
     bool saveShowVoice(bool);
     screenshare::media::NoiseSuppression noiseSuppression() const;

@@ -27,6 +27,7 @@ class AppPreferences final : public QWidget {
     void openGeneral(bool editName);
     std::function<void()> back;
     std::function<void(const QString&, QLabel*)> nicknameChanged;
+    std::function<void(bool)> automaticUpdatesChanged;
     std::function<void(bool)> voiceChanged;
     AudioDevices::Provider listDevices = AudioDevices::enumerate;
     std::function<void(const QByteArray&)> inputChanged;

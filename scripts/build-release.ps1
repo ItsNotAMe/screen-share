@@ -79,7 +79,7 @@ try {
         -OutputPath $manifest -Notes @(
             'Hear your mic live and adjust noise suppression in Settings > Audio. Room voice pauses during the test.',
             'Choose separate voice and stream outputs, see your own speaking ring and adjust each person up to 200%.',
-            'Get future updates from the title bar. Install with one click or schedule an update for when you leave the room.'
+            'Future updates install automatically on exit. Use the title bar to update sooner or turn off automatic updates in Settings > General.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
