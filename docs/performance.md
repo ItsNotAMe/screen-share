@@ -185,6 +185,33 @@ same test. Both used hardware encoding. The app keeps normal processor
 affinity and dynamic boosts. This stress case isolates scheduling sensitivity
 and is excluded from the table.
 
+### One viewer on a slow or interrupted connection
+
+The [network benchmark](testing.md) ran twice with the regular 4K60 pattern
+on the same Windows PC. Only the 1080p viewer's incoming UDP traffic was
+impaired. Signaling stayed online. The middle columns show the mean FPS
+delivered to that viewer's UI and the range of individual phase averages
+for the 2160p, 1440p and 720p viewers across both runs. The last column
+reports the worst time between UI frame callbacks for those three viewers.
+
+| 1080p connection | 1080p FPS | Other viewers' FPS | Longest gap for others |
+| --- | ---: | ---: | ---: |
+| Baseline, 20 Mbps (6 s) | 59.2 | 59.3–60.2 | 57 ms |
+| 1.5 Mbps, 25 ms added delay (10 s) | 15.4 | 59.8–60.0 | 57 ms |
+| 12 Mbps, 5% loss, 45 ms delay with 15 ms jitter (9 s) | 30.3 | 59.4–60.0 | 55 ms |
+| Restored, 20 Mbps (6 s) | 56.3 | 59.3–60.0 | 56 ms |
+| Complete UDP loss (13 s) | 0.0 | 59.1–60.0 | 60 ms |
+| Recovery, 20 Mbps (14 s) | 58.0 | 59.7–60.0 | 57 ms |
+
+Before the fix, ICE restart temporarily reset the 1080p viewer to Auto.
+The publisher's video ceiling rose from 9 to 40 Mbps and the viewer received
+a 2160p frame on recovery. Actual upload can stay below these limits.
+With the fix, both runs reached restart revision 2 without exceeding 1080p
+or 9 Mbps. The first frame arrived 268 ms and 260 ms after delivery resumed.
+The other three viewers kept their connections, resolutions and video limits.
+Neither run used a software encoder fallback. This local test isolates one
+viewer's network path. It does not simulate a saturated publisher uplink.
+
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 
 Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with

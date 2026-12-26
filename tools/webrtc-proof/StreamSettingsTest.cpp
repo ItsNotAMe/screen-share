@@ -43,8 +43,22 @@ void CheckViewerQuality() {
     Require(!host.Receive(newest, now+1100ms) && !viewer.Receive(delayed, now+1100ms) &&
             host.Receive(viewer.Poll(QualityLimit::P480, now+2s), now+2s) &&
             host.limit() == QualityLimit::P480, "Lost quality change did not converge");
+    host.RestartIce("peer-a-restart");
+    viewer.RestartIce("peer-a-restart");
+    Require(host.limit()==QualityLimit::P480 && host.supported() && viewer.supported() &&
+            !host.Receive(newest,now+3s) && !viewer.Receive(delayed,now+3s) &&
+            host.Poll({},now+3s).empty(), "ICE restart reset the viewer cap or accepted stale messages");
+    const auto resend=viewer.Poll(QualityLimit::P480,now+3s);
+    Require(host.Receive(resend,now+3s) && viewer.Receive(host.Poll({},now+3s),now+3s) &&
+            viewer.Poll(QualityLimit::P480,now+4s).empty(), "Restart did not renew the quality handshake");
+    host.RestartIce("peer-a-again");
+    viewer.RestartIce("peer-a-again");
+    Require(host.limit()==QualityLimit::P480 && !host.Receive(resend,now+4s) &&
+            host.Receive(viewer.Poll(QualityLimit::Auto,now+4s),now+4s) &&
+            host.limit()==QualityLimit::Auto, "A fresh viewer choice could not lift a retained cap");
+    Require(host.Receive(viewer.Poll(QualityLimit::P720,now+5s),now+5s),"New manual cap rejected");
     host.Bind("peer-b");
-    Require(!host.Receive(newest, now+3s) && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
+    Require(!host.Receive(newest, now+6s) && !host.supported() && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
 
     StreamPreferences full;
     full.width=3840;full.height=2160;

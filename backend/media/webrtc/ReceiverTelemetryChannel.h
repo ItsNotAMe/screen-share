@@ -102,9 +102,15 @@ public:
                  HostShareState share = HostShareState::Live, QualityLimit maximum = QualityLimit::Auto) {
         using namespace std::chrono_literals;
         if (connection != connection_) {
+            // This observer belongs to one peer generation. An ICE restart
+            // changes the negotiation ID, not the viewer or its quality cap.
+            if (!connection_.empty() && !connection.empty()) {
+                quality_.RestartIce(connection);
+            } else {
+                quality_.Bind(connection);
+                if (viewer_) viewer_->maximum = QualityLimit::Auto;
+            }
             connection_ = connection; inbox_.Bind(connection); sent_ = 0;
-            quality_.Bind(connection);
-            if (viewer_) viewer_->maximum = QualityLimit::Auto;
             lastMaximum_.reset();
             hostShare_.Bind(connection);lastShare_.reset();shareSequence_=0;nextShare_={};earliestShare_={};
             // A late callback from an earlier ICE negotiation cannot publish

@@ -59,11 +59,18 @@ public:
     explicit QualityExchange(bool host) : host_(host) {}
     void Bind(const std::string& connection) {
         if (connection_ == connection) return;
+        limit_ = QualityLimit::Auto;
+        supported_ = false;
+        earliest_ = {};
+        RestartIce(connection);
+    }
+    // New negotiation on the same peer. Keep its agreed ceiling and
+    // capability while rejecting old messages and resending the latest choice.
+    void RestartIce(const std::string& connection) {
         connection_ = connection;
         sequence_ = 0;
-        limit_ = QualityLimit::Auto;
-        pending_ = supported_ = false;
-        next_ = earliest_ = {};
+        pending_ = false;
+        next_ = {};
     }
     QualityLimit limit() const { return limit_; }
     bool supported() const { return supported_; }

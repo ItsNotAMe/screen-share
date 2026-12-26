@@ -83,6 +83,10 @@ inline QJsonObject NetworkViewer(RoomApplication& app,const auto& panel,int slot
             {"maxHeight",delivery->maxHeight},{"frames",frames},{"longestGapMs",maxGap},{"firstFrameMs",first},
             {"lost",qint64(link->lost.load()-lost)},{"overflow",qint64(link->overflow.load()-overflow)},
             {"ingressMbps",(link->deliveredBytes.load()-bytes)*8/elapsed/1e6}});
+        Check(delivery->maxHeight<=tier.height);
+        if(&phase==&phases.back()){
+            Check(video->videoSize()==QSize(tier.width,tier.height) && frames.last().toInt()>0);
+        }
         if(slot!=networkSlot){
             Check(video->videoSize()==QSize(tier.width,tier.height));
             Check(maxGap<500 && previous-start>=phase.seconds*45u);
@@ -127,6 +131,7 @@ inline QJsonObject NetworkPublisher(const QUrl& origin,const QTemporaryDir& prof
     QElapsedTimer clock;clock.start();
     QJsonArray samples;
     int seconds=0;
+    bool restarted=false;
     for(const auto& phase:phases){
         std::array<double,mixedLimits.size()> upload{};
         const auto cpu=CpuSeconds();
@@ -161,6 +166,9 @@ inline QJsonObject NetworkPublisher(const QUrl& origin,const QTemporaryDir& prof
                 }
             }
         }
+        const auto& limit=MixedTier(0,networkSlot);
+        Check(maxCap<=limit.videoBpsAt60 && maxHeight<=limit.height);
+        restarted|=restart>0;
         const double elapsed=clock.nsecsElapsed()*1e-9-began;
         QJsonObject rates;
         for(int i=0;i<int(ids.size());++i)if(polls[i])
@@ -169,6 +177,7 @@ inline QJsonObject NetworkPublisher(const QUrl& origin,const QTemporaryDir& prof
             {"maxCapMbps",maxCap/1e6},{"maxHeight",maxHeight},
             {"cpuPercent",(CpuSeconds()-cpu)*100/(elapsed*GetActiveProcessorCount(ALL_PROCESSOR_GROUPS))}});
     }
+    Check(restarted);
     mark("finished");
     QJsonArray results;
     for(auto& viewer:viewers){
