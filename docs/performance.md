@@ -203,7 +203,7 @@ reported WebRTC quality limitation, Gaming waits for a third overloaded
 sample before resizing. Loss, a bandwidth limit or missing feedback retain
 the two-sample response.
 
-In the final Windows build, the four-processor run without extra competitors
+Before the viewer startup changes, the four-processor run without extra competitors
 reached all four sizes within 6.35 seconds of launch. With four competing
 threads, one of three full runs passed (8.71 seconds to the last selected
 size, 50.5 FPS at 4K). Two missed the startup deadline before all clients
@@ -211,6 +211,37 @@ received ten frames. In one, all four joined within 3.13 seconds but none
 had reached ten frames when the publisher timed out. Background load varied
 between runs. These are local resource stress results, not estimates for
 five separate PCs. The original 15-second deadline remains in place.
+
+### Viewer startup under CPU contention
+
+The watch-only benchmark clients used to create an unused capture device
+before joining. A trace measured 0.9–1.8 seconds per client in that step.
+Only publishers now create it. The Windows app and the benchmark prepare
+the viewer's first hardware decode device during negotiation. Software-only
+viewers skip this work.
+
+One returning viewer reopened the encoder at 52 and 57 FPS just after the
+first keyframe. These starts took 1.26 seconds combined. During the first
+30 outputs at 60 FPS, the hardware encoder now ignores cadence changes
+below 25%. Bitrate changes still apply. A separate trace showed a 720p
+limit persisting despite restored bandwidth. During the initial hold,
+Gaming now counts loss-free reports with no WebRTC quality limit when
+both the encoder target and available bandwidth reach 4 Mbps. Three
+reports are required. A failed upgrade retains its full retry backoff.
+
+The follow-up runs used the textured 4K source and the same nine stages.
+With all 16 logical processors available, all viewers saw their selected
+sizes by 2.16 seconds and the 4K viewer averaged 58.4 FPS (151 ms maximum
+gap). With four logical processors, the corresponding results were
+2.19 seconds, 55.6 FPS and 165 ms. Both runs passed.
+
+With four competitors on those same four processors, two of three runs
+passed startup and completed the stages but missed the 45 FPS requirement
+(32.8 and 33.8 FPS). In the third, all clients joined within 3.44 seconds
+and received ten frames within 12.49 seconds. The 1080p client still lacked
+a matching frame at the 15-second deadline. Background load varies, and
+the earlier measurements included the extra device creation. These runs
+cannot isolate an app-only speedup.
 
 ### Windows measurements
 
