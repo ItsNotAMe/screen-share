@@ -128,6 +128,14 @@ void Run() {
     Require(encoder->InitEncode(&codec, settings) == 0 && encoder->GetEncoderInfo().is_hardware_accelerated,
         "Hardware initialization/probe failed");
     encoder->RegisterEncodeCompleteCallback(&sink);
+    // Startup estimates can change while the first 4K frame is waiting.
+    // Another transform probe would block the first visible frame again.
+    const auto startupPolls = events->polls.load();
+    webrtc::VideoBitrateAllocation startup;
+    startup.SetBitrate(0, 0, 600'000);
+    for (const double fps : {47.0, 53.0, 60.0}) encoder->SetRates({startup, fps});
+    Require(events->polls == startupPolls && !events->quarantined,
+        "Transient startup cadence restarted the hardware encoder");
     auto frame = webrtc::VideoFrame::Builder().set_video_frame_buffer(newer).set_rtp_timestamp(77).build();
     Require(encoder->Encode(frame, nullptr) == 0, "Hardware input rejected");
     sink.Wait(1);
