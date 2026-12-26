@@ -129,7 +129,10 @@ inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QS
                 return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints,std::make_shared<PcmAudioDiagnostics>()),
                     std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true),packets);
             };
-            options.capture=[gpu,size]{return std::make_unique<Pattern>(gpu->device,size);};
+            if(identity.host){
+                Check(bool(gpu));
+                options.capture=[gpu,size]{return std::make_unique<Pattern>(gpu->device,size);};
+            }
             options.deliver=[](auto& source,const CaptureSample& sample){
                 source.PushBuffer(std::static_pointer_cast<Texture>(sample.resource)->buffer,sample.capturedAt,0);
             };
@@ -310,9 +313,15 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     const auto nickname=slot ? QString("Peer%1").arg(slot) : QString("Peer");
     Check(RoomProfile(path).saveNickname(peer?nickname:QString("Observer")));
     const int height=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_HEIGHT");
-    const auto device=std::make_shared<D3dVideoDevice>();
-    auto gpu=!peer && height && qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1
-        ? std::make_shared<ContendedSession>(device) : std::make_shared<MfHardwareSession>(device);
+    // Only the two-way voice/PiP scenario has a peer that also publishes.
+    // As in WindowsRoomRuntime, watch-only clients open their GPU in the
+    // decoder and never create a separate capture device or encoder session.
+    std::shared_ptr<MfHardwareSession> gpu;
+    if(!peer || !height){
+        const auto device=std::make_shared<D3dVideoDevice>();
+        gpu=height && qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1
+            ? std::make_shared<ContendedSession>(device) : std::make_shared<MfHardwareSession>(device);
+    }
     Check(!height || height==1080 || height==1440 || height==2160);
     const QSize size=height ? QSize(height*16/9,height) : QSize(1920,1080);
     MediaEngine::PacketFactory packets;
