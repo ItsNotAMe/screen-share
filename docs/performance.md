@@ -185,11 +185,32 @@ longest gap in any stage was 427 ms. These measurements include contention
 between all five clients on one PC and vary with other system load. The
 application does not change processor affinity.
 
-A separate limit remains with four logical processors and four competing
-threads (mask 0x5500). One run timed out during initial quality negotiation
-with the 1440p sender at 720p. A repeat completed with 50.7 FPS and a
-187 ms maximum gap for the 4K viewer. This startup timeout precedes the
-departure scenario.
+The startup stress test uses four logical processors and four competing
+threads (mask 0x5500 on this PC). All four clients start at the same time.
+Each viewer reports `startupMs` relative to its own process launch, including
+room entry (`joined`), the tenth decoded frame (`tenFrames`) and the first
+matching frame after selection (`quality`). The 15-second stage deadline
+also covers host confirmation. Failures include the milestones reached by
+each client before the deadline.
+
+Two startup problems appeared under this load. In one trace the hardware
+encoder started at 60 FPS and reopened at 47 and 53 FPS before its first
+real output. The two extra starts took about 1.5 seconds. The encoder now
+applies bitrate changes immediately but ignores cadence estimates until its
+first frame. In another trace two low bitrate targets triggered a temporary
+720p limit even as the link recovered. With explicit zero loss and no
+reported WebRTC quality limitation, Gaming waits for a third overloaded
+sample before resizing. Loss, a bandwidth limit or missing feedback retain
+the two-sample response.
+
+In the final Windows build, the four-processor run without extra competitors
+reached all four sizes within 6.35 seconds of launch. With four competing
+threads, one of three full runs passed (8.71 seconds to the last selected
+size, 50.5 FPS at 4K). Two missed the startup deadline before all clients
+received ten frames. In one, all four joined within 3.13 seconds but none
+had reached ten frames when the publisher timed out. Background load varied
+between runs. These are local resource stress results, not estimates for
+five separate PCs. The original 15-second deadline remains in place.
 
 ### Windows measurements
 
