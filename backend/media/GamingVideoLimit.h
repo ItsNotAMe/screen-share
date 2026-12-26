@@ -40,7 +40,11 @@ public:
         const bool recovered = sample.availableOutgoingBps.value_or(target) >= 2500000 &&
             target >= 1600000;
         consecutive_ = (reduced_ ? recovered : overloaded) ? consecutive_ + 1 : 0;
-        if (consecutive_ >= (reduced_ ? 3 : 2)) {
+        // Two low targets during startup can reflect CPU contention while
+        // opening the encoder. If WebRTC reports neither a bandwidth limit
+        // nor packet loss, confirm with one more sample before resizing.
+        const bool confirm = sample.lossFraction == 0 && sample.limitingReason == VideoLimitReason::None;
+        if (consecutive_ >= (reduced_ || confirm ? 3 : 2)) {
             reduced_ = !reduced_;
             if (reduced_) {
                 // A failed upgrade costs another keyframe. Back off when

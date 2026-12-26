@@ -32,6 +32,52 @@ void CheckGamingLimit() {
     GamingVideoLimit limit;
     auto now = std::chrono::steady_clock::time_point{} + 10s;
     SenderVideoObservation sample;
+    // Two successive reports from the four-viewer startup trace. The
+    // second encoder target still lags a recovered path with spare capacity.
+    sample.lossFraction = 0;
+    sample.limitingReason = VideoLimitReason::None;
+    sample.encodedFps = 26;
+    sample.targetVideoBps = 30000;
+    sample.payloadBps = 2754000;
+    sample.availableOutgoingBps = 116400;
+    limit.Observe(sample, now, now, 60);
+    sample.encodedFps = 39;
+    sample.targetVideoBps = 1218620;
+    sample.payloadBps = 1991000;
+    sample.availableOutgoingBps = 2637370;
+    limit.Observe(sample, now+1s, now+1s, 60);
+    Require(limit.Limit(Q::P1080)==Q::P1080, "Recovering startup traffic forced a 720p encode");
+    sample.targetVideoBps = 1400000;
+    limit.Observe(sample, now+2s, now+2s, 60);
+    Require(limit.Limit(Q::P1080)==Q::P720, "Rising target indefinitely blocked congestion relief");
+    // Preserve the usual two-report response to packet loss, a bandwidth
+    // limit or missing feedback. A healthy third report cancels a tentative drop.
+    struct Case { VideoLimitReason reason; std::optional<double> loss; Q expected; };
+    for (const auto& scenario : {
+             Case{VideoLimitReason::None, 0.0, Q::P1080},
+             Case{VideoLimitReason::None, 0.05, Q::P720},
+             Case{VideoLimitReason::Bandwidth, 0.0, Q::P720},
+             Case{VideoLimitReason::None, std::nullopt, Q::P720},
+             Case{VideoLimitReason::Unknown, 0.0, Q::P720}}) {
+        limit = {};
+        now += 3s;
+        sample.lossFraction = scenario.loss;
+        sample.limitingReason = scenario.reason;
+        sample.targetVideoBps = 40833;
+        sample.payloadBps = 1502000;
+        sample.encodedFps = 16;
+        limit.Observe(sample, now, now, 60);
+        sample.targetVideoBps = 741500;
+        sample.payloadBps = 2886000;
+        sample.encodedFps = 26;
+        limit.Observe(sample, now+1s, now+1s, 60);
+        sample.targetVideoBps = 7179170;
+        limit.Observe(sample, now+2s, now+2s, 60);
+        Require(limit.Limit(Q::P1080)==scenario.expected, "Startup loss handling changed");
+    }
+    limit = {};
+    now += 2s;
+    sample = {};
     sample.encodedFps = 24;
     sample.targetVideoBps = 900000;
     sample.payloadBps = 2000000;
