@@ -315,10 +315,18 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     Check(!height || height==1080 || height==1440 || height==2160);
     const QSize size=height ? QSize(height*16/9,height) : QSize(1920,1080);
     MediaEngine::PacketFactory packets;
-    const bool network=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_NETWORK")==1;
+    const bool uplink=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_UPLINK")==1;
+    const bool network=uplink || qEnvironmentVariableIntValue("SCREENSHARE_BENCH_NETWORK")==1;
 #ifdef SCREENSHARE_ROOM_NETWORK_TEST
     auto link=std::make_shared<proof::LinkControl>(1729);
-    if(network && peer && slot==networkSlot)
+    if(uplink && !peer){
+        link->Set(LinkConfig(uploadPhases.front()));
+        packets=[link](auto* sockets){
+            auto factory=std::make_unique<proof::ImpairedPacketFactory>(sockets,link,true);
+            factory->ShareUplink();
+            return factory;
+        };
+    }else if(network && !uplink && peer && slot==networkSlot)
         packets=[link](auto* sockets){return std::make_unique<proof::ImpairedPacketFactory>(sockets,link,true);};
 #else
     if(network)throw std::runtime_error("Set SCREENSHARE_WEBRTC_TEST_SOURCE_DIR to build the viewer network test");
@@ -345,10 +353,10 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     if(network){
         Check(height==2160 && !qEnvironmentVariableIsSet("SCREENSHARE_BENCH_ENCODER_CONTENTION"));
         QJsonObject result;
-        if(peer)result=NetworkViewer(app,panel,slot,link);
+        if(peer)result=NetworkViewer(app,panel,slot,link,uplink);
         else{
             StartPublisher(button,panel);
-            result=NetworkPublisher(origin,profiles,panel,gpu);
+            result=NetworkPublisher(origin,profiles,panel,gpu,uplink ? link : nullptr);
         }
         button("leaveSharedRoom")->click();
         Wait([&]{return !app.browser()->inRoom();});

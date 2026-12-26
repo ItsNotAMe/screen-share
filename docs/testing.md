@@ -410,6 +410,15 @@ and no half-second freeze. The workload uses synthetic audio and moving
 and frame gaps across phase boundaries. This does not emulate a bottleneck
 on the publisher's shared uplink.
 
+For the shared upload test, replace `SCREENSHARE_BENCH_NETWORK` above with
+`SCREENSHARE_BENCH_UPLINK`. One publisher-side queue carries all four
+viewers' outgoing media and feedback traffic. ICE connectivity probes use
+their normal routes. The queue has a 256-packet limit, 5 ms added delay
+and successive capacities of 100, 20, 8 and 100 Mbps. Compare
+`deliveredMbps` (UDP payload leaving the queue) with the individual
+WebRTC upload estimates, target rates, frame sizes and UI frame counts.
+No operating system network settings change.
+
 `room-peer-departure` exercises the host's real networking thread and signaling
 coordinator after a viewer becomes reconnecting or leaves. Queued sends to that
 viewer are discarded while another viewer's signaling continues without a room
