@@ -3290,19 +3290,52 @@ void NativeResolutionScenario(const std::string& origin) {
         Wait([&]{return frames>before+5 && (index==1?received.width()>1920 && received.height()>1080:received.width()<=1280);});
     }
     auto* limit=viewer.findChild<QComboBox*>("viewerQuality");
-    Wait([&]{return limit && limit->isEnabled();});
-    auto select=[&](int index, QSize size) {
+    Check(limit);
+    auto choices=[&](const QStringList& expected, const QString& selected) {
+        Wait([&]{
+            QStringList rows;
+            for(int i=0;i<limit->count();++i)rows.append(limit->itemText(i));
+            return rows==expected && limit->currentText()==selected && limit->isEnabled()==(rows.size()>1);
+        });
+    };
+    const QStringList all{"Auto","1080p","720p","480p"};
+    choices(all,"Auto");
+    auto select=[&](const QString& text, QSize size) {
+        const int index=limit->findText(text);
+        Check(index>=0);
         const auto before=frames;
         limit->setCurrentIndex(index);
         QMetaObject::invokeMethod(limit,"activated",Q_ARG(int,index));
         Wait([&]{return frames>before+2 && received==size;});
     };
-    select(2,{1280,720});
-    select(1,{1920,1080});
+    select("720p",{1280,720});
+    choices(all,"720p"); // A viewer cap cannot hide a higher host tier.
+    select("1080p",{1920,1080});
+    viewer.findChild<QPushButton*>("openSessionSettings")->click();
+    auto* overlay=viewer.findChild<QWidget*>("SessionSettingsOverlay");
+    Wait([&]{return limit->isVisible() && overlay->findChild<QWidget*>("SessionSettings")->x()==overlay->width()-qMin(520,overlay->width());});
+    limit->showPopup();
+    auto checkPopup=[&]{
+        Wait([&]{return limit->view()->isVisible() && !limit->view()->verticalScrollBar()->isVisible() &&
+                         limit->view()->viewport()->rect().contains(limit->view()->visualRect(limit->model()->index(limit->count()-1,0)));});
+    };
+    checkPopup();
     auto settings=host.session().status().stream.preferences;
     settings.resolution=ResolutionMode::Fixed;settings.width=960;settings.height=540;
     host.session().apply(settings);
     Wait([&]{return received==QSize(960,540);});
+    choices({"Auto","480p"},"Auto");
+    checkPopup();
+    settings.width=1920;settings.height=1080;host.session().apply(settings);
+    choices(all,"1080p");
+    checkPopup();
+    Wait([&]{return received==QSize(1920,1080);});
+    settings.width=640;settings.height=360;host.session().apply(settings);
+    Wait([&]{return received==QSize(640,360);});
+    choices({"Auto"},"Auto");
+    Check(!limit->view()->isVisible() && overlay->isVisible());
+    settings.width=960;settings.height=540;host.session().apply(settings);
+    choices({"Auto","480p"},"Auto");
     config.room.nickname="Second viewer";
     RoomSessionWindow other(config,factory,true);other.show();
     QSize otherSize;unsigned otherFrames=0;
@@ -3311,11 +3344,15 @@ void NativeResolutionScenario(const std::string& origin) {
         otherSize=QSize(frame.width,frame.height);++otherFrames;otherPresent(std::move(frame));
     };
     Wait([&]{return otherFrames>=3 && otherSize==QSize(960,540);});
-    select(3,{852,480});
+    select("480p",{852,480});
     const auto before=otherFrames;
     Wait([&]{return otherFrames>before+5;});
     Check(otherSize==QSize(960,540) && received==QSize(852,480));
-    select(0,{960,540});
+    settings.width=1280;settings.height=720;host.session().apply(settings);
+    choices({"Auto","720p","480p"},"480p");
+    Wait([&]{return otherSize==QSize(1280,720) && received==QSize(852,480);});
+    select("720p",{1280,720});
+    select("Auto",{1280,720});
     other.close();Wait([&]{return !other.session().running();});
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }

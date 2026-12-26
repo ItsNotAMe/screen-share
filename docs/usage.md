@@ -208,9 +208,11 @@ closed as you resize the window or switch streams.
 
 In **Playback**, choose a **Quality limit** for the video you receive.
 **Auto** follows the sharer's settings. **1080p**, **720p** and **480p** cap
-only your stream before encoding. The sharer's resolution remains the maximum,
-and automatic adaptation may reduce it further. This choice follows you between
-screens in the same room. Older sharers leave the control disabled on Auto.
+only your stream before encoding. The list updates with the sharer's resolution.
+If your choice becomes unavailable, Auto takes over until that choice returns
+or you pick another limit. Your preference follows you between screens in the
+same room. Temporary network slowdowns can reduce video quality without changing
+the list. Older sharers and shares below 480p leave only Auto available.
 
 Each tile shows a still of the shared window or display, including shares you
 haven’t watched. Switching the shared source replaces its still. When you join

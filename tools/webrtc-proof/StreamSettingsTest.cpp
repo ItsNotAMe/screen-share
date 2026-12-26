@@ -52,6 +52,9 @@ void CheckViewerQuality() {
     webrtc::VideoSinkWants wants;
     wants.is_active = true;
     first->AddOrUpdateSink(&a,wants); second->AddOrUpdateSink(&b,wants);
+    Require(HighestQuality(854,480)==QualityLimit::P480 && HighestQuality(720,1280)==QualityLimit::P720 &&
+            HighestQuality(3840,2160)==QualityLimit::P1080 && HighestQuality(640,360)==QualityLimit::Auto,
+            "Incorrect manual tiers for share size");
     StreamPreferences prefs;
     prefs.resolution = ResolutionMode::Fixed;
     first->Configure(prefs,1); second->Configure(prefs,1);
@@ -60,17 +63,19 @@ void CheckViewerQuality() {
     webrtc::I420Buffer::SetBlack(frame.get());
     const auto at = std::chrono::steady_clock::now() - 5s;
     first->PushBuffer(frame,at); second->PushBuffer(frame,at);
+    Require(first->maximumQuality()==QualityLimit::P1080 && second->maximumQuality()==QualityLimit::P1080,
+            "Viewer preferences reduced advertised resolution");
     Require(a.width==1280 && a.height==720 && b.width==1920 && b.height==1080,
             "Quality changed a different viewer");
     prefs.width=640; prefs.height=360;
     first->Configure(prefs,2); first->PushBuffer(frame,at+1s);
-    Require(a.width==640 && a.height==360, "Viewer exceeded the new host resolution");
+    Require(first->maximumQuality()==QualityLimit::Auto && a.width==640 && a.height==360, "Viewer exceeded the new host resolution");
     prefs.resolution=ResolutionMode::Native;
     first->Configure(prefs,3);
     auto portrait=webrtc::I420Buffer::Create(900,1600);
     webrtc::I420Buffer::SetBlack(portrait.get());
     first->PushBuffer(portrait,at+2s);
-    Require(a.width==720 && a.height==1280, "Portrait quality limit distorted the canvas");
+    Require(first->maximumQuality()==QualityLimit::P720 && a.width==720 && a.height==1280, "Portrait quality limit distorted the canvas");
     first->SetQualityLimit(QualityLimit::Auto);
     first->PushBuffer(portrait,at+3s);
     Require(a.width==900 && a.height==1600, "Auto did not restore native resolution");

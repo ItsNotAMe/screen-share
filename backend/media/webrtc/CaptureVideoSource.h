@@ -29,6 +29,7 @@ public:
         if (!revision || revision <= revision_) throw std::invalid_argument("Stale source settings revision");
         preferences_ = preferences; revision_ = revision;
     }
+    QualityLimit maximumQuality() const { return maximumQuality_.load(std::memory_order_relaxed); }
     void SetQualityLimit(QualityLimit limit) { qualityLimit_.store(limit, std::memory_order_relaxed); }
     uint64_t requestedRevision() const { std::lock_guard lock(settingsMutex_); return revision_; }
     SourceSettingsStats settingsStats() const { std::lock_guard lock(settingsMutex_); return stats_; }
@@ -96,11 +97,16 @@ private:
         adapter_.OnSinkWants(wants);
         int canvasWidth = buffer->width(), canvasHeight = buffer->height();
         std::optional<int> maximumPixels;
+        // Report the sharing ceiling independently of bandwidth adaptation
+        // and the viewer's own cap, so lowering quality never hides upgrades.
+        auto maximum = HighestQuality(canvasWidth, canvasHeight);
         if (value.resolution == ResolutionMode::Fixed) {
             canvasWidth = value.width; canvasHeight = value.height;
+            maximum = HighestQuality(canvasWidth, canvasHeight);
         } else if (value.resolution == ResolutionMode::Auto) {
             const auto fitted = Fit(canvasWidth, canvasHeight, value.width, value.height, false);
             maximumPixels = fitted.first * fitted.second;
+            maximum = HighestQuality(fitted.first, fitted.second);
         }
         // This upstream call resets the frame-rate controller. Invoke it only
         // when the source limit changes, not once per frame.
@@ -118,7 +124,7 @@ private:
             throw std::runtime_error("Fixed output canvas is unsupported");
         // Cap the host-selected canvas after adaptation, before the single
         // GPU/CPU scale and input mapping. Never enlarge either dimension.
-        const auto limit = qualityLimit_.load(std::memory_order_relaxed);
+        const auto limit = EffectiveQuality(qualityLimit_.load(std::memory_order_relaxed), maximum);
         if (limit != QualityLimit::Auto) {
             const int longEdge = limit == QualityLimit::P1080 ? 1920 : limit == QualityLimit::P720 ? 1280 : 854;
             const int shortEdge = limit == QualityLimit::P1080 ? 1080 : limit == QualityLimit::P720 ? 720 : 480;
@@ -173,6 +179,7 @@ private:
         }
         {
             std::lock_guard lock(settingsMutex_);
+            maximumQuality_.store(maximum, std::memory_order_relaxed);
             stats_.observedRevision = revision; stats_.width = width; stats_.height = height;
             stats_.imageLeft = left; stats_.imageTop = top; stats_.imageWidth = fitted.first; stats_.imageHeight = fitted.second;
             stats_.scalingPath = scalingPath;
@@ -192,6 +199,7 @@ private:
     webrtc::VideoAdapter adapter_{2};
     std::optional<int> outputPixels_;
     int outputFps_ = 0;
+    std::atomic<QualityLimit> maximumQuality_{QualityLimit::Auto};
     std::atomic<QualityLimit> qualityLimit_{QualityLimit::Auto};
     mutable std::mutex settingsMutex_;
     std::optional<StreamPreferences> preferences_;

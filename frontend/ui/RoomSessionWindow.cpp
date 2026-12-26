@@ -248,15 +248,15 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     if (!config.room.host) {
         auto& state = config.media.viewerQuality;
         if (!state) state = std::make_shared<ViewerQuality>();
-        state->supported = false;
+        state->maximum = QualityLimit::Auto;
         quality = new QComboBox;
         quality->setObjectName("viewerQuality");
-        quality->addItems({"Auto", "1080p", "720p", "480p"});
+        quality->addItem("Auto", int(QualityLimit::Auto));
         quality->setEnabled(false);
-        quality->setToolTip("Quality selection requires a compatible sharer.");
+        quality->setToolTip("No manual quality limits are available for this share.");
         playbackForm->addRow("Quality limit", quality);
-        connect(quality, &QComboBox::activated, this, [state](int index) {
-            if (index >= 0 && index <= int(QualityLimit::P480)) state->requested = QualityLimit(index);
+        connect(quality, &QComboBox::activated, this, [state, quality](int index) {
+            if (index >= 0 && index < quality->count()) state->requested = QualityLimit(quality->itemData(index).toInt());
         });
     }
     auto* output = new DeviceNameCombo;
@@ -435,14 +435,26 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         error_->clear();streamSaveError_.clear();session_.apply(ReadPreferences());
     });
     session_.statusChanged = [this, peerDiagnostics, sessionDetails, capacityWarning, playbackForm,
-                              quality, state = config.media.viewerQuality, host = config.room.host](const auto& value) {
+                              quality, state = config.media.viewerQuality, host = config.room.host,
+                              previous = QualityLimit::Auto](const auto& value) mutable {
         if (quality) {
-            const bool supported = value.phase == RoomPhase::Active && state->supported.load();
-            if (quality->isEnabledTo(quality->parentWidget()) != supported) {
-                quality->setEnabled(supported);
-                quality->setCurrentIndex(supported ? int(state->requested.load()) : 0);
-                quality->setToolTip(supported ? "Only affects your video. The sharer's resolution is the maximum."
-                                              : "Quality selection requires a compatible sharer.");
+            const auto maximum = value.phase == RoomPhase::Active ? state->maximum.load() : QualityLimit::Auto;
+            if (maximum != previous) {
+                previous = maximum;
+                const QSignalBlocker block(quality);
+                const bool open = quality->view()->isVisible();
+                if (open) quality->hidePopup();
+                while (quality->count() > 1) quality->removeItem(1);
+                if (maximum != QualityLimit::Auto) {
+                    if (maximum <= QualityLimit::P1080) quality->addItem("1080p", int(QualityLimit::P1080));
+                    if (maximum <= QualityLimit::P720) quality->addItem("720p", int(QualityLimit::P720));
+                    quality->addItem("480p", int(QualityLimit::P480));
+                }
+                quality->setCurrentIndex(quality->findData(int(EffectiveQuality(state->requested.load(), maximum))));
+                quality->setEnabled(quality->count() > 1);
+                if (open && quality->isEnabled()) quality->showPopup();
+                quality->setToolTip(maximum == QualityLimit::Auto ? "No manual quality limits are available for this share."
+                    : "Only affects your video. The sharer's resolution is the maximum.");
             }
         }
         if (value.phase == RoomPhase::Active) roomWasActive_ = true;

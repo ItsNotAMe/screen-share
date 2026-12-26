@@ -72,6 +72,14 @@ int main(int argc, char** argv) {
         HostShareMessage share{"media_1",1,HostShareState::VideoPaused};
         const auto shareWire=EncodeHostShare(share);
         require(hostShare.Receive(shareWire,now) && hostShare.Read(now).state==HostShareState::VideoPaused);
+        require(shareWire[3]==1 && hostShare.maximum()==QualityLimit::Auto);
+        HostShareInbox tiers;tiers.Bind("media_1");
+        auto limited=EncodeHostShare({"media_1",2,HostShareState::Live,QualityLimit::P720});
+        require(limited[3]==2 && tiers.Receive(limited,now) && tiers.maximum()==QualityLimit::P720);
+        require(!tiers.Receive(shareWire,now) && tiers.maximum()==QualityLimit::P720);
+        limited.back()=255;require(!DecodeHostShare(limited));
+        limited.pop_back();require(!DecodeHostShare(limited));
+        tiers.Bind("media_2");require(tiers.maximum()==QualityLimit::Auto);
         require(!hostShare.Receive(shareWire,now+2s)); // Replays cannot renew a paused state.
         require(!hostShare.Read(now+3s).state && hostShare.Read(now+3s).stale && hostShare.Read(now+3s).ageSeconds==3);
         for(size_t length=0;length<shareWire.size();++length)require(!DecodeHostShare(std::span(shareWire).first(length)));

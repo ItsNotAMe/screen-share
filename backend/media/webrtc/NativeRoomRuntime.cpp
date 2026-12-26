@@ -413,7 +413,8 @@ public:
                 entry.statsConnection = entry.negotiation->connectionId();
                 entry.sendRate = std::make_shared<TransportSendRate>();
             }
-            if (!entry.removing) entry.telemetry->Advance(entry.negotiation->connectionId(), *entry.peer->connection, entry.negotiation->ready(), share);
+            if (!entry.removing) entry.telemetry->Advance(entry.negotiation->connectionId(), *entry.peer->connection, entry.negotiation->ready(),
+                share, entry.source ? entry.source->maximumQuality() : QualityLimit::Auto);
             auto status = owner_->snapshot(entry.generation);
             if (entry.input) entry.input->Advance(entry.negotiation->connectionId(),
                 !entry.removing && entry.negotiation->ready() && status && !status->peerClosed &&

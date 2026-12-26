@@ -71,6 +71,7 @@ class ReceiverTelemetryChannel final : public webrtc::DataChannelObserver {
     ReceiverTelemetryInbox inbox_;
     HostShareInbox hostShare_;
     std::optional<HostShareState> lastShare_;
+    std::optional<QualityLimit> lastMaximum_;
     uint64_t shareSequence_ = 0;
     std::chrono::steady_clock::time_point nextShare_{}, earliestShare_{};
     std::shared_ptr<ReceiverStatsMailbox> mailbox_ = std::make_shared<ReceiverStatsMailbox>();
@@ -91,19 +92,20 @@ public:
         if (!buffer.binary) return;
         std::span<const uint8_t> bytes(buffer.data.cdata<uint8_t>(), buffer.data.size());
         if (bytes.size() >= 2 && bytes[0] == 'S' && bytes[1] == 'Q') {
-            if (quality_.Receive(bytes, QualityExchange::Clock::now()) && viewer_) viewer_->supported = true;
+            quality_.Receive(bytes, QualityExchange::Clock::now());
         } else if (host_) inbox_.Receive(bytes);
-        else hostShare_.Receive(bytes);
+        else if (hostShare_.Receive(bytes) && viewer_) viewer_->maximum = hostShare_.maximum();
     }
     ReceiverVideoStatus Status() const { return inbox_.Read(); }
     HostShareStatus RemoteShare() const { return hostShare_.Read(); }
     void Advance(const std::string& connection, webrtc::PeerConnectionInterface& peer, bool ready,
-                 HostShareState share = HostShareState::Live) {
+                 HostShareState share = HostShareState::Live, QualityLimit maximum = QualityLimit::Auto) {
         using namespace std::chrono_literals;
         if (connection != connection_) {
             connection_ = connection; inbox_.Bind(connection); sent_ = 0;
             quality_.Bind(connection);
-            if (viewer_) viewer_->supported = false;
+            if (viewer_) viewer_->maximum = QualityLimit::Auto;
+            lastMaximum_.reset();
             hostShare_.Bind(connection);lastShare_.reset();shareSequence_=0;nextShare_={};earliestShare_={};
             // A late callback from an earlier ICE negotiation cannot publish
             // into the new generation's mailbox or send under its identifier.
@@ -118,9 +120,11 @@ public:
         if (host_) {
             // Latest state only, at most four sends/second and a one-second
             // heartbeat. SCTP pressure never creates an application backlog.
-            if ((!lastShare_ || *lastShare_!=share || now>=nextShare_) && now>=earliestShare_ &&
+            const auto ceiling = quality_.supported() ? std::optional(maximum) : std::nullopt;
+            if ((!lastShare_ || *lastShare_!=share || lastMaximum_!=ceiling || now>=nextShare_) && now>=earliestShare_ &&
                 channel_->buffered_amount()==0 && shareSequence_!=UINT64_MAX) {
-                const auto bytes=EncodeHostShare({connection_,++shareSequence_,share});
+                const auto bytes=EncodeHostShare({connection_,++shareSequence_,share,ceiling});
+                lastMaximum_=ceiling;
                 lastShare_=share;nextShare_=now+1s;earliestShare_=now+250ms;
                 channel_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(bytes.data(),bytes.size()),true));
             }
