@@ -3298,8 +3298,10 @@ void NativeResolutionScenario(const std::string& origin) {
             return rows==expected && limit->currentText()==selected && limit->isEnabled()==(rows.size()>1);
         });
     };
-    const QStringList all{"Auto","1080p","720p","480p"};
-    choices(all,"Auto");
+    const QStringList hd{"Auto","1080p","720p","480p"};
+    const QStringList qhd{"Auto","1440p","1080p","720p","480p"};
+    const QStringList uhd{"Auto","2160p (4K)","1440p","1080p","720p","480p"};
+    choices(qhd,"Auto");
     auto select=[&](const QString& text, QSize size) {
         const int index=limit->findText(text);
         Check(index>=0);
@@ -3309,7 +3311,24 @@ void NativeResolutionScenario(const std::string& origin) {
         Wait([&]{return frames>before+2 && received==size;});
     };
     select("720p",{1280,720});
-    choices(all,"720p"); // A viewer cap cannot hide a higher host tier.
+    choices(qhd,"720p"); // A viewer cap cannot hide a higher host tier.
+    auto shareSize=[&](QSize size){
+        const int index=choice->findData(size);
+        Check(index>=0);
+        choice->setCurrentIndex(index);
+        QMetaObject::invokeMethod(choice,"activated",Q_ARG(int,index));
+    };
+    shareSize({3840,2160});
+    choices(uhd,"720p");
+    select("2160p (4K)",{3840,2160});
+    select("1440p",{2560,1440});
+    select("2160p (4K)",{3840,2160});
+    shareSize({2560,1440});
+    choices(qhd,"Auto");
+    Wait([&]{return received==QSize(2560,1440);});
+    shareSize({3840,2160});
+    choices(uhd,"2160p (4K)");
+    Wait([&]{return received==QSize(3840,2160);});
     select("1080p",{1920,1080});
     viewer.findChild<QPushButton*>("openSessionSettings")->click();
     auto* overlay=viewer.findChild<QWidget*>("SessionSettingsOverlay");
@@ -3327,7 +3346,7 @@ void NativeResolutionScenario(const std::string& origin) {
     choices({"Auto","480p"},"Auto");
     checkPopup();
     settings.width=1920;settings.height=1080;host.session().apply(settings);
-    choices(all,"1080p");
+    choices(hd,"1080p");
     checkPopup();
     Wait([&]{return received==QSize(1920,1080);});
     settings.width=640;settings.height=360;host.session().apply(settings);

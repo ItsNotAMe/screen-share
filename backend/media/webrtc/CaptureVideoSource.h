@@ -125,11 +125,9 @@ private:
         // Cap the host-selected canvas after adaptation, before the single
         // GPU/CPU scale and input mapping. Never enlarge either dimension.
         const auto limit = EffectiveQuality(qualityLimit_.load(std::memory_order_relaxed), maximum);
-        if (limit != QualityLimit::Auto) {
-            const int longEdge = limit == QualityLimit::P1080 ? 1920 : limit == QualityLimit::P720 ? 1280 : 854;
-            const int shortEdge = limit == QualityLimit::P1080 ? 1080 : limit == QualityLimit::P720 ? 720 : 480;
-            const auto capped = width >= height ? Fit(width, height, longEdge, shortEdge, false)
-                                                : Fit(width, height, shortEdge, longEdge, false);
+        if (const auto* tier = QualityTierFor(limit)) {
+            const auto capped = width >= height ? Fit(width, height, tier->width, tier->height, false)
+                                                : Fit(width, height, tier->height, tier->width, false);
             width = capped.first; height = capped.second;
         }
         const auto fitted = Fit(buffer->width(), buffer->height(), width, height, true);

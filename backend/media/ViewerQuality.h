@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -11,19 +12,38 @@
 namespace screenshare::media {
 // Resolution ceilings are local to one outbound video source. No peer can
 // request a new frame rate, bitrate, capture source or host settings revision.
-enum class QualityLimit : uint8_t { Auto, P1080, P720, P480 };
-// Auto is always available. A share below 480p has no manual tiers.
+// Keep wire IDs stable. Order and dimensions come from the same presets
+// for the sharing picker, the viewer menu and the encoder.
+enum class QualityLimit : uint8_t { Auto, P1080, P720, P480, P1440, P2160 };
+struct QualityTier {
+    QualityLimit limit;
+    int width, height;
+};
+inline constexpr std::array kQualityTiers{
+    QualityTier{QualityLimit::P480, 854, 480},
+    QualityTier{QualityLimit::P720, 1280, 720},
+    QualityTier{QualityLimit::P1080, 1920, 1080},
+    QualityTier{QualityLimit::P1440, 2560, 1440},
+    QualityTier{QualityLimit::P2160, 3840, 2160},
+};
+inline constexpr const QualityTier* QualityTierFor(QualityLimit limit) {
+    for (const auto& tier : kQualityTiers) if (tier.limit == limit) return &tier;
+    return nullptr;
+}
+inline constexpr bool ValidQualityLimit(QualityLimit limit) {
+    return limit == QualityLimit::Auto || QualityTierFor(limit);
+}
 inline QualityLimit HighestQuality(int width, int height) {
     const int edge = std::min(width, height);
-    if (edge >= 1080) return QualityLimit::P1080;
-    if (edge >= 720) return QualityLimit::P720;
-    if (edge >= 480) return QualityLimit::P480;
+    for (auto tier = kQualityTiers.rbegin(); tier != kQualityTiers.rend(); ++tier)
+        if (edge >= tier->height) return tier->limit;
     return QualityLimit::Auto;
 }
-// Tiers are numbered from highest to lowest. Keep the preference when a
-// smaller share temporarily makes the selected tier unavailable.
+// Keep the preference when a smaller share temporarily makes it unavailable.
 inline QualityLimit EffectiveQuality(QualityLimit choice, QualityLimit ceiling) {
-    return ceiling != QualityLimit::Auto && choice >= ceiling ? choice : QualityLimit::Auto;
+    const auto* selected = QualityTierFor(choice);
+    const auto* maximum = QualityTierFor(ceiling);
+    return selected && maximum && selected->height <= maximum->height ? choice : QualityLimit::Auto;
 }
 struct ViewerQuality {
     std::atomic<QualityLimit> requested{QualityLimit::Auto};
@@ -31,8 +51,8 @@ struct ViewerQuality {
 };
 
 // Unordered, lossy telemetry channel. A viewer probes with Auto and retries
-// only until its latest request is echoed. Version 2 also opts the viewer
-// into resolution updates on the host's share heartbeat. Older peers ignore it.
+// only until its latest request is echoed. Version 3 opts the viewer into
+// share heartbeats with ceilings through 2160p. Older peers stay on Auto.
 class QualityExchange {
 public:
     using Clock = std::chrono::steady_clock;
@@ -49,8 +69,8 @@ public:
     bool supported() const { return supported_; }
     bool Receive(std::span<const uint8_t> bytes, Clock::time_point now) {
         if (connection_.empty() || connection_.size() > 128 || bytes.size() != 13 + connection_.size() ||
-            bytes[0] != 'S' || bytes[1] != 'Q' || bytes[2] != 2 || bytes[3] != uint8_t(!host_) ||
-            bytes[4] > uint8_t(QualityLimit::P480) ||
+            bytes[0] != 'S' || bytes[1] != 'Q' || bytes[2] != 3 || bytes[3] != uint8_t(!host_) ||
+            !ValidQualityLimit(QualityLimit(bytes[4])) ||
             !std::equal(bytes.begin() + 13, bytes.end(), connection_.begin())) return false;
         uint64_t sequence = 0;
         for (size_t i = 5; i < 13; ++i) sequence = (sequence << 8) | bytes[i];
@@ -82,7 +102,7 @@ public:
         if (host_) pending_ = false;
         next_ = now + (host_ ? std::chrono::milliseconds(250) :
             (supported_ || sequence_ > 1 ? std::chrono::milliseconds(600) : std::chrono::milliseconds(2000)));
-        std::vector<uint8_t> bytes{'S','Q',2,uint8_t(host_),uint8_t(limit_)};
+        std::vector<uint8_t> bytes{'S','Q',3,uint8_t(host_),uint8_t(limit_)};
         for (int shift = 56; shift >= 0; shift -= 8) bytes.push_back(uint8_t(sequence_ >> shift));
         bytes.insert(bytes.end(), connection_.begin(), connection_.end());
         return bytes;

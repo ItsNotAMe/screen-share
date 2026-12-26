@@ -53,7 +53,9 @@ void CheckViewerQuality() {
     wants.is_active = true;
     first->AddOrUpdateSink(&a,wants); second->AddOrUpdateSink(&b,wants);
     Require(HighestQuality(854,480)==QualityLimit::P480 && HighestQuality(720,1280)==QualityLimit::P720 &&
-            HighestQuality(3840,2160)==QualityLimit::P1080 && HighestQuality(640,360)==QualityLimit::Auto,
+            HighestQuality(3840,2160)==QualityLimit::P2160 && HighestQuality(2160,3840)==QualityLimit::P2160 &&
+            HighestQuality(3840,2158)==QualityLimit::P1440 && HighestQuality(2560,1440)==QualityLimit::P1440 &&
+            HighestQuality(2560,1438)==QualityLimit::P1080 && HighestQuality(640,360)==QualityLimit::Auto,
             "Incorrect manual tiers for share size");
     StreamPreferences prefs;
     prefs.resolution = ResolutionMode::Fixed;
@@ -79,6 +81,14 @@ void CheckViewerQuality() {
     first->SetQualityLimit(QualityLimit::Auto);
     first->PushBuffer(portrait,at+3s);
     Require(a.width==900 && a.height==1600, "Auto did not restore native resolution");
+    auto large=webrtc::I420Buffer::Create(3840,2160);
+    webrtc::I420Buffer::SetBlack(large.get());
+    second->Configure(prefs,3);
+    first->SetQualityLimit(QualityLimit::P1440);
+    second->SetQualityLimit(QualityLimit::P2160);
+    first->PushBuffer(large,at+4s); second->PushBuffer(large,at+4s);
+    Require(first->maximumQuality()==QualityLimit::P2160 && a.width==2560 && a.height==1440 &&
+            b.width==3840 && b.height==2160, "Independent 4K and 1440p outputs failed");
     first->RemoveSink(&a); second->RemoveSink(&b);
 }
 int main(int argc, char** argv) try {

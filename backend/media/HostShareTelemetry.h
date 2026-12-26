@@ -22,7 +22,7 @@ struct HostShareMessage {
 inline std::vector<uint8_t> EncodeHostShare(const HostShareMessage& value) {
     if (value.connection.empty() || value.connection.size() > 128 || !value.sequence ||
         uint8_t(value.state) > uint8_t(HostShareState::Recovering)) return {};
-    if (value.maximum && *value.maximum > QualityLimit::P480) return {};
+    if (value.maximum && !ValidQualityLimit(*value.maximum)) return {};
     std::vector<uint8_t> bytes{'S','H','S',uint8_t(value.maximum ? 2 : 1),uint8_t(value.connection.size()),uint8_t(value.state)};
     for (unsigned i = 8; i; --i) bytes.push_back(uint8_t(value.sequence >> ((i-1)*8)));
     bytes.insert(bytes.end(),value.connection.begin(),value.connection.end());
@@ -35,7 +35,7 @@ inline std::optional<HostShareMessage> DecodeHostShare(std::span<const uint8_t> 
         bytes[5]>uint8_t(HostShareState::Recovering)) return {};
     HostShareMessage message;
     if (bytes[3]==2) {
-        if (bytes.back()>uint8_t(QualityLimit::P480)) return {};
+        if (!ValidQualityLimit(QualityLimit(bytes.back()))) return {};
         message.maximum=QualityLimit(bytes.back());
     }
     for (size_t i=6; i<14; ++i) message.sequence=(message.sequence<<8)|bytes[i];

@@ -207,8 +207,9 @@ under a name means that person is sharing a screen. The list stays open or
 closed as you resize the window or switch streams.
 
 In **Playback**, choose a **Quality limit** for the video you receive.
-**Auto** follows the sharer's settings. **1080p**, **720p** and **480p** cap
-only your stream before encoding. The list updates with the sharer's resolution.
+**Auto** follows the sharer's settings. Choose **2160p (4K)**, **1440p**,
+**1080p**, **720p** or **480p** to cap only your stream before encoding.
+The list updates with the sharer's resolution.
 If your choice becomes unavailable, Auto takes over until that choice returns
 or you pick another limit. Your preference follows you between screens in the
 same room. Temporary network slowdowns can reduce video quality without changing

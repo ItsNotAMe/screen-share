@@ -445,10 +445,11 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
                 const bool open = quality->view()->isVisible();
                 if (open) quality->hidePopup();
                 while (quality->count() > 1) quality->removeItem(1);
-                if (maximum != QualityLimit::Auto) {
-                    if (maximum <= QualityLimit::P1080) quality->addItem("1080p", int(QualityLimit::P1080));
-                    if (maximum <= QualityLimit::P720) quality->addItem("720p", int(QualityLimit::P720));
-                    quality->addItem("480p", int(QualityLimit::P480));
+                for (auto tier = kQualityTiers.rbegin(); tier != kQualityTiers.rend(); ++tier) {
+                    if (EffectiveQuality(tier->limit, maximum) == QualityLimit::Auto) continue;
+                    const auto label = tier->limit == QualityLimit::P2160 ? QStringLiteral("2160p (4K)")
+                                                                         : QString("%1p").arg(tier->height);
+                    quality->addItem(label, int(tier->limit));
                 }
                 quality->setCurrentIndex(quality->findData(int(EffectiveQuality(state->requested.load(), maximum))));
                 quality->setEnabled(quality->count() > 1);
@@ -830,7 +831,8 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     form->setRowVisible(fpsMode_,false);form->setRowVisible(fps_,false);
     connect(frameRate,&QComboBox::currentIndexChanged,this,[this,frameRate]{const auto value=frameRate->currentData().toInt();fpsMode_->setCurrentIndex(int(value?SettingMode::Manual:SettingMode::Auto));if(value)fps_->setValue(value);});
     auto* resolutionChoice=new QComboBox;resolutionChoice->setObjectName("sessionResolutionPreset");resolutionChoice->addItem("Auto");resolutionChoice->addItem("Native");
-    for(const auto size:{QSize(854,480),QSize(1280,720),QSize(1920,1080),QSize(2560,1440),QSize(3840,2160)})resolutionChoice->addItem(QString("%1p · %2 × %1").arg(size.height()).arg(size.width()),size);
+    for (const auto& tier : kQualityTiers)
+        resolutionChoice->addItem(QString("%1p · %2 × %1").arg(tier.height).arg(tier.width), QSize(tier.width, tier.height));
     if(p.resolution==ResolutionMode::Fixed&&resolutionChoice->findData(QSize(p.width,p.height))<0)resolutionChoice->addItem(QString("%1 × %2").arg(p.width).arg(p.height),QSize(p.width,p.height));
     resolutionChoice->setCurrentIndex(p.resolution==ResolutionMode::Auto?0:p.resolution==ResolutionMode::Native?1:resolutionChoice->findData(QSize(p.width,p.height)));
     int resolutionRow=0;QFormLayout::ItemRole resolutionRole;form->getWidgetPosition(resolution_,&resolutionRow,&resolutionRole);form->insertRow(resolutionRow,"Resolution",resolutionChoice);form->setRowVisible(resolution_,false);
