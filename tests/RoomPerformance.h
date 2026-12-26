@@ -178,7 +178,8 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
                     p=read();
                     Check(deadline.elapsed()<3500);
                 }while(p.sender.framesEncoded.value_or(0)<=prior);
-                Check(matches(p) && p.transportSendBps && p.sender.payloadBps);
+                Check(matches(p) && p.transportSendBps && p.sender.payloadBps && p.sender.targetVideoBps);
+                Check(p.appliedVideoBitrateBps==tier.videoBpsAt60 && p.allocatedVideoBitrateBps==tier.videoBpsAt60);
                 return p;
             };
             auto p=next(read().sender.framesEncoded.value_or(0));
@@ -192,7 +193,7 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
                 p=next(*p.sender.framesEncoded);
                 traffic+=*p.transportSendBps;
                 video+=*p.sender.payloadBps;
-                target+=p.sender.targetVideoBps.value_or(0);
+                target+=*p.sender.targetVideoBps;
             }
             const double elapsed=wall.nsecsElapsed()*1e-9;
             const double used=CpuSeconds()-cpu;
@@ -203,14 +204,19 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
                 {"hardwareEncodeFps",encoded/elapsed},{"uploadMbps",traffic/intervals/1e6},
                 {"gpuScaled",p.source.scalingPath==SourceScalingPath::Gpu},
                 {"cpuReadbacks",qint64(p.source.gpuReadbackFallbacks-readbacks)},
-                {"videoMbps",video/intervals/1e6},{"targetMbps",target/intervals/1e6}});
+                {"videoMbps",video/intervals/1e6},{"targetMbps",target/intervals/1e6},{"ceilingMbps",tier.videoBpsAt60/1e6}});
             QFile done(profiles.filePath(marker));
             Check(done.open(QIODevice::WriteOnly));
         }
     }
+    // Keep the publisher alive until the viewer consumes the final marker.
+    // waitForFinished() can return false if the process has already exited.
+    if(!peer){
+        Wait([&]{return other.state()==QProcess::NotRunning;});
+        Check(other.exitStatus()==QProcess::NormalExit && other.exitCode()==0);
+    }
     button("leaveSharedRoom")->click();
     Wait([&]{return !app.browser()->inRoom();});
-    if(!peer)Check(other.waitForFinished(10000) && other.exitCode()==0);
     return {{"sourceHeight",size.height()},{"logicalProcessors",int(cpus)},
             {"textured",qEnvironmentVariableIsSet("SCREENSHARE_BENCH_TEXTURE")},{"samples",samples}};
 }

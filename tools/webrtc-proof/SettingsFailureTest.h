@@ -44,6 +44,25 @@ inline void Recovery() {
     const auto start = ViewerStreamSettings::Clock::time_point{};
     StreamPreferences live;
     auto paused = live; paused.videoPaused = true;
+    // A viewer-only cap changes RTP parameters without advancing the host
+    // settings revision. Rejection keeps the last good rate until retry.
+    {
+        ViewerStreamSettings rate;
+        auto track = webrtc::make_ref_counted<CaptureVideoSource>();
+        auto sink = webrtc::make_ref_counted<Sender>();
+        check(rate.Update(*sink, *track, live, 1, start, 9000000) == SettingsApplyError::None);
+        sink->failuresRemaining = 1;
+        check(rate.Update(*sink, *track, live, 1, start, 4000000) == SettingsApplyError::SenderRejected);
+        check(rate.pending() && rate.appliedVideoBitrateBps()==9000000);
+        check(!rate.Update(*sink, *track, live, 1, start+249ms, 4000000));
+        check(rate.Update(*sink, *track, live, 1, start+250ms, 4000000) == SettingsApplyError::None);
+        check(!rate.pending() && sink->parameters.encodings[0].max_bitrate_bps==4000000 &&
+              rate.appliedVideoBitrateBps()==4000000 && rate.revision()==1 && track->requestedRevision()==1);
+        check(!rate.Update(*sink, *track, live, 1, start+1s, 4000000));
+        check(rate.Update(*sink, *track, live, 1, start+2s, 9000000) == SettingsApplyError::None);
+        check(rate.Update(*sink, *track, live, 1, start+3s, 50000000) == SettingsApplyError::Invalid);
+        check(sink->writes==4 && rate.appliedVideoBitrateBps()==9000000);
+    }
     check(settings.Update(*sender, *source, live, 1, start, 1000000) == SettingsApplyError::None);
     check(settings.Update(*sender, *source, paused, 2, start, 0) == SettingsApplyError::None);
     sender->failuresRemaining = 1;

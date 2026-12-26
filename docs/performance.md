@@ -7,37 +7,53 @@ in [known limitations](known-limitations.md).
 
 ## Viewer quality limits during a one-way share
 
-The viewer's resolution limit reduces the pixel count before encoding. In
-these tests it did not reliably lower sender CPU or upload. The sender kept
-its original bitrate allowance, and resizing added a scaling step. The encoder
-could spend close to its entire allowance on a smaller image even when the
-original was easy to compress.
+The earlier implementation (measured at `ef93bc0`) resized the video but
+left the sender's original bitrate allowance in place. A smaller image
+could consume more upload than the original. Each explicit viewer limit
+now also caps that viewer's video sender and the corresponding WebRTC
+connection. **Auto** retains the sharer's allowance. See the
+[video ceilings](usage.md#shared-rooms).
 
-| Source at 60 FPS | Viewer limit | Sender CPU | Upload (Mbps) | Video target (Mbps) | Encoded FPS |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 1080p | 1080p | 0.61% | 5.10 | 10.97 | 59.5 |
-| 1080p | 720p | 0.73% | 11.83 | 11.31 | 60.0 |
-| 1080p | 480p | 0.77% | 11.80 | 11.34 | 59.7 |
-| 1080p textured | 1080p | 0.85% | 7.29 | 6.96 | 59.1 |
-| 1080p textured | 720p | 0.69% | 10.16 | 9.72 | 59.7 |
-| 1080p textured | 480p | 0.69% | 11.44 | 10.96 | 60.0 |
-| 2160p | 2160p | 0.88% | 18.68 | 35.20 | 59.8 |
-| 2160p | 1440p | 1.03% | 37.46 | 35.95 | 60.0 |
-| 2160p | 1080p | 0.85% | 18.94 | 34.64 | 59.7 |
-| 2160p | 720p | 1.11% | 34.59 | 35.86 | 60.0 |
-| 2160p | 480p | 1.03% | 38.46 | 37.11 | 60.0 |
+The two upload columns show measured WebRTC traffic in Mbps. CPU and FPS
+show the old and new means for the same viewer choice. The first row of
+each scene uses the full-resolution manual choice.
 
-Treat small CPU differences cautiously. For example, the two full-resolution
-4K runs measured 0.74% and 1.02% CPU. In both 1080p scenes, the 720p and 480p
-limits used more upload than full resolution in both orders.
+| Source at 60 FPS | Viewer limit | Before | After | Upload saved | Sender CPU | Encoded FPS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 1080p | 5.10 | 5.06 | 0.6% | 0.61% → 0.57% | 59.5 → 60.0 |
+| 1080p | 720p | 11.83 | 3.91 | 67.0% | 0.73% → 0.63% | 60.0 → 59.9 |
+| 1080p | 480p | 11.80 | 2.04 | 82.7% | 0.77% → 0.65% | 59.7 → 60.0 |
+| 1080p textured | 1080p | 7.29 | 6.86 | 5.9% | 0.85% → 0.58% | 59.1 → 59.8 |
+| 1080p textured | 720p | 10.16 | 3.48 | 65.8% | 0.69% → 0.64% | 59.7 → 59.9 |
+| 1080p textured | 480p | 11.44 | 1.98 | 82.7% | 0.69% → 0.52% | 60.0 → 59.9 |
+| 2160p | 2160p | 18.68 | 18.48 | 1.1% | 0.88% → 0.66% | 59.8 → 59.9 |
+| 2160p | 1440p | 37.46 | 14.96 | 60.1% | 1.03% → 0.76% | 60.0 → 60.0 |
+| 2160p | 1080p | 18.94 | 7.86 | 58.5% | 0.85% → 0.68% | 59.7 → 59.7 |
+| 2160p | 720p | 34.59 | 3.22 | 90.7% | 1.11% → 0.54% | 60.0 → 53.3 |
+| 2160p | 480p | 38.46 | 1.75 | 95.5% | 1.03% → 0.67% | 60.0 → 57.5 |
 
-Each row averages two runs, one descending through the viewer limits and
-one ascending. Each sample starts after the sender and receiver report the
+In the ascending 4K run, encoding dipped to 54.93 FPS at 480p and
+46.52 FPS at 720p (2.68 Mbps). Those samples remain in the averages and
+can overstate savings at 60 FPS. The descending 720p sample reached
+60.03 FPS at 3.77 Mbps. An extra ascending run, outside the averages,
+reached 59.96 FPS at 480p (1.86 Mbps) and 60.07 FPS at 720p (3.76 Mbps).
+The cause of the dip is unknown.
+
+The largest reductions came from capping low-resolution viewers of a 4K
+share. Small changes in CPU, frame rate or full-resolution upload can
+reflect run-to-run variation. For example, the two original full-resolution
+4K runs measured 0.74% and 1.02% CPU. This test verifies delivered dimensions
+and the applied ceiling. It does not evaluate visual quality.
+
+Each row averages two runs per version, one descending through the viewer
+limits and one ascending. Each sample starts after the sender and receiver report the
 expected size, a 2.5-second settling period and a fresh stats report. It
 covers eight subsequent WebRTC stats intervals of about one second each.
 Upload measures the sender's transport byte counters, including shared
-audio. IP and link overhead are excluded. The video target is the encoder
-assignment, separate from actual traffic.
+audio. IP and link overhead are excluded. The new benchmark also checks that
+the assigned and applied video ceilings match the selected tier for every
+interval. Each run used one viewer. The separate two-viewer test checks
+that changing one viewer's limit leaves the other sender unchanged.
 
 The publisher and viewer ran as separate Windows processes in a local room
 on an unshown desktop. CPU includes publisher user and kernel time divided

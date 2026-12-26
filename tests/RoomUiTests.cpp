@@ -3370,8 +3370,30 @@ void NativeResolutionScenario(const std::string& origin) {
     settings.width=1280;settings.height=720;host.session().apply(settings);
     choices({"Auto","720p","480p"},"480p");
     Wait([&]{return otherSize==QSize(1280,720) && received==QSize(852,480);});
+    // Give both peers a higher host budget, then change only one viewer.
+    settings.bitrateLimitBps=8000000;
+    host.session().apply(settings);
+    const auto firstId=viewer.session().status().peerId;
+    const auto otherId=other.session().status().peerId;
+    auto budgets=[&](int first,int second){
+        Wait([&]{
+            const auto stream=host.session().status().stream;
+            if(stream.peers.size()!=2 || stream.preferences.bitrateLimitBps!=8000000)return false;
+            for(const auto& peer:stream.peers){
+                const auto expected=peer.peerId==firstId?first:peer.peerId==otherId?second:-1;
+                if(peer.appliedVideoBitrateBps!=expected || peer.allocatedVideoBitrateBps!=expected ||
+                   peer.appliedRevision!=stream.requestedRevision || peer.rejected)return false;
+            }
+            return true;
+        });
+    };
+    budgets(1500000,8000000);
+    const auto hostRevision=host.session().status().stream.requestedRevision;
     select("720p",{1280,720});
+    budgets(3000000,8000000);
     select("Auto",{1280,720});
+    budgets(8000000,8000000);
+    Check(host.session().status().stream.requestedRevision==hostRevision);
     other.close();Wait([&]{return !other.session().running();});
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }

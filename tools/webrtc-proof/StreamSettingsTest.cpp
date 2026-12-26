@@ -46,6 +46,23 @@ void CheckViewerQuality() {
     host.Bind("peer-b");
     Require(!host.Receive(newest, now+3s) && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
 
+    StreamPreferences full;
+    full.width=3840;full.height=2160;
+    auto capFor=[&](QualityLimit limit){return ViewerVideoAllowance(full,2,limit,QualityLimit::P2160);};
+    Require(capFor(QualityLimit::Auto)==40000000 && capFor(QualityLimit::P2160)==40000000 &&
+            capFor(QualityLimit::P1440)==16000000 && capFor(QualityLimit::P1080)==9000000 &&
+            capFor(QualityLimit::P720)==4000000 && capFor(QualityLimit::P480)==2000000,
+            "Independent tier ceilings are incorrect");
+    full.fps=30;
+    Require(capFor(QualityLimit::P720)==3000000 && ViewerVideoAllowance(full,2,QualityLimit::P720,QualityLimit::P480)
+            ==AllocateViewerVideo(full,2), "FPS or unavailable tier did not respect host preferences");
+    full.bitrateLimitBps=1800000;
+    Require(capFor(QualityLimit::P1080)==1800000,"Viewer exceeded host limit");
+    full.aggregateUploadLimitBps=2000000;
+    Require(capFor(QualityLimit::P480)==672000,"Viewer exceeded shared budget");
+    full.videoPaused=true;
+    Require(!capFor(QualityLimit::P720),"Viewer unpaused host video");
+
     auto first = webrtc::make_ref_counted<CaptureVideoSource>();
     auto second = webrtc::make_ref_counted<CaptureVideoSource>();
     Sink a, b;

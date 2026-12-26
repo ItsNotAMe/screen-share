@@ -10,21 +10,21 @@
 #include <vector>
 
 namespace screenshare::media {
-// Resolution ceilings are local to one outbound video source. No peer can
-// request a new frame rate, bitrate, capture source or host settings revision.
+// Only a tier ID crosses the wire. The host owns the associated video
+// budget and can always enforce a lower individual or aggregate limit.
 // Keep wire IDs stable. Order and dimensions come from the same presets
 // for the sharing picker, the viewer menu and the encoder.
 enum class QualityLimit : uint8_t { Auto, P1080, P720, P480, P1440, P2160 };
 struct QualityTier {
     QualityLimit limit;
-    int width, height;
+    int width, height, videoBpsAt60;
 };
 inline constexpr std::array kQualityTiers{
-    QualityTier{QualityLimit::P480, 854, 480},
-    QualityTier{QualityLimit::P720, 1280, 720},
-    QualityTier{QualityLimit::P1080, 1920, 1080},
-    QualityTier{QualityLimit::P1440, 2560, 1440},
-    QualityTier{QualityLimit::P2160, 3840, 2160},
+    QualityTier{QualityLimit::P480, 854, 480, 2'000'000},
+    QualityTier{QualityLimit::P720, 1280, 720, 4'000'000},
+    QualityTier{QualityLimit::P1080, 1920, 1080, 9'000'000},
+    QualityTier{QualityLimit::P1440, 2560, 1440, 16'000'000},
+    QualityTier{QualityLimit::P2160, 3840, 2160, 40'000'000},
 };
 inline constexpr const QualityTier* QualityTierFor(QualityLimit limit) {
     for (const auto& tier : kQualityTiers) if (tier.limit == limit) return &tier;

@@ -208,8 +208,21 @@ closed as you resize the window or switch streams.
 
 In **Playback**, choose a **Quality limit** for the video you receive.
 **Auto** follows the sharer's settings. Choose **2160p (4K)**, **1440p**,
-**1080p**, **720p** or **480p** to cap only your stream before encoding.
-The list updates with the sharer's resolution.
+**1080p**, **720p** or **480p** to limit both resolution and video bitrate
+for your stream. Other viewers keep their own limits. The sharer's individual
+bitrate cap and shared upload budget still apply.
+
+| Quality limit | Video ceiling at 60 FPS | Video ceiling at 30 FPS |
+| --- | ---: | ---: |
+| 2160p (4K) | 40 Mbps | 30 Mbps |
+| 1440p | 16 Mbps | 12 Mbps |
+| 1080p | 9 Mbps | 6.75 Mbps |
+| 720p | 4 Mbps | 3 Mbps |
+| 480p | 2 Mbps | 1.5 Mbps |
+
+These ceilings apply to the video encoder. Audio and network overhead add
+traffic, and short bursts can exceed the ceiling. The list updates with
+the sharer's resolution.
 If your choice becomes unavailable, Auto takes over until that choice returns
 or you pick another limit. Your preference follows you between screens in the
 same room. Temporary network slowdowns can reduce video quality without changing

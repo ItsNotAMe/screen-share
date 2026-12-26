@@ -252,6 +252,12 @@ public:
         options_.preferences = preferences;
         return {v2::StreamUpdateError::None, ++settingsRevision_};
     }
+    int ViewerAllowance(const Entry& entry) const {
+        const auto& prefs = options_.preferences;
+        const auto maximum = prefs.resolution == ResolutionMode::Fixed
+            ? HighestQuality(prefs.width, prefs.height) : entry.source->maximumQuality();
+        return ViewerVideoAllowance(prefs, allocatedViewers_, entry.telemetry->Limit(), maximum);
+    }
     v2::StreamStatus StreamSettings() const override {
         v2::StreamStatus result;
         result.mediaEvents = options_.diagnostics->Read();
@@ -277,7 +283,7 @@ public:
             const auto stats = entry->source->settingsStats();
             result.peers.push_back({id, entry->settings.revision(), stats.observedRevision,
                 entry->attemptedRevision == settingsRevision_ && entry->settingsRejected, stats.width, stats.height,
-                AllocateViewerVideo(options_.preferences, allocatedViewers_), entry->settings.appliedVideoBitrateBps()});
+                ViewerAllowance(*entry), entry->settings.appliedVideoBitrateBps()});
             const auto sample = entry->sendRate->Read();
             auto& peer = result.peers.back();
             peer.transportSampleStale = sample.stale;
@@ -425,9 +431,8 @@ public:
                     return viewer.viewer == entry.generation && viewer.connectionGeneration == entry.generation;
                 })) failed_.insert(it->first);
             if (!entry.removing && !failed_.contains(it->first) && identity_.host && entry.negotiation->ready()) {
-                entry.source->SetQualityLimit(entry.telemetry->Limit());
                 if (const auto applied = entry.settings.Update(*entry.sender, *entry.source, options_.preferences, settingsRevision_, now,
-                        AllocateViewerVideo(options_.preferences, allocatedViewers_))) {
+                        ViewerAllowance(entry))) {
                     entry.attemptedRevision = settingsRevision_;
                     entry.settingsError = *applied;
                     if (entry.settingsError == SettingsApplyError::None) {
@@ -449,6 +454,10 @@ public:
                     // Only exhaust the initial contract after bounded recovery.
                     if (entry.settingsRejected && !entry.settings.revision()) failed_.insert(it->first);
                 }
+                // The shared upload budget can make two different tiers cost
+                // the same. Still switch the canvas when no rate write was needed.
+                if (entry.settingsError == SettingsApplyError::None)
+                    entry.source->SetQualityLimit(entry.telemetry->Limit());
             }
             // Stop new capture delivery on pause even if RTP rejected the update.
             const bool deliverFrames = identity_.host && !options_.preferences.videoPaused && !entry.removing && !failed_.contains(it->first) &&
@@ -471,7 +480,7 @@ public:
                 sample.numbers["deliveryEnabled"] = entry.deliverFrames->load();
                 sample.numbers["lifecycle"] = status ? int(status->state) : -1;
                 sample.numbers["negotiated"] = entry.negotiation->negotiated();
-                sample.numbers["allocatedVideoBps"] = AllocateViewerVideo(options_.preferences, allocatedViewers_);
+                sample.numbers["allocatedVideoBps"] = identity_.host ? ViewerAllowance(entry) : 0;
                 sample.numbers["appliedVideoBps"] = entry.settings.appliedVideoBitrateBps();
                 if (entry.source) {
                     const auto source = entry.source->settingsStats();

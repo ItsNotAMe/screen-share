@@ -4,6 +4,18 @@
 #include <chrono>
 
 namespace screenshare::media {
+// The viewer may only reduce its own share of the sender's budget. Keep
+// half of the tier budget for spatial detail and scale the rest with FPS.
+inline int ViewerVideoAllowance(const StreamPreferences& preferences, size_t viewers,
+                               QualityLimit requested, QualityLimit maximum) {
+    const int budget = AllocateViewerVideo(preferences, viewers);
+    const auto* tier = QualityTierFor(EffectiveQuality(requested, maximum));
+    if (!tier) return budget;
+    const int fps = std::min(preferences.fps, kMaxEncodedFps);
+    const int ceiling = int(int64_t(tier->videoBpsAt60) * (60 + fps) / 120);
+    return std::min(budget, ceiling);
+}
+
 // Coordinator thread only; one instance per viewer generation. Revision success
 // means RTP parameters accepted and source settings queued. Source statistics
 // separately identify the revision observed while processing frames.
@@ -16,14 +28,19 @@ public:
     std::optional<SettingsApplyError> Update(webrtc::RtpSenderInterface& sender, CaptureVideoSource& source,
         const StreamPreferences& preferences, uint64_t revision, Clock::time_point now,
         std::optional<int> videoAllowance = {}) {
-        if (revision != attemptedRevision_ || attempts_ == 0) {
+        if (revision != attemptedRevision_ || videoAllowance != attemptedAllowance_ || attempts_ == 0) {
             attemptedRevision_ = revision;
+            attemptedAllowance_ = videoAllowance;
             attempts_ = 0;
             pending_ = true;
             retryAt_ = now;
         }
         if (!pending_ || now < retryAt_) return {};
-        const auto error = Apply(sender, source, preferences, revision, videoAllowance);
+        // A viewer can change its cap while the host settings stay at the
+        // same revision. Never reconfigure the shared capture for this.
+        const auto error = revision && revision == revision_ && videoAllowance && source.requestedRevision() == revision
+            ? ApplyAllowance(sender, *videoAllowance)
+            : Apply(sender, source, preferences, revision, videoAllowance);
         ++attempts_;
         pending_ = error == SettingsApplyError::SenderRejected && attempts_ < 3;
         retryAt_ = now + std::chrono::milliseconds(250);
@@ -44,9 +61,7 @@ public:
         applied.fps = std::min(applied.fps, kMaxEncodedFps);
         auto& encoding = parameters.encodings[0];
         const auto allowance = videoAllowance.value_or(limits.maxVideoBitrateBps);
-        encoding.active = allowance != 0;
-        encoding.max_bitrate_bps = std::max(1000, allowance);
-        encoding.min_bitrate_bps.reset(); // Never turn a desired rate into a floor.
+        SetAllowance(encoding, allowance);
         encoding.max_framerate = applied.fps;
         encoding.scale_resolution_down_by.reset();
         encoding.scale_resolution_down_to.reset();
@@ -63,6 +78,7 @@ public:
         if (!sender.SetParameters(parameters).ok()) return SettingsApplyError::SenderRejected;
         source.Configure(applied, revision);
         revision_ = revision;
+        maximumVideoBitrateBps_ = limits.maxVideoBitrateBps;
         appliedVideoBitrateBps_ = allowance;
         preferences_ = applied;
         return SettingsApplyError::None;
@@ -71,6 +87,22 @@ public:
     int appliedVideoBitrateBps() const noexcept { return appliedVideoBitrateBps_; }
     const std::optional<StreamPreferences>& preferences() const noexcept { return preferences_; }
 private:
+    static void SetAllowance(webrtc::RtpEncodingParameters& encoding, int allowance) {
+        encoding.active = allowance != 0;
+        encoding.max_bitrate_bps = std::max(1000, allowance);
+        encoding.min_bitrate_bps.reset();
+    }
+    SettingsApplyError ApplyAllowance(webrtc::RtpSenderInterface& sender, int allowance) {
+        if (allowance < 0 || allowance > maximumVideoBitrateBps_) return SettingsApplyError::Invalid;
+        auto parameters = sender.GetParameters();
+        if (parameters.encodings.size() != 1) return SettingsApplyError::UnsupportedTopology;
+        SetAllowance(parameters.encodings.front(), allowance);
+        if (!sender.SetParameters(parameters).ok()) return SettingsApplyError::SenderRejected;
+        appliedVideoBitrateBps_ = allowance;
+        return SettingsApplyError::None;
+    }
+    int maximumVideoBitrateBps_ = 0;
+    std::optional<int> attemptedAllowance_;
     uint64_t attemptedRevision_ = 0;
     unsigned attempts_ = 0;
     bool pending_ = false;
