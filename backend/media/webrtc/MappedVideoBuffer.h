@@ -10,8 +10,8 @@ namespace screenshare::media {
 class MappedVideoBuffer : public webrtc::VideoFrameBuffer {
 public:
     MappedVideoBuffer(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer, input::FrameMapping mapping,
-                     std::optional<StreamPreset> preset = {})
-        : buffer(std::move(buffer)), mapping(mapping), preset(preset) {}
+                     std::optional<StreamPreset> preset = {}, std::optional<int> fixedFps = {})
+        : buffer(std::move(buffer)), mapping(mapping), preset(preset), fixedFps(fixedFps) {}
     Type type() const override { return Type::kNative; }
     int width() const override { return buffer->width(); }
     int height() const override { return buffer->height(); }
@@ -20,6 +20,7 @@ public:
     const input::FrameMapping mapping;
     // Snapshot from the same settings revision as this frame's adaptation.
     const std::optional<StreamPreset> preset;
+    const std::optional<int> fixedFps;
 };
 inline input::FrameMapping Mapping(const webrtc::scoped_refptr<webrtc::VideoFrameBuffer>& buffer) {
     if (auto* mapped = dynamic_cast<MappedVideoBuffer*>(buffer.get())) return mapped->mapping;
@@ -30,11 +31,11 @@ inline webrtc::scoped_refptr<webrtc::VideoFrameBuffer> Unwrap(webrtc::scoped_ref
     return buffer;
 }
 inline webrtc::scoped_refptr<webrtc::VideoFrameBuffer> WithMapping(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer, input::FrameMapping mapping,
-                                                              std::optional<StreamPreset> preset = {}) {
+                                                              std::optional<StreamPreset> preset = {}, std::optional<int> fixedFps = {}) {
     if (!mapping.Valid() || mapping.width != buffer->width() || mapping.height != buffer->height()) {
-        if (!preset) return buffer;
+        if (!preset && !fixedFps) return buffer;
         mapping = {};
     }
-    return webrtc::make_ref_counted<MappedVideoBuffer>(std::move(buffer), mapping, preset);
+    return webrtc::make_ref_counted<MappedVideoBuffer>(std::move(buffer), mapping, preset, fixedFps);
 }
 }

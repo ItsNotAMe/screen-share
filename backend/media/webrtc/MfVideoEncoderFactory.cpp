@@ -47,6 +47,7 @@ public:
             SetHardwareActive(false);
             encoder_.reset();
             config_ = {};
+            fixedFps_.reset();
             config_.width = codec->width;
             config_.height = codec->height;
             config_.fps = codec->maxFramerate;
@@ -140,8 +141,11 @@ public:
                 const int delta = std::abs(requestedFps - config_.fps);
                 const bool starting = hardwareActive_ && (startupFrames_ == 0 ||
                     (startupFrames_ * 2 < config_.fps && delta * 4 < config_.fps));
-                const int fps = !starting && delta >= std::max(3, config_.fps / 10)
-                    ? requestedFps : config_.fps;
+                // WebRTC measures recent input, which can dip when peers join.
+                // A fixed-rate room supplies the actual setting with each frame.
+                // Keep applying bitrate changes without reopening the transform.
+                const int fps = fixedFps_.value_or(!starting && delta >= std::max(3, config_.fps / 10)
+                    ? requestedFps : config_.fps);
                 const bool restart = !encoder_->isRunning() || fps != config_.fps;
                 config_.fps = fps;
                 config_.bitrate = bitrate;
@@ -349,7 +353,6 @@ private:
         // A committed source switch produces frames on another device. Bind
         // the transform there to keep GPU input and start a fresh reference chain.
         hardwareDevice_ = native->deviceOwner();
-        StartTransform();
         return true;
     }
     void Process(uint64_t generation) {
@@ -368,7 +371,16 @@ private:
             try {
                 if (failed) throw std::runtime_error("Encoder requires reinitialization");
                 if (hardwareActive_ && HardwareDeviceRetired()) SoftwareFallback("Capture device retired");
-                if (RebindHardwareInput(*frame, generation)) keyframe = true;
+                const auto* metadata = dynamic_cast<MappedVideoBuffer*>(frame->video_frame_buffer().get());
+                fixedFps_ = metadata ? metadata->fixedFps : std::nullopt;
+                // A real FPS change and a device switch on the same frame
+                // require only one new transform and one fresh keyframe.
+                if (RebindHardwareInput(*frame, generation) || (fixedFps_ && *fixedFps_ != config_.fps)) {
+                    if (Cancelled(generation)) throw HardwareFrameCancelled();
+                    config_.fps = fixedFps_.value_or(config_.fps);
+                    StartTransform();
+                    keyframe = true;
+                }
                 EncodedPacket packet;
                 try { packet = EncodePacket(*frame, keyframe, generation); }
                 catch (const HardwareFrameCancelled&) { throw; }
@@ -381,7 +393,7 @@ private:
                 if (Cancelled(generation)) throw HardwareFrameCancelled();
                 if (IsRetiredFrame(*frame)) throw RetiredVideoFrame{};
                 webrtc::EncodedImage image;
-                if (const auto* metadata = dynamic_cast<MappedVideoBuffer*>(frame->video_frame_buffer().get()); metadata && metadata->preset) {
+                if (metadata && metadata->preset) {
                     // Best-effort RTP playout request, not a deadline guarantee.
                     // Quality explicitly restores the upstream adaptive range;
                     // omitting the extension would retain the previous request.
@@ -460,6 +472,7 @@ private:
     int64_t hardwareSampleId_ = 0;
     const int level_;
     int maximumFps_ = kMaxEncodedFps;
+    std::optional<int> fixedFps_;
     std::unique_ptr<H264StreamEncoder> encoder_;
     H264StreamEncoderConfig config_;
     webrtc::EncodedImageCallback* callback_ = nullptr;

@@ -20,10 +20,12 @@ struct Sink : webrtc::VideoSinkInterface<webrtc::VideoFrame> {
     int frames = 0, width = 0, height = 0;
     webrtc::scoped_refptr<webrtc::I420BufferInterface> last;
     std::optional<StreamPreset> preset;
+    std::optional<int> fixedFps;
     void OnFrame(const webrtc::VideoFrame& frame) override {
         ++frames; width = frame.width(); height = frame.height(); last = frame.video_frame_buffer()->ToI420();
         const auto* metadata = dynamic_cast<MappedVideoBuffer*>(frame.video_frame_buffer().get());
         preset = metadata ? metadata->preset : std::nullopt;
+        fixedFps = metadata ? metadata->fixedFps : std::nullopt;
     }
 };
 void CheckGamingLimit() {
@@ -500,6 +502,8 @@ int main(int argc, char** argv) try {
     auto fixedStats = fixed->settingsStats();
     Require(fixedSink.preset == StreamPreset::Gaming && adaptiveSink.preset == StreamPreset::Quality,
             "Frame preset missing or shared across viewers");
+    Require(fixedSink.fixedFps == 30 && !adaptiveSink.fixedFps,
+            "Fixed FPS missing or applied to an adaptive viewer");
     Require(fixedStats.observedRevision == 1 && fixedStats.imageWidth == 160 && fixedStats.imageHeight == 90,
             "Fixed aspect-ratio mapping is incorrect");
     Require(fixedSink.last->DataY()[0] == 16 && fixedSink.last->DataY()[60 * fixedSink.last->StrideY() + 80] == 80,

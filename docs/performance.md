@@ -330,6 +330,41 @@ Those runs cannot establish a departure gap. Extreme contention can
 still disrupt playback. The 15-second deadlines and 500 ms continuity
 limit are unchanged.
 
+### Viewers rejoining a fixed 60 FPS share
+
+In the earlier 4,902 ms gap the video timestamp advanced by 4,895 ms.
+A repeat with encoder tracing showed a 1,111 ms gap during stage 3.
+The continuous 4K viewer kept the same settings, yet its encoder spent
+846 ms reopening while two other viewers were joining.
+
+WebRTC reports measured input cadence to the encoder. A short capture
+stall could therefore cause two extra transform starts, once when the
+estimate fell and again when it recovered. A local diagnostic build
+paused the synthetic source for 360 ms at the start of stages 3 and 7
+on four logical processors without competing test threads. The prior
+encoder followed 60 → 52 → 60 → 53 → 60 FPS. Both tests include the
+intentional pauses in the gaps and the overall FPS.
+
+| Continuous 4K viewer | Extra FPS restarts | Stage 3 gap | Stage 7 gap | Overall FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 4 | 397 ms | 572 ms | 51.6 |
+| Fixed FPS from capture settings | 0 | 361 ms | 400 ms | 56.7 |
+
+The source now carries the selected manual FPS with each frame locally.
+The encoder still accepts bitrate changes, suspension and automatic FPS
+adaptation. A real change to the selected FPS takes effect with the first
+frame using the new settings. The encoder and stream settings tests cover
+these transitions without a timed capture pause. The timing experiment
+isolates one source of freezes. It cannot attribute the entire original
+gap to encoder restarts.
+
+Without injected pauses the normal Windows run passed at 58.7 FPS
+with 153 and 64 ms maximum gaps in stages 3 and 7. One of five runs
+with four logical processors and four competitors passed at 56.3 FPS
+with 151 and 336 ms gaps in those stages. Two runs timed out at startup
+and two missed the 15-second resolution deadline during a rejoin.
+The timed-out runs did not report complete continuity measurements.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

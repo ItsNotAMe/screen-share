@@ -440,6 +440,30 @@ void StableFrameRate(bool useHardware) {
         Require((sink.images.back()._frameType == webrtc::VideoFrameType::kVideoFrameKey) == mustBeKey,
             "FPS jitter restarted codec or real cadence change lost IDR");
     }
+    // Rejoining peers can interrupt the source long enough for WebRTC to
+    // report a temporary drop, then a recovery, with the host still at 60.
+    const auto roomFrame = [&](std::optional<int> fixed, bool key) {
+        auto frame = Frame(++timestamp);
+        frame.set_video_frame_buffer(screenshare::media::WithMapping(frame.video_frame_buffer(), {},
+            screenshare::media::StreamPreset::Gaming, fixed));
+        Require(encoder->Encode(frame, nullptr) == 0, "Room cadence input rejected");
+        sink.Wait(timestamp);
+        Require((sink.images.back()._frameType == webrtc::VideoFrameType::kVideoFrameKey) == key,
+            "Measured cadence restarted a fixed stream or a settings change lost its IDR");
+    };
+    roomFrame(60, true);
+    webrtc::VideoBitrateAllocation reduced;
+    reduced.SetBitrate(0, 0, 700000);
+    for (double measured : {52.0, 30.0, 53.0, 60.0}) {
+        encoder->SetRates({reduced, measured});
+        roomFrame(60, false);
+    }
+    roomFrame(30, true);
+    encoder->SetRates({reduced, 60.0});
+    roomFrame(30, false);
+    roomFrame(std::nullopt, false);
+    encoder->SetRates({reduced, 60.0});
+    roomFrame(std::nullopt, true);
     Require(!useHardware || encoder->GetEncoderInfo().is_hardware_accelerated,
         "Stable cadence test unexpectedly fell back");
     std::cout << "Small FPS variation preserves codec history; 60-to-30 change emits IDR.\n";
