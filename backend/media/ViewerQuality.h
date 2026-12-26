@@ -70,6 +70,7 @@ public:
         connection_ = connection;
         sequence_ = 0;
         queued_.reset();
+        upgrade_.reset();
         pending_ = false;
         next_ = {};
     }
@@ -105,6 +106,22 @@ public:
             ApplyQueued(now);
             if (queued_) return {}; // Never echo the new sequence with the previous limit.
         }
+        if (!host_ && sequence_) {
+            // Starting a larger encoder just before leaving can block the
+            // host's shared WebRTC worker during peer teardown. Only send an
+            // upgrade once the selection settles. Keep joins, retries, and
+            // reductions immediate, including a return to the current cap.
+            const auto* current = QualityTierFor(limit_);
+            const auto* choice = QualityTierFor(requested);
+            if (current && (!choice || choice->height > current->height)) {
+                if (upgrade_ != requested) {
+                    upgrade_ = requested;
+                    upgradeAt_ = now + std::chrono::milliseconds(150);
+                }
+                if (now < upgradeAt_) return {};
+            }
+            upgrade_.reset();
+        }
         if (!host_ && (!sequence_ || requested != limit_)) {
             ++sequence_;
             limit_ = requested;
@@ -127,7 +144,8 @@ private:
         limit_ = *queued_;
         queued_.reset();
     }
-    std::optional<QualityLimit> queued_;
+    std::optional<QualityLimit> queued_, upgrade_;
+    Clock::time_point upgradeAt_{};
     bool host_, pending_ = false, supported_ = false;
     std::string connection_;
     QualityLimit limit_ = QualityLimit::Auto;

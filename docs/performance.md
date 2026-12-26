@@ -162,6 +162,35 @@ gap including transitions. The test requires that viewer to stay at 2160p,
 average over 45 FPS and have no gap of 500 ms or more. It also requires
 hardware encoding to stay active without software fallback.
 
+For continuity failures, compare `maxGapMs` with `timestampGapMs`, the
+difference between the video timestamps on either side of the longest
+completed delivery gap. An unfinished gap at the end of a stage may have no
+second timestamp. `received` and `replaced` count frames in the viewer's
+UI queue during the stage. `sessionMaxUiWaitMs` is cumulative for the
+session. A large wall-clock gap between adjacent video timestamps with no
+queue replacements warrants checking the media worker before blaming the UI.
+
+In a Windows stress test the launcher, synthetic 4K publisher, four local
+viewers and nine competing normal-priority threads shared six logical
+processors (affinity mask 0xFC00 on the 16-processor test PC). The detailed
+pattern was enabled. When three viewers requested 4K and left 60 ms later
+(stage 6), one run stalled the remaining viewer for 705 ms. Its video
+timestamps advanced by 17 ms. Tracing showed the host's shared WebRTC
+worker waiting for encoder setup during peer shutdown.
+
+Viewers now wait for an increase to stay selected for 150 ms before sending
+it. The first choice on a connection and reductions are sent immediately.
+Three repeats measured 77, 63 and 111 ms maximum gaps at stage 6. The
+longest gap in any stage was 427 ms. These measurements include contention
+between all five clients on one PC and vary with other system load. The
+application does not change processor affinity.
+
+A separate limit remains with four logical processors and four competing
+threads (mask 0x5500). One run timed out during initial quality negotiation
+with the 1440p sender at 720p. A repeat completed with 50.7 FPS and a
+187 ms maximum gap for the 4K viewer. This startup timeout precedes the
+departure scenario.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

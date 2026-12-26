@@ -126,21 +126,43 @@ void CheckViewerQuality() {
             host.Receive(viewer.Poll(QualityLimit::Auto,now+4s),now+4s) &&
             host.limit()==QualityLimit::Auto, "A fresh viewer choice could not lift a retained cap");
     Require(host.Receive(viewer.Poll(QualityLimit::P720,now+5s),now+5s),"New manual cap rejected");
-    auto middle=viewer.Poll(QualityLimit::P1080,now+5100ms);
-    auto latest=viewer.Poll(QualityLimit::P1440,now+5200ms);
+    Require(viewer.Poll(QualityLimit::P2160,now+5010ms).empty() &&
+            viewer.Poll(QualityLimit::P1080,now+5040ms).empty() &&
+            viewer.Poll(QualityLimit::P1080,now+5189ms).empty() &&
+            viewer.limit()==QualityLimit::P720, "Transient upgrade reached the encoder");
+    auto middle=viewer.Poll(QualityLimit::P1080,now+5190ms);
+    Require(viewer.Poll(QualityLimit::P1440,now+5200ms).empty(), "Upgrade skipped settling");
+    auto latest=viewer.Poll(QualityLimit::P1440,now+5350ms);
+    Require(!middle.empty() && !latest.empty(), "Settled upgrade not sent");
     auto conflicting=latest;
     conflicting[4]=uint8_t(QualityLimit::P480);
-    Require(host.Receive(middle,now+5100ms) && host.Receive(latest,now+5200ms) &&
-            !host.Receive(middle,now+5300ms) && !host.Receive(conflicting,now+5300ms) &&
+    Require(host.Receive(middle,now+5190ms) && host.Receive(latest,now+5350ms) &&
+            !host.Receive(middle,now+5360ms) && !host.Receive(conflicting,now+5360ms) &&
             host.limit()==QualityLimit::P720 && host.Poll({},now+5400ms).empty() &&
             viewer.Receive(host.Poll({},now+5500ms),now+5500ms) && host.limit()==QualityLimit::P1440,
             "A superseded or conflicting choice replaced the latest request");
-    Require(host.Receive(viewer.Poll(QualityLimit::P480,now+5600ms),now+5600ms),"Next change rejected");
+    Require(viewer.Poll(QualityLimit::Auto,now+5510ms).empty() &&
+            host.Receive(viewer.Poll(QualityLimit::P480,now+5600ms),now+5600ms),
+            "Pending upgrade delayed a reduction");
     host.RestartIce("peer-a-final");
     Require(host.Poll({},now+6s).empty() && host.limit()==QualityLimit::P1440,
             "Old negotiation applied an unconfirmed choice after restart");
     host.Bind("peer-b");
     Require(!host.Receive(newest, now+6s) && !host.supported() && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
+
+    // A leave or restart during the settling interval must not leak the
+    // tentative request. The new connection sends its actual choice at once.
+    QualityExchange changing(false);
+    changing.Bind("first");
+    Require(!changing.Poll(QualityLimit::P720,now).empty() &&
+            changing.Poll(QualityLimit::P2160,now+1s).empty() &&
+            changing.Poll(QualityLimit::P2160,now+1060ms).empty(), "Brief 4K choice was sent");
+    changing.Bind("second");
+    Require(!changing.Poll(QualityLimit::P720,now+1100ms).empty() &&
+            changing.Poll(QualityLimit::P2160,now+1200ms).empty() &&
+            changing.Poll(QualityLimit::P2160,now+1349ms).empty() &&
+            !changing.Poll(QualityLimit::P2160,now+1350ms).empty(), "Upgrade timer leaked across peers");
+    Require(!changing.Poll(QualityLimit::P2160,now+2s).empty(), "Lost upgrade retry was delayed");
 
     StreamPreferences full;
     full.width=3840;full.height=2160;

@@ -30,7 +30,7 @@ inline QJsonObject ChurnViewer(RoomApplication& app,const auto& panel,int slot,c
     QJsonArray samples;
     struct Delivery {
         QElapsedTimer clock;
-        qint64 gap=0,last=0,frames=0;
+        qint64 gap=0,last=0,frames=0,stamp=0,stampGap=0;
         int minHeight=2160;
     };
     auto stats=std::make_shared<Delivery>();
@@ -60,7 +60,11 @@ inline QJsonObject ChurnViewer(RoomApplication& app,const auto& panel,int slot,c
             stats->clock.start();
             session.frameReady=[stats,present=session.frameReady](auto frame){
                 const auto now=stats->clock.elapsed();
-                stats->gap=std::max(stats->gap,now-stats->last);
+                if(now-stats->last>stats->gap){
+                    stats->gap=now-stats->last;
+                    stats->stampGap=stats->stamp?(frame.timestamp100ns-stats->stamp)/10000:0;
+                }
+                stats->stamp=frame.timestamp100ns;
                 stats->last=now;
                 ++stats->frames;
                 stats->minHeight=std::min(stats->minHeight,int(frame.height));
@@ -79,24 +83,34 @@ inline QJsonObject ChurnViewer(RoomApplication& app,const auto& panel,int slot,c
         auto* video=dynamic_cast<VideoFrameWidget*>(viewer->findChild<QWidget*>("roomVideo"));
         Check(video);
         const QSize size((height*16/9)&~1,height);
-        const auto before=session.frameStatistics().delivered;
+        const auto before=session.frameStatistics();
         Wait([&]{
             Check(panel(false)==viewer);
-            return video->videoSize()==size && session.frameStatistics().delivered>before;
+            return video->videoSize()==size && session.frameStatistics().delivered>before.delivered;
         });
         const auto ready=elapsed.elapsed();
         ChurnMark(sync,prefix+"."+QString::number(slot),session.status().peerId);
         const auto initial=session.frameStatistics().delivered;
-        Wait([&]{return sync.exists(prefix+".stop");});
+        QElapsedTimer stopWait;
+        stopWait.start();
+        while(!sync.exists(prefix+".stop")){
+            if(stopWait.elapsed()>=15000)throw std::runtime_error("Timed out at stage "+std::to_string(stage)+" viewer "+std::to_string(slot));
+            Dispatch(10);
+        }
         Check(panel(false)==viewer && video->videoSize()==size && session.frameStatistics().delivered>initial);
         QJsonObject sample{{"height",height},{"readyMs",ready},{"stage",stage}};
         if(!slot){
             const auto end=stats->clock.elapsed();
             const auto gap=std::max(stats->gap,end-stats->last);
+            const auto after=session.frameStatistics();
+            sample["received"]=qint64(after.received-before.received);
+            sample["replaced"]=qint64(after.replaced-before.replaced);
+            sample["sessionMaxUiWaitMs"]=qint64(after.maxWaitUs/1000);
+            if(stats->gap==gap && stats->stampGap>0)sample["timestampGapMs"]=stats->stampGap;
             sample["maxGapMs"]=gap;
             sample["fps"]=(stats->frames-frames)*1000.0/(end-start);
             longest=std::max(longest,gap);
-            stats->gap=0;
+            stats->gap=stats->stampGap=0;
         }
         samples.append(sample);
         prior=height;
@@ -142,11 +156,18 @@ inline QJsonObject ChurnPublisher(const QUrl& origin,const QTemporaryDir& profil
             }
             return true;
         };
-        Wait([&]{
-            if(matches())return true;
+        QElapsedTimer wait;
+        wait.start();
+        while(!matches()){
+            if(wait.elapsed()>=15000){
+                std::string message="Not settled at stage "+std::to_string(stage);
+                const auto status=panel(true)->session().status();
+                for(const auto& p:status.stream.peers)message+=" sender "+std::to_string(p.height)+" receiver "+
+                    std::to_string(p.receiver.observation?p.receiver.observation->height:0)+" cap "+std::to_string(p.appliedVideoBitrateBps);
+                throw std::runtime_error(message);
+            }
             Dispatch(20);
-            return false;
-        });
+        }
         Dispatch(800);
         Check(matches());
         ChurnMark(sync,prefix+".stop");
