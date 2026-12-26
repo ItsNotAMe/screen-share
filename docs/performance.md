@@ -37,7 +37,7 @@ In the ascending 4K run, encoding dipped to 54.93 FPS at 480p and
 can overstate savings at 60 FPS. The descending 720p sample reached
 60.03 FPS at 3.77 Mbps. An extra ascending run, outside the averages,
 reached 59.96 FPS at 480p (1.86 Mbps) and 60.07 FPS at 720p (3.76 Mbps).
-The cause of the dip is unknown.
+The original run lacked per-frame timing. See the follow-up below.
 
 The largest reductions came from capping low-resolution viewers of a 4K
 share. Small changes in CPU, frame rate or full-resolution upload can
@@ -77,6 +77,42 @@ node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe
 $env:SCREENSHARE_REVERSE_LOAD = "1"
 node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/quality-metrics media room-performance
 ```
+
+### 4K hardware encoder scheduling under load
+
+With the same 4K source and the bitrate ceilings from `db6a1bd`, one of
+five 480p → 720p trials fell to 52.17 FPS at 720p. One reporting interval
+had 56 GPU-scaled frames but only 36 encoded frames. The maximum hardware
+frame time reached 172 ms. Other trials stayed close to 60 FPS at 720p.
+
+A controlled test pinned the hardware encoder worker and two competing
+normal-priority threads to one logical processor. It disabled temporary
+Windows priority boosts for that worker. At normal base priority, a single
+1 ms wait for the next output check repeatedly took about 35 ms. Newer
+frames replaced pending frames while the worker waited. No codec restarts
+occurred in the timed baseline. Raising only the hardware worker by one
+priority step prevented these stalls in the test. The app leaves processor
+affinity and dynamic boosts alone and restores normal priority on software
+fallback. This isolates one reproducible cause of lost frames. It cannot
+identify every delay in the original run.
+
+| 4K source | Normal priority, stressed | Updated worker, stressed | Updated worker, ordinary runs |
+| --- | ---: | ---: | ---: |
+| 480p | 24.45 FPS | 60.03–60.06 FPS | 60.00–60.04 FPS |
+| 720p | 29.40 FPS | 60.05–60.09 FPS | 59.95–59.97 FPS |
+
+The stressed comparison uses one instrumented baseline and three updated
+runs. At 720p the longest hardware frame in the measured intervals fell
+from 36.91 ms to 2.72 ms. In two ordinary five-tier runs, 1080p, 1440p
+and 4K averaged 59.96–60.04, 60.01–60.04 and 59.65–59.93 FPS respectively.
+The 720p viewer used 3.83–3.84 Mbps.
+All figures measure hardware encoding on the synthetic workload above.
+
+For the stress case, use the same private desktop command above with
+`SCREENSHARE_BENCH_HEIGHT=2160`, `SCREENSHARE_REVERSE_LOAD=1` and
+`SCREENSHARE_BENCH_ENCODER_CONTENTION=1`. This opt-in mode measures only
+480p and 720p. Its process CPU time includes both competing threads.
+Omit the contention flag for normal performance comparisons.
 
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 

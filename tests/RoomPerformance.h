@@ -3,6 +3,9 @@
 #include "media/audio/PcmBlockPacer.h"
 #include "ui/RoomVoiceBar.h"
 #include <QElapsedTimer>
+#include <bit>
+#include <future>
+#include <thread>
 
 // Opt-in load test for RoomUiTests. Run two normal Qt dispatchers on the
 // private desktop so the measured process never counts the other participant.
@@ -120,7 +123,9 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
     RoomApplication& app,const std::shared_ptr<MfHardwareSession>& gpu,QSize size,
     const auto& button,const auto& panel) {
     std::vector<QualityTier> tiers;
-    for(const auto& tier:kQualityTiers)if(tier.height<=size.height())tiers.push_back(tier);
+    const bool contention=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1;
+    const int maximum=contention ? 720 : size.height();
+    for(const auto& tier:kQualityTiers)if(tier.height<=maximum)tiers.push_back(tier);
     if(!qEnvironmentVariableIsSet("SCREENSHARE_REVERSE_LOAD"))std::reverse(tiers.begin(),tiers.end());
     const auto cpus=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     QJsonArray samples;
@@ -184,13 +189,17 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
             };
             auto p=next(read().sender.framesEncoded.value_or(0));
             const auto before=gpu->hardwareFrames.load();
-            const auto readbacks=p.source.gpuReadbackFallbacks;
+            gpu->maxFrameMicroseconds=0;
+            const auto initial=p;
             const auto cpu=CpuSeconds();
             QElapsedTimer wall;wall.start();
             double traffic=0,video=0,target=0;
+            QJsonArray encodedPerInterval;
             constexpr int intervals=8;
             for(int i=0;i<intervals;++i){
-                p=next(*p.sender.framesEncoded);
+                const auto prior=*p.sender.framesEncoded;
+                p=next(prior);
+                encodedPerInterval.append(int(*p.sender.framesEncoded-prior));
                 traffic+=*p.transportSendBps;
                 video+=*p.sender.payloadBps;
                 target+=*p.sender.targetVideoBps;
@@ -203,7 +212,12 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
                 {"cpuPercent",used*100/(elapsed*cpus)},{"cpuMsPerSecond",used*1000/elapsed},
                 {"hardwareEncodeFps",encoded/elapsed},{"uploadMbps",traffic/intervals/1e6},
                 {"gpuScaled",p.source.scalingPath==SourceScalingPath::Gpu},
-                {"cpuReadbacks",qint64(p.source.gpuReadbackFallbacks-readbacks)},
+                {"cpuReadbacks",qint64(p.source.gpuReadbackFallbacks-initial.source.gpuReadbackFallbacks)},
+                {"framesPerInterval",encodedPerInterval},{"maxHardwareFrameMs",gpu->maxFrameMicroseconds.load()/1000.0},
+                {"captureDelivered",qint64(p.delivery.delivered-initial.delivery.delivered)},
+                {"captureReplaced",qint64(p.delivery.replaced-initial.delivery.replaced)},
+                {"sourceDrops",qint64(p.source.dropped-initial.source.dropped)},
+                {"gpuBusyDrops",qint64(p.source.gpuBusyDrops-initial.source.gpuBusyDrops)},
                 {"videoMbps",video/intervals/1e6},{"targetMbps",target/intervals/1e6},{"ceilingMbps",tier.videoBpsAt60/1e6}});
             QFile done(profiles.filePath(marker));
             Check(done.open(QIODevice::WriteOnly));
@@ -217,9 +231,41 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
     }
     button("leaveSharedRoom")->click();
     Wait([&]{return !app.browser()->inRoom();});
-    return {{"sourceHeight",size.height()},{"logicalProcessors",int(cpus)},
+    return {{"encoderContention",contention},{"sourceHeight",size.height()},{"logicalProcessors",int(cpus)},
             {"textured",qEnvironmentVariableIsSet("SCREENSHARE_BENCH_TEXTURE")},{"samples",samples}};
 }
+// Opt-in contention test only. Keep both competing threads on a single
+// logical processor with the encoder. Disable temporary priority boosts on
+// that worker so an incidental Windows wake boost cannot mask starvation.
+class ContendedSession final : public MfHardwareSession {
+public:
+    using MfHardwareSession::MfHardwareSession;
+    std::vector<screenshare::EncodedPacket> PollOutput(screenshare::H264StreamEncoder& encoder) override {
+        // One publisher, one viewer. Only the dedicated encoder worker polls.
+        if(worker_!=GetCurrentThreadId()){
+            DWORD_PTR mask,system;
+            Check(GetProcessAffinityMask(GetCurrentProcess(),&mask,&system) && mask);
+            const auto cpu=DWORD_PTR(1)<<(std::bit_width(mask)-1);
+            Check(SetThreadAffinityMask(GetCurrentThread(),cpu)!=0);
+            Check(SetThreadPriorityBoost(GetCurrentThread(),TRUE));
+            while(pressure_.size()<2){
+                std::promise<bool> pinned;
+                auto ready=pinned.get_future();
+                pressure_.emplace_back([cpu,pin=std::move(pinned)](std::stop_token stop) mutable {
+                    const bool ok=SetThreadAffinityMask(GetCurrentThread(),cpu)!=0;
+                    pin.set_value(ok);
+                    while(ok && !stop.stop_requested())YieldProcessor();
+                });
+                Check(ready.get());
+            }
+            worker_=GetCurrentThreadId();
+        }
+        return MfHardwareSession::PollOutput(encoder);
+    }
+private:
+    DWORD worker_=0;
+    std::vector<std::jthread> pressure_;
+};
 inline QJsonObject Run(const QUrl& origin,bool peer) {
     screenshare::WindowsMediaRuntime runtime;
     Check(SUCCEEDED(runtime.result()) && origin.host()=="127.0.0.1");
@@ -227,8 +273,10 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     Check(profiles.isValid());
     auto path=profiles.filePath("profile.ini");
     Check(RoomProfile(path).saveNickname(peer?"Peer":"Observer"));
-    auto gpu=std::make_shared<MfHardwareSession>(std::make_shared<D3dVideoDevice>());
     const int height=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_HEIGHT");
+    const auto device=std::make_shared<D3dVideoDevice>();
+    auto gpu=!peer && height && qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1
+        ? std::make_shared<ContendedSession>(device) : std::make_shared<MfHardwareSession>(device);
     Check(!height || height==1080 || height==1440 || height==2160);
     const QSize size=height ? QSize(height*16/9,height) : QSize(1920,1080);
     RoomApplication app(origin,Runtime(gpu,size),true,path,false);

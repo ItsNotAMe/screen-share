@@ -42,7 +42,7 @@ public:
             return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
         CancelPending();
         return worker_->BlockingCall([&] {
-            hardwareActive_ = false;
+            SetHardwareActive(false);
             encoder_.reset();
             config_ = {};
             config_.width = codec->width;
@@ -72,7 +72,7 @@ public:
     }
     int32_t Release() override {
         CancelPending();
-        worker_->BlockingCall([&] { encoder_.reset(); hardwareActive_ = false; callback_ = nullptr; });
+        worker_->BlockingCall([&] { encoder_.reset(); SetHardwareActive(false); callback_ = nullptr; });
         return WEBRTC_VIDEO_CODEC_OK;
     }
     int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
@@ -150,6 +150,18 @@ public:
         return info;
     }
 private:
+    // Only called on the dedicated encoder worker. When a normal-priority
+    // worker is starved, even a 1 ms output poll can miss several frames.
+    // Give the short hardware handoff one priority step, never software
+    // encoding. Leave existing non-default priorities alone.
+    void SetHardwareActive(bool active) {
+        const auto thread = GetCurrentThread();
+        if (active && !raisedPriority_ && GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL)
+            raisedPriority_ = SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL) != FALSE;
+        if (!active && raisedPriority_ && SetThreadPriority(thread, THREAD_PRIORITY_NORMAL))
+            raisedPriority_ = false;
+        hardwareActive_ = active;
+    }
     bool Cancelled(uint64_t generation) {
         std::lock_guard lock(mutex_);
         return generation != generation_;
@@ -171,7 +183,7 @@ private:
         if (diagnostics_) diagnostics_->Event("encoder-software-fallback");
         RTC_LOG(LS_WARNING) << "MF hardware quarantined for this session: " << reason;
         if (hardware_) { hardware_->quarantined = true; ++hardware_->softwareFallbacks; }
-        hardwareActive_ = false;
+        SetHardwareActive(false);
         config_.backend = H264StreamEncoderBackend::Software;
         config_.externalHardwareScheduling = false;
         config_.d3dDevice.Reset();
@@ -182,7 +194,7 @@ private:
     void StartTransform() {
         uint64_t generation;
         { std::lock_guard lock(mutex_); generation = generation_; }
-        hardwareActive_ = false;
+        SetHardwareActive(false);
         config_.backend = H264StreamEncoderBackend::Software;
         config_.externalHardwareScheduling = false;
         config_.d3dDevice.Reset();
@@ -202,7 +214,7 @@ private:
                         throw std::runtime_error("Hardware rate/keyframe probe rejected");
                     if (!HardwarePacket(probe, generation).isKeyframe) throw std::runtime_error("Hardware keyframe probe failed");
                 }
-                hardwareActive_ = true;
+                SetHardwareActive(true);
                 if (diagnostics_) diagnostics_->Event("encoder-hardware-ready", config_.width, config_.height);
                 return;
             } catch (const HardwareFrameCancelled&) { throw; }
@@ -424,6 +436,7 @@ private:
     std::shared_ptr<D3dVideoDevice> hardwareDevice_;
     std::shared_ptr<DiagnosticHistory> diagnostics_;
     std::atomic<bool> hardwareActive_{false};
+    bool raisedPriority_ = false;
     int64_t hardwareSampleId_ = 0;
     const int level_;
     int maximumFps_ = kMaxEncodedFps;

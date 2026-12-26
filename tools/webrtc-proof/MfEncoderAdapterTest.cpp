@@ -32,6 +32,7 @@ class Sink final : public webrtc::EncodedImageCallback {
 public:
     Result OnEncodedImage(const webrtc::EncodedImage& image, const webrtc::CodecSpecificInfo*) override {
         std::unique_lock lock(mutex);
+        workerPriority = GetThreadPriority(GetCurrentThread());
         images.push_back(image);
         changed.notify_all();
         if (hold && !changed.wait_for(lock, std::chrono::seconds(5), [&] { return !hold; })) timedOut = true;
@@ -45,6 +46,7 @@ public:
     std::mutex mutex;
     std::condition_variable changed;
     std::vector<webrtc::EncodedImage> images;
+    int workerPriority = THREAD_PRIORITY_ERROR_RETURN;
     unsigned dropped = 0;
     bool hold = false, timedOut = false;
 };
@@ -278,6 +280,8 @@ void Run(bool useHardware, bool gpuInput) {
         Require(encoder->Encode(makeFrame(1), nullptr) == 0, "First encode failed");
         sink.Wait(before + 1);
         Rate(*encoder, 0); // Also a worker barrier.
+        Require(sink.workerPriority == (useHardware ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL),
+            "Wrong encoder worker priority after initialization");
         Require(!sink.images.back().PlayoutDelay(), "Unconfigured input changed playout policy");
         for (unsigned i = 0; i < 30; ++i) Require(encoder->Encode(makeFrame(2 + i), nullptr) == 0, "Suspended input rejected");
         Rate(*encoder, 400'000);
@@ -364,7 +368,15 @@ void SwitchHardwareInputDevice() {
     Require(encoder->GetEncoderInfo().is_hardware_accelerated && !hardware->quarantined &&
         !hardware->softwareFallbacks && hardware->hardwareFrames == 5 && !sink.dropped,
         "Source switch lost hardware encoding or dropped frames");
-    std::cout << "Hardware source switch: GPU input, keyframes and RTP continuity across devices passed.\n";
+    Require(sink.workerPriority == THREAD_PRIORITY_ABOVE_NORMAL,
+        "Hardware encoder lost its worker priority after a device switch");
+    hardware->RetireDevice();
+    Require(encoder->Encode(Frame(++timestamp), nullptr) == 0, "Fallback frame rejected");
+    sink.Wait(timestamp);
+    Rate(*encoder, 1000000);
+    Require(!encoder->GetEncoderInfo().is_hardware_accelerated && hardware->softwareFallbacks == 1 &&
+        sink.workerPriority == THREAD_PRIORITY_NORMAL, "Software fallback inherited hardware worker priority");
+    std::cout << "Hardware source switch, RTP continuity and worker priority through fallback passed.\n";
 }
 void StableFrameRate(bool useHardware) {
     auto hardware = useHardware ? std::make_shared<screenshare::media::MfHardwareSession>(
