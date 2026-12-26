@@ -37,14 +37,23 @@ class Pattern final : public ICaptureSource {
     CaptureCadence cadence_{60};
     size_t index_=0;
 public:
-    explicit Pattern(const std::shared_ptr<D3dVideoDevice>& gpu) {
+    Pattern(const std::shared_ptr<D3dVideoDevice>& gpu, QSize size) {
         // Immutable, pre-uploaded moving pattern. Exclude scene generation
         // from timed samples and keep the real encoder input on the GPU.
-        constexpr int w=1920,h=1080;
+        const int w=size.width(),h=size.height();
         std::vector<uint8_t> nv12(w*h*3/2,128);
+        // The optional texture moves with the gradient, so each run sees
+        // identical fine detail. The same 24-frame loop repeats seamlessly.
+        const bool textured=qEnvironmentVariableIsSet("SCREENSHARE_BENCH_TEXTURE");
         for(int t=0;t<24;++t){
-            for(int y=0;y<h;++y) for(int x=0;x<w;++x)
-                nv12[y*w+x]=uint8_t(28+((x+4*t+y/2)%96)+((x/64+y/36)%2)*80);
+            for(int y=0;y<h;++y) for(int x=0;x<w;++x){
+                const auto column=(x+4*t)%96;
+                uint32_t noise=uint32_t(y*96+column)*2654435761u;
+                noise^=noise>>16;
+                noise*=2246822519u;
+                const int detail=textured ? int(noise>>26)-26 : 0;
+                nv12[y*w+x]=uint8_t(28+((column+y/2)%96)+((x/64+y/36)%2)*80+detail);
+            }
             auto frame=std::make_shared<Texture>();
             frame->buffer=gpu->UploadNv12(w,h,nv12);
             pool_.push_back(std::move(frame));
@@ -62,11 +71,14 @@ public:
     void Rebuild() override {Start();}
 };
 
-inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu) {
-    return [gpu](WindowsRoomRuntimeOptions config)->RoomRuntimeFactory {
-        return [gpu,config](auto identity,auto send){
+inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QSize size) {
+    return [gpu,size](WindowsRoomRuntimeOptions config)->RoomRuntimeFactory {
+        return [gpu,config,size](auto identity,auto send){
             NativeRoomRuntimeOptions options;
             options.preferences.resolution=ResolutionMode::Fixed;
+            options.preferences.width=size.width();
+            options.preferences.height=size.height();
+            options.viewerQuality=config.viewerQuality;
             options.frames=config.frames;
             options.presentation=config.presentation;
             auto endpoints=proof::SyntheticAudio(std::make_shared<proof::AudioEvidence>());
@@ -82,7 +94,7 @@ inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu) {
                 return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints,std::make_shared<PcmAudioDiagnostics>()),
                     std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true));
             };
-            options.capture=[gpu]{return std::make_unique<Pattern>(gpu->device);};
+            options.capture=[gpu,size]{return std::make_unique<Pattern>(gpu->device,size);};
             options.deliver=[](auto& source,const CaptureSample& sample){
                 source.PushBuffer(std::static_pointer_cast<Texture>(sample.resource)->buffer,sample.capturedAt,0);
             };
@@ -101,6 +113,107 @@ inline double CpuSeconds() {
     auto ticks=[](FILETIME t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
     return (ticks(kernel)+ticks(user))*1e-7;
 }
+// One publisher and one viewer in separate processes. Only the publisher
+// is timed. Marker files let the viewer switch after the last complete
+// transport interval, without requiring a fixed connection startup time.
+inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryDir& profiles,
+    RoomApplication& app,const std::shared_ptr<MfHardwareSession>& gpu,QSize size,
+    const auto& button,const auto& panel) {
+    std::vector<QualityTier> tiers;
+    for(const auto& tier:kQualityTiers)if(tier.height<=size.height())tiers.push_back(tier);
+    if(!qEnvironmentVariableIsSet("SCREENSHARE_REVERSE_LOAD"))std::reverse(tiers.begin(),tiers.end());
+    const auto cpus=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    QJsonArray samples;
+    QProcess other;
+    if(!peer){
+        button("shareRoomScreen")->click();
+        auto* confirm=button("confirmSourceSelection");
+        Check(confirm && confirm->isEnabled());
+        confirm->click();
+        Wait([&]{return panel(true) && panel(true)->session().status().phase==RoomPhase::Active;});
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert("SCREENSHARE_BENCH_SYNC",profiles.path());
+        other.setProcessEnvironment(env);
+        other.setCreateProcessArgumentsModifier([](auto* args){args->flags|=CREATE_NO_WINDOW;});
+        other.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        other.start(QCoreApplication::applicationFilePath(),{origin.toString(),"room-performance","peer"});
+        Check(other.waitForStarted());
+    }else{
+        Wait([&]{return panel(false) && panel(false)->session().frameStatistics().received>=10;});
+    }
+    for(const auto& tier:tiers){
+        const int h=tier.height;
+        const int w=(h*16/9)&~1; // The 16:9 fit rounds down to even NV12 dimensions.
+        const QString marker=QString::number(h)+".done";
+        if(peer){
+            auto* limit=app.window().findChild<QComboBox*>("viewerQuality");
+            Check(limit);
+            Wait([&]{return limit->findData(int(tier.limit))>=0;});
+            const int index=limit->findData(int(tier.limit));
+            limit->setCurrentIndex(index);
+            limit->activated(index);
+            const auto file=QDir(qEnvironmentVariable("SCREENSHARE_BENCH_SYNC")).filePath(marker);
+            QElapsedTimer timeout;timeout.start();
+            while(!QFileInfo::exists(file)){
+                Check(panel(false) && timeout.elapsed()<25000);
+                Dispatch(50);
+            }
+        }else{
+            auto read=[&]() -> PeerStreamStatus {
+                Check(other.state()!=QProcess::NotRunning);
+                const auto status=panel(true)->session().status();
+                return status.stream.peers.empty()? PeerStreamStatus{} : status.stream.peers.front();
+            };
+            auto matches=[&](const PeerStreamStatus& p){
+                const auto& video=p.receiver.observation;
+                return p.width==w && p.height==h && video && video->width==w && video->height==h;
+            };
+            Wait([&]{return matches(read());});
+            Dispatch(2500);
+            auto next=[&](uint32_t prior){
+                PeerStreamStatus p;
+                QElapsedTimer deadline;deadline.start();
+                do {
+                    Dispatch(50);
+                    p=read();
+                    Check(deadline.elapsed()<3500);
+                }while(p.sender.framesEncoded.value_or(0)<=prior);
+                Check(matches(p) && p.transportSendBps && p.sender.payloadBps);
+                return p;
+            };
+            auto p=next(read().sender.framesEncoded.value_or(0));
+            const auto before=gpu->hardwareFrames.load();
+            const auto readbacks=p.source.gpuReadbackFallbacks;
+            const auto cpu=CpuSeconds();
+            QElapsedTimer wall;wall.start();
+            double traffic=0,video=0,target=0;
+            constexpr int intervals=8;
+            for(int i=0;i<intervals;++i){
+                p=next(*p.sender.framesEncoded);
+                traffic+=*p.transportSendBps;
+                video+=*p.sender.payloadBps;
+                target+=p.sender.targetVideoBps.value_or(0);
+            }
+            const double elapsed=wall.nsecsElapsed()*1e-9;
+            const double used=CpuSeconds()-cpu;
+            const auto encoded=gpu->hardwareFrames.load()-before;
+            Check(encoded && !gpu->softwareFallbacks.load());
+            samples.append(QJsonObject{{"width",w},{"height",h},{"seconds",elapsed},
+                {"cpuPercent",used*100/(elapsed*cpus)},{"cpuMsPerSecond",used*1000/elapsed},
+                {"hardwareEncodeFps",encoded/elapsed},{"uploadMbps",traffic/intervals/1e6},
+                {"gpuScaled",p.source.scalingPath==SourceScalingPath::Gpu},
+                {"cpuReadbacks",qint64(p.source.gpuReadbackFallbacks-readbacks)},
+                {"videoMbps",video/intervals/1e6},{"targetMbps",target/intervals/1e6}});
+            QFile done(profiles.filePath(marker));
+            Check(done.open(QIODevice::WriteOnly));
+        }
+    }
+    button("leaveSharedRoom")->click();
+    Wait([&]{return !app.browser()->inRoom();});
+    if(!peer)Check(other.waitForFinished(10000) && other.exitCode()==0);
+    return {{"sourceHeight",size.height()},{"logicalProcessors",int(cpus)},
+            {"textured",qEnvironmentVariableIsSet("SCREENSHARE_BENCH_TEXTURE")},{"samples",samples}};
+}
 inline QJsonObject Run(const QUrl& origin,bool peer) {
     screenshare::WindowsMediaRuntime runtime;
     Check(SUCCEEDED(runtime.result()) && origin.host()=="127.0.0.1");
@@ -109,7 +222,10 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     auto path=profiles.filePath("profile.ini");
     Check(RoomProfile(path).saveNickname(peer?"Peer":"Observer"));
     auto gpu=std::make_shared<MfHardwareSession>(std::make_shared<D3dVideoDevice>());
-    RoomApplication app(origin,Runtime(gpu),true,path,false);
+    const int height=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_HEIGHT");
+    Check(!height || height==1080 || height==1440 || height==2160);
+    const QSize size=height ? QSize(height*16/9,height) : QSize(1920,1080);
+    RoomApplication app(origin,Runtime(gpu,size),true,path,false);
     app.show();
     auto& shell=app.window();
     auto button=[&](const char* name){return shell.findChild<QPushButton*>(name);};
@@ -127,6 +243,7 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
         button("createV2Room")->click();
     }
     Wait([&]{return button("shareRoomScreen") && button("shareRoomScreen")->isEnabled();});
+    if(height) return MeasureQuality(origin,peer,profiles,app,gpu,size,button,panel);
     auto* bar=dynamic_cast<RoomVoiceBar*>(shell.findChild<QWidget*>("roomVoice"));
     Check(bar);
     auto audio=std::make_shared<proof::AudioEvidence>();

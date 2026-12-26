@@ -5,6 +5,63 @@ Internet-latency guarantees. Backend comparisons controlled hardware/software,
 viewer counts and run order. Retain the modular backend; outstanding qualification is listed
 in [known limitations](known-limitations.md).
 
+## Viewer quality limits during a one-way share
+
+The viewer's resolution limit reduces the pixel count before encoding. In
+these tests it did not reliably lower sender CPU or upload. The sender kept
+its original bitrate allowance, and resizing added a scaling step. The encoder
+could spend close to its entire allowance on a smaller image even when the
+original was easy to compress.
+
+| Source at 60 FPS | Viewer limit | Sender CPU | Upload (Mbps) | Video target (Mbps) | Encoded FPS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | 1080p | 0.61% | 5.10 | 10.97 | 59.5 |
+| 1080p | 720p | 0.73% | 11.83 | 11.31 | 60.0 |
+| 1080p | 480p | 0.77% | 11.80 | 11.34 | 59.7 |
+| 1080p textured | 1080p | 0.85% | 7.29 | 6.96 | 59.1 |
+| 1080p textured | 720p | 0.69% | 10.16 | 9.72 | 59.7 |
+| 1080p textured | 480p | 0.69% | 11.44 | 10.96 | 60.0 |
+| 2160p | 2160p | 0.88% | 18.68 | 35.20 | 59.8 |
+| 2160p | 1440p | 1.03% | 37.46 | 35.95 | 60.0 |
+| 2160p | 1080p | 0.85% | 18.94 | 34.64 | 59.7 |
+| 2160p | 720p | 1.11% | 34.59 | 35.86 | 60.0 |
+| 2160p | 480p | 1.03% | 38.46 | 37.11 | 60.0 |
+
+Treat small CPU differences cautiously. For example, the two full-resolution
+4K runs measured 0.74% and 1.02% CPU. In both 1080p scenes, the 720p and 480p
+limits used more upload than full resolution in both orders.
+
+Each row averages two runs, one descending through the viewer limits and
+one ascending. Each sample starts after the sender and receiver report the
+expected size, a 2.5-second settling period and a fresh stats report. It
+covers eight subsequent WebRTC stats intervals of about one second each.
+Upload measures the sender's transport byte counters, including shared
+audio. IP and link overhead are excluded. The video target is the encoder
+assignment, separate from actual traffic.
+
+The publisher and viewer ran as separate Windows processes in a local room
+on an unshown desktop. CPU includes publisher user and kernel time divided
+by elapsed time and 16 logical processors on a Ryzen 7 9800X3D. The viewer
+and local service share the PC but are excluded from that CPU measurement.
+Hardware H.264 encoding ran on an RTX 5070 Ti without software fallback.
+The source used preloaded Direct3D textures with a moving gradient over
+a checkerboard. The textured variant adds fine moving detail. These are
+synthetic workloads. Real desktop capture, physical audio devices and
+internet conditions were outside the test.
+
+To repeat, build `RoomUiTests` in Release, then run from the repository root
+in a fresh PowerShell session. Use 1080, 1440 or 2160 for the source height.
+Set `SCREENSHARE_BENCH_TEXTURE` to `1` before both runs for the textured scene.
+
+```powershell
+$env:SCREENSHARE_VISIBLE_TESTS = "0"
+$env:QT_QPA_PLATFORM = "windows"
+$env:SCREENSHARE_BENCH_HEIGHT = "1080"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/quality-metrics media room-performance
+$env:SCREENSHARE_REVERSE_LOAD = "1"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/quality-metrics media room-performance
+```
+
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 
 Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with
