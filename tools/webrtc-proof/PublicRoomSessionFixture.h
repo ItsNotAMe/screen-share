@@ -132,9 +132,11 @@ public:
             endpoints.playout = [control = options.playback] { return std::make_unique<ControlledPcmPlayout>(control); };
             options.playbackForSelection = [audio = evidence_->audio](auto selection) { return proof::SyntheticPlayback(selection, audio); };
         }
-        options.engine = [endpoints, diagnostics = evidence_->audioDiagnostics, packetFactory = evidence_->packetFactory, eventLogFactory = evidence_->eventLogFactory] {
+        options.engine = [endpoints, diagnostics = evidence_->audioDiagnostics, packetFactory = evidence_->packetFactory,
+                          eventLogFactory = evidence_->eventLogFactory, retirement = options.encoderRetirement] {
             return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints,
-                diagnostics), std::make_unique<MfVideoEncoderFactory>(), std::make_unique<MfVideoDecoderFactory>(), packetFactory, eventLogFactory);
+                diagnostics), std::make_unique<MfVideoEncoderFactory>(nullptr, nullptr, retirement),
+                std::make_unique<MfVideoDecoderFactory>(), packetFactory, eventLogFactory);
         };
         options.engineReady = evidence_->engineReady;
         options.capture = [lifetime = evidence_->capture, demand = evidence_->captureDemand] { return std::make_unique<proof::ObservedCaptureSource>(lifetime, demand); };

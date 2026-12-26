@@ -4,10 +4,12 @@
 
 namespace screenshare::media {
 struct MfHardwareSession;
+class EncoderRetirement;
 class MfVideoEncoderFactory final : public webrtc::VideoEncoderFactory {
 public:
-    explicit MfVideoEncoderFactory(std::shared_ptr<MfHardwareSession> hardware = {}, std::shared_ptr<DiagnosticHistory> diagnostics = {})
-        : hardware_(std::move(hardware)), diagnostics_(std::move(diagnostics)) {}
+    explicit MfVideoEncoderFactory(std::shared_ptr<MfHardwareSession> hardware = {}, std::shared_ptr<DiagnosticHistory> diagnostics = {},
+                                   std::shared_ptr<EncoderRetirement> retirement = {})
+        : hardware_(std::move(hardware)), diagnostics_(std::move(diagnostics)), retirement_(std::move(retirement)) {}
     std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
     CodecSupport QueryCodecSupport(const webrtc::SdpVideoFormat&,
         std::optional<std::string>, std::optional<webrtc::Resolution>) const override;
@@ -16,5 +18,6 @@ public:
 private:
     std::shared_ptr<MfHardwareSession> hardware_;
     std::shared_ptr<DiagnosticHistory> diagnostics_;
+    std::shared_ptr<EncoderRetirement> retirement_;
 };
 }

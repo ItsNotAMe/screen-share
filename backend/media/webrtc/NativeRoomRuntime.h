@@ -2,6 +2,7 @@
 #include "api/RoomSession.h"
 #include "media/HostMediaSession.h"
 #include "MediaEngine.h"
+#include "EncoderRetirement.h"
 #include "MediaPeer.h"
 #include "CaptureVideoSource.h"
 #include "media/audio/SwitchablePcmCapture.h"
@@ -41,6 +42,7 @@ struct NativeRoomRuntimeOptions {
     webrtc::PeerConnectionInterface::RTCConfiguration connection;
     std::shared_ptr<DiagnosticHistory> diagnostics;
     std::shared_ptr<PcmAudioDiagnostics> audioDiagnostics;
+    std::shared_ptr<EncoderRetirement> encoderRetirement = std::make_shared<EncoderRetirement>();
 };
 std::unique_ptr<v2::RoomRuntime> CreateNativeRoomRuntime(
     v2::RoomIdentity, v2::RoomSend, NativeRoomRuntimeOptions);

@@ -1,4 +1,5 @@
 #include "LifecycleDiagnostics.h"
+#include "media/webrtc/EncoderRetirement.h"
 #include "media/webrtc/MfVideoEncoderFactory.h"
 #include "media/webrtc/MfHardwareSession.h"
 #include "media/webrtc/MappedVideoBuffer.h"
@@ -62,10 +63,47 @@ void Rate(webrtc::VideoEncoder& encoder, uint32_t bitrate) {
     // Exercise an FPS-driven transform restart as well as bitrate assignment.
     encoder.SetRates({allocation, bitrate ? 30.0 : 0.0});
 }
+void SlowPeerRetirement() {
+    using namespace screenshare::media;
+    // A driver that cannot finish until the shared worker runs another task
+    // reproduces the circular wait without depending on machine load.
+    struct SlowTransform {
+        std::future<void> paced;
+        std::promise<bool> finished;
+        webrtc::Thread* owner;
+        ~SlowTransform() {
+            finished.set_value(owner->IsCurrent() &&
+                paced.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+        }
+    };
+    EncoderRetirement retirement;
+    auto pacer = webrtc::Thread::Create();
+    std::shared_ptr<webrtc::Thread> codec = webrtc::Thread::Create();
+    Require(pacer->Start() && codec->Start(), "Retirement test workers failed");
+    std::weak_ptr<webrtc::Thread> lifetime = codec;
+    std::promise<void> paced;
+    auto transform = std::make_unique<SlowTransform>();
+    transform->owner = codec.get();
+    transform->paced = paced.get_future();
+    auto finished = transform->finished.get_future();
+    Require(!retirement.Defer(codec, transform), "Ordinary release was deferred");
+    bool deferred = false;
+    retirement.DuringClose([&] {
+        pacer->BlockingCall([&] {
+            codec->BlockingCall([&] { deferred = retirement.Defer(codec, transform); });
+            if (deferred) codec.reset();
+        });
+        pacer->BlockingCall([&] { paced.set_value(); });
+    });
+    Require(deferred && !transform && lifetime.expired(), "Peer close leaked the codec worker");
+    Require(finished.wait_for(std::chrono::seconds(0)) == std::future_status::ready && finished.get(),
+            "Transform shutdown blocked pacing or ran on the wrong thread");
+}
 void SoftwareThreadDefaults() {
     using namespace screenshare::media;
     auto diagnostics = std::make_shared<DiagnosticHistory>();
-    MfVideoEncoderFactory factory({}, diagnostics);
+    auto retirement = std::make_shared<EncoderRetirement>();
+    MfVideoEncoderFactory factory({}, diagnostics, retirement);
     Sink sink;
     auto encoder = factory.Create(webrtc::CreateEnvironment(), factory.GetSupportedFormats().front());
     struct Cleanup { webrtc::VideoEncoder& encoder; ~Cleanup() { encoder.Release(); } } cleanup{*encoder};
@@ -94,7 +132,7 @@ void SoftwareThreadDefaults() {
             }
         }
         Require(configured == 2, "Software worker configuration evidence missing");
-        encoder->Release();
+        retirement->DuringClose([&] { encoder->Release(); });
     }
     // Larger pictures also retain the automatic default.
     codec.width = 2560; codec.height = 1440;
@@ -628,6 +666,7 @@ int main(int argc, char** argv) {
         Require(!gpuReadback || !hardware,"--gpu-readback requires software encoding");
         if (gpuInput) SwitchHardwareInputDevice();
         if (!hardware) {
+            SlowPeerRetirement();
             SoftwareThreadDefaults();
             Nv12PlaneValidation();
             DirectNv12Input();

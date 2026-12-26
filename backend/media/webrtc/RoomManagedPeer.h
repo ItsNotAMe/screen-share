@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomPeerNegotiation.h"
+#include "EncoderRetirement.h"
 #include "media/HostPeerRegistry.h"
 
 namespace screenshare::media {
@@ -12,9 +13,9 @@ public:
     using FreshId = std::function<std::string(uint64_t)>;
     RoomManagedPeer(PeerConnectionLifecycle& lifecycle, RoomPeerNegotiation& negotiation,
                     std::future<HostOperationResult> attachment, std::string initialId,
-                    FreshId freshId, std::function<void()> retire)
+                    FreshId freshId, std::function<void()> retire, std::shared_ptr<EncoderRetirement> retirement = {})
         : lifecycle_(lifecycle), negotiation_(negotiation), attachment_(std::move(attachment)), initialId_(std::move(initialId)),
-          freshId_(std::move(freshId)), retire_(std::move(retire)) {
+          freshId_(std::move(freshId)), retire_(std::move(retire)), retirement_(std::move(retirement)) {
         if (!attachment_.valid() || initialId_.empty() || !freshId_ || !retire_)
             throw std::invalid_argument("Managed room peer requires attachment and lifecycle hooks");
     }
@@ -31,7 +32,9 @@ public:
     }
     void Close() noexcept override {
         if (closed_) return;
-        closed_ = true; negotiation_.Close();
+        closed_ = true;
+        if (retirement_) retirement_->DuringClose([&] { negotiation_.Close(); });
+        else negotiation_.Close();
     }
 private:
     PeerConnectionLifecycle& lifecycle_;
@@ -40,6 +43,7 @@ private:
     std::string initialId_;
     FreshId freshId_;
     std::function<void()> retire_;
+    std::shared_ptr<EncoderRetirement> retirement_;
     bool closed_ = false;
 };
 }

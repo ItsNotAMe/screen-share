@@ -163,7 +163,7 @@ public:
             return owner_->Add(next_, std::make_unique<RoomManagedPeer>(raw->peer->lifecycle,
                 *raw->negotiation, std::move(attachment), prefix,
                 [prefix](uint64_t revision) { return prefix + "_restart_" + std::to_string(revision); },
-                [raw] { raw->retired = true; }));
+                [raw] { raw->retired = true; }, options_.encoderRetirement));
         }
         return owner_->Add(next_, std::make_unique<ViewerPeer>(*raw->peer, *raw->negotiation,
             std::move(send), [raw] { raw->retired = true; }));

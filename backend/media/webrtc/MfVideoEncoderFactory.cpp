@@ -1,4 +1,5 @@
 #include "media/webrtc/MfVideoEncoderFactory.h"
+#include "media/webrtc/EncoderRetirement.h"
 #include "media/CodecDiagnostics.h"
 #include "media/StreamPreferences.h"
 #include "media/webrtc/MfHardwareSession.h"
@@ -27,13 +28,14 @@ struct UnreadableEncoderInput {};
 struct LateEncodedFrame { int64_t elapsedMilliseconds; };
 class MfVideoEncoder final : public webrtc::VideoEncoder {
 public:
-    explicit MfVideoEncoder(std::shared_ptr<MfHardwareSession> hardware, int level, std::shared_ptr<DiagnosticHistory> diagnostics)
-        : worker_(webrtc::Thread::Create()), hardware_(std::move(hardware)),
+    explicit MfVideoEncoder(std::shared_ptr<MfHardwareSession> hardware, int level, std::shared_ptr<DiagnosticHistory> diagnostics,
+                            std::shared_ptr<EncoderRetirement> retirement)
+        : worker_(webrtc::Thread::Create()), retirement_(std::move(retirement)), hardware_(std::move(hardware)),
           hardwareDevice_(hardware_ ? hardware_->device : nullptr), diagnostics_(std::move(diagnostics)), level_(level) {
         worker_->SetName("MF encoder", nullptr);
         if (!worker_->Start()) throw std::runtime_error("MF encoder worker startup failed");
     }
-    ~MfVideoEncoder() override { Release(); worker_->Stop(); }
+    ~MfVideoEncoder() override { Release(); }
     int InitEncode(const webrtc::VideoCodec* codec, const Settings& settings) override {
         if (!codec || codec->codecType != webrtc::kVideoCodecH264 ||
             codec->width < 16 || codec->height < 16 || codec->width > (level_ >= 52 ? 3840 : 1920) || codec->height > (level_ >= 52 ? 2160 : 1080) ||
@@ -71,8 +73,15 @@ public:
         return WEBRTC_VIDEO_CODEC_OK;
     }
     int32_t Release() override {
+        // WebRTC normally releases before destroying the adapter. A second
+        // barrier would wait for the teardown we just moved off its worker.
+        if (!encoder_ && !callback_) return WEBRTC_VIDEO_CODEC_OK;
         CancelPending();
-        worker_->BlockingCall([&] { encoder_.reset(); SetHardwareActive(false); callback_ = nullptr; });
+        worker_->BlockingCall([&] {
+            callback_ = nullptr;
+            SetHardwareActive(false);
+            if (!retirement_ || !retirement_->Defer(worker_, encoder_)) encoder_.reset();
+        });
         return WEBRTC_VIDEO_CODEC_OK;
     }
     int32_t Encode(const webrtc::VideoFrame& frame, const std::vector<webrtc::VideoFrameType>* types) override {
@@ -440,7 +449,8 @@ private:
         if (pending_) worker_->PostTask([this, generation] { Process(generation); });
         else scheduled_ = false;
     }
-    std::unique_ptr<webrtc::Thread> worker_;
+    std::shared_ptr<webrtc::Thread> worker_;
+    std::shared_ptr<EncoderRetirement> retirement_;
     std::shared_ptr<MfHardwareSession> hardware_;
     std::shared_ptr<D3dVideoDevice> hardwareDevice_;
     std::shared_ptr<DiagnosticHistory> diagnostics_;
@@ -476,6 +486,6 @@ webrtc::VideoEncoderFactory::CodecSupport MfVideoEncoderFactory::QueryCodecSuppo
 std::unique_ptr<webrtc::VideoEncoder> MfVideoEncoderFactory::Create(const webrtc::Environment&,
     const webrtc::SdpVideoFormat& format) {
     if (!QueryCodecSupport(format, std::nullopt, std::nullopt).is_supported) return nullptr;
-    return std::make_unique<MfVideoEncoder>(hardware_,format.parameters.at("profile-level-id")=="640034"?52:42, diagnostics_);
+    return std::make_unique<MfVideoEncoder>(hardware_,format.parameters.at("profile-level-id")=="640034"?52:42, diagnostics_, retirement_);
 }
 }

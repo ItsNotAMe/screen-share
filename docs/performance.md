@@ -270,13 +270,65 @@ With all processors available and no competing test threads, all nine
 stages passed at 58.5 FPS with a maximum gap of 166 ms.
 
 The third stress run had a 17 ms video timestamp difference across the long
-gap as two viewers left. The cause of that stall remains unresolved.
+gap as two viewers left. See the departure investigation below.
+
 In separate steady mixed-resolution tests under the same CPU limits,
 the original 4K stream delivered 36.5 and 57.2 FPS with four viewers.
 The updated build delivered 57.4 FPS. Its 1080p stream dipped to 27.1 FPS
 in the two-viewer stage and reached 58.2 FPS in the four-viewer stage.
 Other system load varied. These samples do not establish a fixed speedup
 or a reduction in total CPU use.
+
+### Viewer departures during a 4K share
+
+A repeat under contention had a 502 ms gap with a 17 ms timestamp
+advance as a viewer left. The 4K encoder continued producing frames.
+The pinned WebRTC build uses the same worker for packet pacing and
+video sender shutdown. Closing a peer waited there for Media Foundation
+to release its encoder. This can interrupt every viewer, even if other
+encoders are healthy.
+
+To isolate that wait, a temporary diagnostic build delayed transform
+destruction by 1,100 ms per departing viewer. Both runs used the same
+four logical processors and textured 4K workload without extra load
+threads. The table shows the longest gap between frames delivered to
+the continuous 4K viewer in each departure stage.
+
+| Viewers leaving | Before | With deferred shutdown |
+| --- | ---: | ---: |
+| Two (stage 2) | 1,153 ms | 154 ms |
+| One (stage 4) | 1,112 ms | 151 ms |
+| Three (stage 6) | 2,522 ms | 152 ms |
+
+The fixed run passed at 58.1 FPS. With four extra competing threads
+and the same injected delay, departure gaps were 44, 170 and 87 ms.
+That run still failed the overall continuity check during a separate
+resolution change (stage 8, 1,480 ms video timestamp advance). System
+load varied. The injected failure demonstrates the shared worker stall,
+but the original 2,370 ms sample alone cannot establish its exact cause.
+
+On peer close, the adapter still cancels queued frames and fences
+callbacks. The transform is destroyed on its original codec thread.
+The signaling owner waits for cleanup after WebRTC releases the shared
+worker. No test delay ships in the app. The encoder lifecycle test uses
+a simulated transform that waits for the next pacing task to complete.
+
+Without injected delays, the final build passed all nine stages at
+58.9 FPS with normal CPU access (127 ms longest gap). Of seven runs
+on four logical processors with four competing threads, three produced
+complete frame measurements. These are all three in run order.
+
+| FPS | Two leaving | One leaving | Three leaving | Overall result |
+| ---: | ---: | ---: | ---: | --- |
+| 54.2 | 304 ms | 67 ms | 66 ms | 662 ms gap switching resolutions |
+| 42.7 | 292 ms | 121 ms | 93 ms | 4,902 ms gap rejoining, low FPS |
+| 57.5 | 131 ms | 96 ms | 79 ms | Passed, longest gap 256 ms |
+
+Two other runs timed out at startup and two failed the viewer's
+stage-end check (same panel, requested size and continued delivery).
+Those runs cannot establish a departure gap. Extreme contention can
+still disrupt playback. The 15-second deadlines and 500 ms continuity
+limit are unchanged.
 
 ### Windows measurements
 
