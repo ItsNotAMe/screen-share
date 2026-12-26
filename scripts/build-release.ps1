@@ -77,9 +77,9 @@ try {
         -ZipPath build/release/ScreenShare-release-windows-x64.zip `
         -InstallerPath "build/release/ScreenShare-Setup-$version-windows-x64.exe" `
         -OutputPath $manifest -Notes @(
-            'Hear your mic live and adjust noise suppression in Settings > Audio. Room voice pauses during the test.',
-            'Choose separate voice and stream outputs, see your own speaking ring and adjust each person up to 200%.',
-            'Future updates install automatically on exit. Use the title bar to update sooner or turn off automatic updates in Settings > General.'
+            'Choose a quality limit while watching, up to the resolution being shared. Lower limits reduce the video bitrate budget for your stream.',
+            'Turn on room notification sounds for joins, departures, new viewers and control requests.',
+            'Improved 4K sharing when viewers join, leave or change resolution, especially under CPU load.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
