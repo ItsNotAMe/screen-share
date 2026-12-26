@@ -243,6 +243,41 @@ a matching frame at the 15-second deadline. Background load varies, and
 the earlier measurements included the extra device creation. These runs
 cannot isolate an app-only speedup.
 
+### Sustained 4K delivery under CPU contention
+
+Capture still delivered about 60 frames per second in a slow run. The
+hardware encoder took 17.0 ms per completed frame over 1,392 frames,
+including 0.15 ms for submission. Most time went into waiting for output.
+Raising the polling thread's priority alone cannot schedule a driver's
+asynchronous work. For room hardware streams above 1080p the app now
+requests a [shared Windows multimedia queue](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mflocksharedworkqueue)
+through [SetWorkQueueEx](https://learn.microsoft.com/en-us/windows/win32/api/mfidl/nf-mfidl-imfrealtimeclientex-setworkqueueex).
+If unavailable the encoder continues with its usual scheduling. Run
+`MfHardwareAdapterTest.exe --high-resolution` on hardware supporting
+1440p to exercise cancellation and restart across the threshold.
+
+Three repeats of the four-processor test with four competing threads
+kept the continuous viewer at 2160p. Both the 15-second stage deadline
+and the 500 ms gap check remained in force.
+
+| Run | Delivered FPS | Longest gap | Result |
+| --- | ---: | ---: | --- |
+| 1 | 57.2 | 333 ms | Passed |
+| 2 | 57.3 | 253 ms | Passed |
+| 3 | 54.1 | 2,370 ms | Failed gap check in stage 2 |
+
+With all processors available and no competing test threads, all nine
+stages passed at 58.5 FPS with a maximum gap of 166 ms.
+
+The third stress run had a 17 ms video timestamp difference across the long
+gap as two viewers left. The cause of that stall remains unresolved.
+In separate steady mixed-resolution tests under the same CPU limits,
+the original 4K stream delivered 36.5 and 57.2 FPS with four viewers.
+The updated build delivered 57.4 FPS. Its 1080p stream dipped to 27.1 FPS
+in the two-viewer stage and reached 58.2 FPS in the four-viewer stage.
+Other system load varied. These samples do not establish a fixed speedup
+or a reduction in total CPU use.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

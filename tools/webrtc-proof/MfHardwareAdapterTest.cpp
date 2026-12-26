@@ -7,6 +7,7 @@
 #include <future>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
@@ -45,7 +46,7 @@ public:
     unsigned count = 0;
     unsigned dropped = 0;
 };
-void Run() {
+void Run(bool highResolution) {
     using namespace screenshare::media;
     auto device = std::make_shared<D3dVideoDevice>();
     std::vector<uint8_t> pixels(640 * 360 * 3 / 2, 128);
@@ -82,11 +83,16 @@ void Run() {
     {
         screenshare::H264StreamEncoder hardware;
         screenshare::H264StreamEncoderConfig config;
-        config.width = 640; config.height = 360;
         config.backend = screenshare::H264StreamEncoderBackend::Hardware;
         config.externalHardwareScheduling = true;
         config.d3dDevice = device->device();
-        for (int cycle = 0; cycle < 4; ++cycle) {
+        // Cross the multimedia queue threshold on the same encoder. Cancelling
+        // a scheduled transform must still allow an ordinary restart and vice versa.
+        auto large = highResolution ? device->UploadNv12(2560, 1440, std::vector<uint8_t>(2560 * 1440 * 3 / 2, 128)) : original;
+        for (const auto& input : {original, large, original, large}) {
+            config.width = input->width();
+            config.height = input->height();
+            config.levelIdc = input->height() > 1080 ? 52 : 0;
             hardware.Start(config);
             bool submitted = false, cancelled = false;
             size_t outputs = 0;
@@ -96,7 +102,7 @@ void Run() {
                     outputs += packets.size();
                     return packets;
                 }, [&] {
-                    submitted = hardware.TrySubmitHardwareFrame(original->RetainedNv12(), 0);
+                    submitted = hardware.TrySubmitHardwareFrame(input->RetainedNv12(), 0);
                     return submitted;
                 }, [&] { return submitted; });
             } catch (const screenshare::HardwareFrameCancelled&) { cancelled = true; }
@@ -273,7 +279,7 @@ void ReadbackReuse() {
     Require(device->readbackStagingAllocations() == 3, "Readback size replacement is not bounded");
     std::cout << "Readback scratch reuse, size replacement and immutable pixel ownership passed.\n";
 }
-int main() {
-    try { ReadbackReuse(); Run(); return 0; }
+int main(int argc, char** argv) {
+    try { ReadbackReuse(); Run(argc > 1 && std::string_view(argv[1]) == "--high-resolution"); return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

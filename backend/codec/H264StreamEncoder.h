@@ -109,6 +109,7 @@ private:
     Microsoft::WRL::ComPtr<IMFTransform> transform_;
     Microsoft::WRL::ComPtr<IMFMediaEventGenerator> eventGenerator_;
     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> dxgiDeviceManager_;
+    DWORD hardwareWorkQueue_ = 0;
     DWORD inputStreamId_ = 0;
     DWORD outputStreamId_ = 0;
     int64_t frameIndex_ = 0;

@@ -666,6 +666,18 @@ void H264StreamEncoder::Start(const H264StreamEncoderConfig& config)
         inputStreamId_ = hardware.inputStreamId;
         outputStreamId_ = hardware.outputStreamId;
         encoderName_ = std::move(hardware.name);
+        // The polling thread can be on time while the transform itself
+        // waits for CPU. Use a shared multimedia queue for room streams
+        // above 1080p and leave lighter streams on the default queue.
+        // Scheduling is optional. Keep hardware encoding if unavailable.
+        Microsoft::WRL::ComPtr<IMFRealTimeClientEx> client;
+        DWORD task = 0, queue = 0;
+        if (config_.externalHardwareScheduling && (config_.width > 1920 || config_.height > 1080) &&
+            SUCCEEDED(transform_.As(&client)) &&
+            SUCCEEDED(MFLockSharedWorkQueue(L"Playback", 0, &task, &queue))) {
+            if (SUCCEEDED(client->SetWorkQueueEx(queue, 0))) hardwareWorkQueue_ = queue;
+            else MFUnlockWorkQueue(queue);
+        }
     } else {
         transform_ = CreateSoftwareEncoder(config_);
         ConfigureEncoderTypes(transform_.Get(), config_, inputStreamId_, outputStreamId_);
@@ -891,6 +903,12 @@ void H264StreamEncoder::Stop()
     eventGenerator_.Reset();
     transform_.Reset();
     dxgiDeviceManager_.Reset();
+    // Each successful lock belongs to this transform, even when several
+    // viewers share the same queue. Release it after transform shutdown.
+    if (hardwareWorkQueue_) {
+        MFUnlockWorkQueue(hardwareWorkQueue_);
+        hardwareWorkQueue_ = 0;
+    }
     config_.d3dDevice.Reset();
     pendingAsyncInputs_ = 0;
     pendingAsyncOutputs_ = 0;
