@@ -1,6 +1,7 @@
 #include "NativeRoomRuntime.h"
 #include "RoomManagedPeer.h"
 #include "ViewerStreamSettings.h"
+#include "media/GamingVideoLimit.h"
 #include "TransportSendRate.h"
 #include "ReceiverTelemetryChannel.h"
 #include "InputChannels.h"
@@ -41,6 +42,7 @@ class NativeRoomRuntime final : public v2::RoomRuntime {
         webrtc::scoped_refptr<CaptureVideoSource> source;
         webrtc::scoped_refptr<webrtc::RtpSenderInterface> sender;
         ViewerStreamSettings settings;
+        GamingVideoLimit gamingLimit;
         uint64_t attemptedRevision = 0;
         bool settingsRejected = false;
         SettingsApplyError settingsError = SettingsApplyError::None;
@@ -417,6 +419,7 @@ public:
             if (entry.retired) { it = peers_.erase(it); continue; }
             if (entry.statsConnection != entry.negotiation->connectionId()) {
                 entry.statsConnection = entry.negotiation->connectionId();
+                entry.gamingLimit = {};
                 entry.sendRate = std::make_shared<TransportSendRate>();
             }
             if (!entry.removing) entry.telemetry->Advance(entry.negotiation->connectionId(), *entry.peer->connection, entry.negotiation->ready(),
@@ -430,6 +433,7 @@ public:
                 std::none_of(delivery.viewers.begin(), delivery.viewers.end(), [&](const auto& viewer) {
                     return viewer.viewer == entry.generation && viewer.connectionGeneration == entry.generation;
                 })) failed_.insert(it->first);
+            bool adaptGaming = false;
             if (!entry.removing && !failed_.contains(it->first) && identity_.host && entry.negotiation->ready()) {
                 if (const auto applied = entry.settings.Update(*entry.sender, *entry.source, options_.preferences, settingsRevision_, now,
                         ViewerAllowance(entry))) {
@@ -456,8 +460,12 @@ public:
                 }
                 // The shared upload budget can make two different tiers cost
                 // the same. Still switch the canvas when no rate write was needed.
-                if (entry.settingsError == SettingsApplyError::None)
-                    entry.source->SetQualityLimit(entry.telemetry->Limit());
+                if (entry.settingsError == SettingsApplyError::None) {
+                    adaptGaming = share == HostShareState::Live && GamingVideoLimit::Enabled(
+                        *entry.settings.preferences(), entry.settings.appliedVideoBitrateBps());
+                    if (!adaptGaming) entry.gamingLimit = {};
+                    entry.source->SetQualityLimit(entry.gamingLimit.Limit(entry.telemetry->Limit()));
+                }
             }
             // Stop new capture delivery on pause even if RTP rejected the update.
             const bool deliverFrames = identity_.host && !options_.preferences.videoPaused && !entry.removing && !failed_.contains(it->first) &&
@@ -470,6 +478,8 @@ public:
                 bool request = false;
                 { std::lock_guard lock(entry.sendRate->mutex);
                   const auto now = std::chrono::steady_clock::now();
+                  if (deliverFrames && adaptGaming)
+                      entry.gamingLimit.Observe(entry.sendRate->sender, entry.sendRate->sampled, now, entry.settings.preferences()->fps);
                   if (!entry.sendRate->pending && now >= entry.sendRate->next) {
                       entry.sendRate->pending = true; entry.sendRate->next = now + 1s; request = true;
                   } }

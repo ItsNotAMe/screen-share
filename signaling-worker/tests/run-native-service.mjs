@@ -163,7 +163,10 @@ try {
       if (impairment) appendFileSync(join(artifact, 'progress.log'), chunk);
       if (log.length > 1024 * 1024) { report.logLimitExceeded = true; child.kill(); }
     });
-    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, hostHandoff ? 220000 : impairment ? 90000 : testSharedRecovery ? 80000 : 60000);
+    const networkBenchmark = fault === 'room-performance' &&
+      (process.env.SCREENSHARE_BENCH_UPLINK === '1' || process.env.SCREENSHARE_BENCH_NETWORK === '1');
+    const timeoutMs = hostHandoff ? 220000 : impairment ? 90000 : networkBenchmark ? 105000 : testSharedRecovery ? 80000 : 60000;
+    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, timeoutMs);
     report.exitCode = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
   }
   clearTimeout(timer);

@@ -22,7 +22,7 @@ constexpr std::array uploadPhases{
     LinkPhase{"baseline",6,100000,5,0,0},
     LinkPhase{"limited",16,20000,5,0,0},
     LinkPhase{"severe",16,8000,5,0,0},
-    LinkPhase{"recovery",20,100000,5,0,0}
+    LinkPhase{"recovery",27,100000,5,0,0}
 };
 inline auto LinkConfig(const LinkPhase& phase) {
     webrtc::BuiltInNetworkBehaviorConfig config;
@@ -99,8 +99,11 @@ inline QJsonObject NetworkViewer(RoomApplication& app,const auto& panel,int slot
             {"lost",qint64(link->lost.load()-lost)},{"overflow",qint64(link->overflow.load()-overflow)},
             {"ingressMbps",(link->deliveredBytes.load()-bytes)*8/elapsed/1e6}});
         Check(delivery->maxHeight<=tier.height);
+        if(uplink)Check(maxGap<1500 && previous>start);
         if(&phase==&phases.back()){
-            Check(video->videoSize()==QSize(tier.width,tier.height) && frames.last().toInt()>0);
+            if(video->videoSize()!=QSize(tier.width,tier.height) || frames.last().toInt()<=0)
+                throw std::runtime_error("Failed recovery at "+std::to_string(tier.height)+": "+
+                    QJsonDocument(samples).toJson(QJsonDocument::Compact).toStdString());
         }
         if(!uplink && slot!=networkSlot){
             Check(video->videoSize()==QSize(tier.width,tier.height));
@@ -182,7 +185,8 @@ inline QJsonObject NetworkPublisher(const QUrl& origin,const QTemporaryDir& prof
                         point.insert(QString::number(tier.height),QJsonObject{
                             {"target",s.targetVideoBps.value_or(0)},{"fps",s.encodedFps.value_or(0)},
                             {"rtt",s.rttMs.value_or(0)},{"loss",s.lossFraction.value_or(0)},
-                            {"height",p->height},{"cap",p->appliedVideoBitrateBps}});
+                            {"height",p->height},{"cap",p->appliedVideoBitrateBps},
+                            {"available",s.availableOutgoingBps.value_or(0)},{"payload",double(s.payloadBps.value_or(0))}});
                     }
                 }else if(i!=networkSlot){
                     Check(p!=peers.end() && p->height==tier.height && p->width==tier.width &&
@@ -223,7 +227,8 @@ inline QJsonObject NetworkPublisher(const QUrl& origin,const QTemporaryDir& prof
     QJsonArray results;
     for(auto& viewer:viewers){
         Wait([&]{return viewer.state()==QProcess::NotRunning;});
-        Check(viewer.exitStatus()==QProcess::NormalExit && viewer.exitCode()==0);
+        if(viewer.exitStatus()!=QProcess::NormalExit || viewer.exitCode()!=0)
+            throw std::runtime_error("Network viewer failed: "+QJsonDocument(samples).toJson(QJsonDocument::Compact).toStdString());
         const auto result=QJsonDocument::fromJson(viewer.readAllStandardOutput()).object();
         Check(!result.isEmpty());
         results.append(result);

@@ -220,6 +220,12 @@ bitrate cap and shared upload budget still apply.
 | 720p | 4 Mbps | 3 Mbps |
 | 480p | 2 Mbps | 1.5 Mbps |
 
+In Gaming mode with automatic bitrate, a struggling stream can temporarily
+drop to 720p when it falls behind and sends more video than its connection
+can sustain. A lower viewer limit still applies. The app restores the chosen
+quality once bandwidth recovers. The selection in Playback stays the same.
+Quality mode and manual bitrate keep their existing behavior.
+
 These ceilings apply to the video encoder. Audio and network overhead add
 traffic, and short bursts can exceed the ceiling. The list updates with
 the sharer's resolution.

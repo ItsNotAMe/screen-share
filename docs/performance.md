@@ -212,6 +212,43 @@ The other three viewers kept their connections, resolutions and video limits.
 Neither run used a software encoder fallback. This local test isolates one
 viewer's network path. It does not simulate a saturated publisher uplink.
 
+### Four viewers sharing one constrained upload
+
+The [shared upload benchmark](testing.md) used the same moving 4K60
+pattern with shared audio, Gaming mode and automatic bitrate. All four
+WebRTC connections shared one simulated outgoing UDP queue on the host.
+Two runs before and two after the change used 6 seconds at 100 Mbps,
+16 seconds at 20 Mbps and 16 seconds at 8 Mbps. The final test then
+allowed 27 seconds at 100 Mbps for full resolution to return.
+
+The FPS columns show delivery to the viewer UI, averaged by requested
+quality. Upload measures UDP payload leaving the shared queue, including
+audio. CPU is the publisher process's share of total CPU capacity.
+
+| Link | Version | 2160p | 1440p | 1080p | 720p | Upload | CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 Mbps | Before | 54.8 | 56.7 | 57.2 | 55.9 | 37.46 Mbps | 2.57% |
+| 100 Mbps | After | 59.1 | 59.7 | 59.9 | 60.0 | 42.88 Mbps | 2.86% |
+| 20 Mbps | Before | 52.3 | 52.7 | 54.4 | 54.5 | 16.61 Mbps | 2.57% |
+| 20 Mbps | After | 56.8 | 54.3 | 57.8 | 58.1 | 17.76 Mbps | 2.99% |
+| 8 Mbps | Before | 23.2 | 24.3 | 26.3 | 18.4 | 7.65 Mbps | 2.05% |
+| 8 Mbps | After | 54.1 | 53.1 | 51.4 | 53.0 | 7.37 Mbps | 2.61% |
+
+At 8 Mbps the larger streams previously kept their full canvases even
+as the encoder missed frames and sent more video than its target. In
+both final runs they stepped down to 720p within about three seconds.
+The 720p viewer kept its resolution. Across all four viewers the mean
+rose from 23.1 to 52.9 FPS. The longest frame gap in that phase rose
+from 422 to 505 ms, so a sudden bandwidth drop can still cause a stutter.
+Neither the 100 nor 20 Mbps phase triggered the new limit in the final
+runs. Treat FPS differences there as baseline variability.
+
+No viewer reconnected. The last stream returned to its chosen resolution
+roughly 9 and 18 seconds after capacity returned, based on one-second
+host samples. All four delivered 58–60 FPS over the last three seconds.
+These results use hardware encoding on one Windows PC and a simulated
+bottleneck. Actual recovery depends on the content and network path.
+
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 
 Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with

@@ -417,7 +417,16 @@ their normal routes. The queue has a 256-packet limit, 5 ms added delay
 and successive capacities of 100, 20, 8 and 100 Mbps. Compare
 `deliveredMbps` (UDP payload leaving the queue) with the individual
 WebRTC upload estimates, target rates, frame sizes and UI frame counts.
-No operating system network settings change.
+The 65-second sequence gives recovery 27 seconds. Every viewer must
+remain connected, continue receiving frames in each phase without a
+1.5-second gap, stay within the chosen resolution and return to that
+resolution by the end. No operating system network settings change.
+
+Follow-up for the single-viewer interruption scenario on Windows. Two
+runs exited with 0xc0000005 after the publisher wrote its finished marker
+and before it saved the combined report. An instrumented run timed out.
+Three subsequent diagnostic runs and two normal Release reruns passed.
+The fault site is unknown. Preserve a failing process stack if it recurs.
 
 `room-peer-departure` exercises the host's real networking thread and signaling
 coordinator after a viewer becomes reconnecting or leaves. Queued sends to that

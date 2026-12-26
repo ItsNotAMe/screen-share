@@ -1,4 +1,5 @@
 #include "media/webrtc/CaptureVideoSource.h"
+#include "media/GamingVideoLimit.h"
 #include "media/webrtc/TransportSendRate.h"
 #include "media/webrtc/ReceiverTelemetryChannel.h"
 #include "api/make_ref_counted.h"
@@ -25,6 +26,69 @@ struct Sink : webrtc::VideoSinkInterface<webrtc::VideoFrame> {
         preset = metadata ? metadata->preset : std::nullopt;
     }
 };
+void CheckGamingLimit() {
+    using namespace std::chrono_literals;
+    using Q = QualityLimit;
+    GamingVideoLimit limit;
+    auto now = std::chrono::steady_clock::time_point{} + 10s;
+    SenderVideoObservation sample;
+    sample.encodedFps = 24;
+    sample.targetVideoBps = 900000;
+    sample.payloadBps = 2000000;
+    auto observe = [&] {
+        now += 1s;
+        limit.Observe(sample, now, now, 60);
+    };
+    auto full = [&] { return limit.Limit(Q::P2160) == Q::P2160; };
+    observe();
+    limit.Observe(sample, now, now + 10ms, 60);
+    Require(full(), "Duplicate report triggered scaling");
+    now += 5s;
+    observe();
+    Require(full(), "Old overload survived missing reports");
+    sample.payloadBps = 100000;
+    observe(); observe();
+    Require(full(), "Idle capture triggered scaling");
+    sample.payloadBps = 2000000;
+    sample.encodedFps = 58;
+    observe(); observe();
+    Require(full(), "Low target alone triggered scaling");
+    sample.encodedFps = 23;
+    observe(); observe();
+    Require(limit.Limit(Q::Auto) == Q::P720 && limit.Limit(Q::P1440) == Q::P720 &&
+            limit.Limit(Q::P480) == Q::P480, "Congestion relief exceeded the viewer limit");
+    sample.encodedFps = 60;
+    sample.targetVideoBps = 1800000;
+    sample.availableOutgoingBps = 2100000;
+    observe(); observe(); observe();
+    Require(!full(), "Full FPS at 720p caused premature recovery");
+    observe(); observe(); observe();
+    sample.availableOutgoingBps = 2650000;
+    observe(); observe();
+    Require(!full(), "Brief bandwidth spike removed congestion relief");
+    observe();
+    Require(full(), "Recovered viewer did not return to its requested quality");
+    sample.targetVideoBps = 700000;
+    sample.encodedFps = 25;
+    observe(); observe();
+    Require(full(), "Keyframe burst immediately retriggered scaling");
+    observe(); observe(); observe();
+    Require(!full(), "Sustained renewed congestion did not trigger relief");
+    sample.targetVideoBps = 2300000;
+    for (int i = 0; i < 14; ++i) observe();
+    Require(!full(), "Retried a failed upgrade too early");
+    observe(); observe(); observe();
+    Require(full(), "Backoff blocked a later recovery");
+    StreamPreferences prefs;
+    Require(GamingVideoLimit::Enabled(prefs, 9000000) && !GamingVideoLimit::Enabled(prefs, 2000000),
+            "Gaming recovery requires enough probing headroom");
+    prefs.preset = StreamPreset::Quality;
+    Require(!GamingVideoLimit::Enabled(prefs, 9000000), "Adapted a Quality preset");
+    prefs.preset = StreamPreset::Gaming;
+    prefs.bitrateMode = SettingMode::Manual;
+    Require(!GamingVideoLimit::Enabled(prefs, 9000000), "Adapted a manual bitrate");
+}
+
 void CheckViewerQuality() {
     using namespace std::chrono_literals;
     QualityExchange host(true), viewer(false);
@@ -143,6 +207,7 @@ int main(int argc, char** argv) try {
     logging.set_log_to_stderr(false);
     Require(webrtc::InitializeLogging(std::move(logging)), "Logging initialization failed");
     settings_test::Run();
+    CheckGamingLimit();
     CheckViewerQuality();
     StreamPreferences preferences;
     auto limits = ValidateStreamPreferences(preferences);
