@@ -11,6 +11,8 @@ class D3dVideoDevice;
 class MfVideoDecoderFactory final : public webrtc::VideoDecoderFactory {
 public:
     using DeviceFactory = std::function<std::shared_ptr<D3dVideoDevice>()>;
+    // Start the first device while a hardware viewer negotiates its connection.
+    static DeviceFactory PrepareViewerDevice(DeviceFactory create = {});
     explicit MfVideoDecoderFactory(bool preferHardware = false, DeviceFactory deviceFactory = {}, std::shared_ptr<DiagnosticHistory> diagnostics = {})
         : preferHardware_(preferHardware), deviceFactory_(std::move(deviceFactory)), diagnostics_(std::move(diagnostics)) {}
     std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;

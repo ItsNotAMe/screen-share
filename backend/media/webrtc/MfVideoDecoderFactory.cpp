@@ -14,6 +14,7 @@
 #include "libyuv/convert.h"
 
 #include <cstring>
+#include <future>
 #include <map>
 #include <stdexcept>
 #include <atomic>
@@ -234,6 +235,27 @@ private:
     bool needsKeyframe_ = true;
     webrtc::DecodedImageCallback* callback_ = nullptr;
 };
+}
+
+MfVideoDecoderFactory::DeviceFactory MfVideoDecoderFactory::PrepareViewerDevice(DeviceFactory create) {
+    if (!create) create = [] { return std::make_shared<D3dVideoDevice>(); };
+    // Decoder instances copy the factory. Only one may consume the prepared
+    // device. Reconfiguration must still be able to get a fresh device.
+    struct Pending {
+        std::atomic_flag claimed{};
+        std::future<std::shared_ptr<D3dVideoDevice>> device;
+    };
+    auto pending = std::make_shared<Pending>();
+    try {
+        pending->device = std::async(std::launch::async, create);
+    } catch (const std::system_error&) {
+        return create; // No worker available. Keep the normal synchronous path.
+    }
+    return [pending, create = std::move(create)] {
+        // Keep device errors on Configure's existing software fallback path.
+        if (!pending->claimed.test_and_set()) return pending->device.get();
+        return create();
+    };
 }
 
 std::vector<webrtc::SdpVideoFormat> MfVideoDecoderFactory::GetSupportedFormats() const {

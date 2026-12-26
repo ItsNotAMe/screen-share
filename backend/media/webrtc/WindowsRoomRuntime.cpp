@@ -136,11 +136,13 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
             };
         }
         native.engine = [endpoints = std::move(endpoints), state, preferHardware = options.preferHardwareEncoding,
-                         hardwareDecode = options.preferHardwareDecoding,
+                         hardwareDecode = options.preferHardwareDecoding, viewer = !identity.host,
                          encoderDecorator = options.encoderDecorator, decoderDecorator = options.decoderDecorator,
                          packetFactory = options.packetFactory, diagnostics = native.diagnostics, audioDiagnostics = native.audioDiagnostics] {
             std::unique_ptr<webrtc::VideoEncoderFactory> encoder = std::make_unique<MfVideoEncoderFactory>(preferHardware ? state->Get() : nullptr, diagnostics);
-            std::unique_ptr<webrtc::VideoDecoderFactory> decoder = std::make_unique<MfVideoDecoderFactory>(hardwareDecode, MfVideoDecoderFactory::DeviceFactory{}, diagnostics);
+            MfVideoDecoderFactory::DeviceFactory device;
+            if (viewer && hardwareDecode) device = MfVideoDecoderFactory::PrepareViewerDevice();
+            std::unique_ptr<webrtc::VideoDecoderFactory> decoder = std::make_unique<MfVideoDecoderFactory>(hardwareDecode, std::move(device), diagnostics);
             if (encoderDecorator) encoder = encoderDecorator(std::move(encoder));
             if (decoderDecorator) decoder = decoderDecorator(std::move(decoder));
             return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints, audioDiagnostics),

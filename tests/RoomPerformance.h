@@ -125,9 +125,11 @@ inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QS
                     [echo=config.echoReference](const PcmBlock& block){echo->Push(RoomEchoReference::Source::Watched,block);});
                 endpoints.playout=[control=options.playback]{return std::make_unique<ControlledPcmPlayout>(control);};
             }
-            options.engine=[gpu,endpoints,packets]{
+            options.engine=[gpu,endpoints,packets,viewer=!identity.host]{
+                MfVideoDecoderFactory::DeviceFactory device;
+                if(viewer)device=MfVideoDecoderFactory::PrepareViewerDevice();
                 return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints,std::make_shared<PcmAudioDiagnostics>()),
-                    std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true),packets);
+                    std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true,std::move(device)),packets);
             };
             if(identity.host){
                 Check(bool(gpu));

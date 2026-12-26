@@ -7,6 +7,7 @@
 #include "../../frontend/shared/LatestRoomVideoFrame.h"
 
 #include <iostream>
+#include <future>
 #include <stdexcept>
 #include <thread>
 #include <deque>
@@ -57,12 +58,38 @@ public:
     std::thread::id caller = std::this_thread::get_id();
 };
 
+void PreparedDevice() {
+    using Factory = screenshare::media::MfVideoDecoderFactory;
+    using Device = std::shared_ptr<screenshare::media::D3dVideoDevice>;
+    std::promise<std::thread::id> started;
+    auto worker = started.get_future();
+    std::atomic<int> calls{0};
+    auto first = Factory::PrepareViewerDevice([&]() -> Device {
+        if (++calls == 1) started.set_value(std::this_thread::get_id());
+        return {};
+    });
+    auto next = first;
+    Require(worker.wait_for(std::chrono::seconds(2)) == std::future_status::ready &&
+        worker.get() != std::this_thread::get_id(), "Device preparation waited for decoder configuration");
+    first();
+    Require(calls == 1, "First decoder repeated device creation");
+    next();
+    Require(calls == 2, "Reconfigured decoder reused a consumed device");
+    {
+        // Leave before any decoder claims the device.
+        auto unused = Factory::PrepareViewerDevice([&]() -> Device { ++calls; return {}; });
+    }
+    Require(calls == 3, "Device preparation outlived the viewer");
+}
+
 void Run(bool gpu, bool unavailable = false) {
     std::shared_ptr<screenshare::media::D3dVideoDevice> device;
-    screenshare::media::MfVideoDecoderFactory factory(gpu, [&] {
+    using Factory = screenshare::media::MfVideoDecoderFactory;
+    Factory::DeviceFactory create = [&] {
         if (unavailable) throw std::runtime_error("Injected unavailable decoder device");
         return device = std::make_shared<screenshare::media::D3dVideoDevice>();
-    });
+    };
+    Factory factory(gpu, gpu ? Factory::PrepareViewerDevice(create) : create);
     auto environment = webrtc::CreateEnvironment();
     Require(!factory.Create(environment, webrtc::SdpVideoFormat("VP9")), "Factory accepted unsupported codec");
     const auto format = factory.GetSupportedFormats().front();
@@ -365,6 +392,6 @@ void RepeatedRecovery() {
     std::cout << "Five isolated decoder outages recovered; unstable output retains the three-restart limit, keyframe gate and backoff.\n";
 }
 int main(int argc, char** argv) {
-    try { OutputStorageReuse(); RepeatedRecovery(); ResizeWithoutReconfigure(); Run(false); Run(true, true); if (argc > 1 && std::string(argv[1]) == "--gpu") { ResizeWithoutReconfigure(true); Run(true); Recovery(); } return 0; }
+    try { PreparedDevice(); OutputStorageReuse(); RepeatedRecovery(); ResizeWithoutReconfigure(); Run(false); Run(true, true); if (argc > 1 && std::string(argv[1]) == "--gpu") { ResizeWithoutReconfigure(true); Run(true); Recovery(); } return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
