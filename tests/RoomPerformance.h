@@ -168,6 +168,7 @@ inline void SelectQuality(RoomApplication& app,QualityLimit quality) {
 }
 } // namespace room_performance
 #include "RoomMixedQuality.h"
+#include "RoomQualityChurn.h"
 #ifdef SCREENSHARE_ROOM_NETWORK_TEST
 #include "RoomViewerNetwork.h"
 #endif
@@ -340,15 +341,29 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
             if(auto* p=dynamic_cast<RoomSessionWindow*>(w);p && p->session().status().host==host)return p;
         return nullptr;
     };
-    if(peer){
+    auto join=[&]{
         Wait([&]{return !app.browser()->directory().status().rooms.empty();});
         app.browser()->OpenJoin(app.browser()->directory().status().rooms.front().id);
         button("joinV2Room")->click();
-    }else{
+    };
+    if(peer)join();
+    else{
         Wait([&]{return button("createV2Room")->text()=="Create room";});
         button("createV2Room")->click();
     }
     Wait([&]{return button("shareRoomScreen") && button("shareRoomScreen")->isEnabled();});
+    if(qEnvironmentVariableIntValue("SCREENSHARE_BENCH_CHURN")==1){
+        Check(height==2160 && !network);
+        auto leave=[&]{
+            button("leaveSharedRoom")->click();
+            Wait([&]{return !app.browser()->inRoom();});
+        };
+        if(peer)return ChurnViewer(app,panel,slot,join,leave);
+        StartPublisher(button,panel);
+        auto result=ChurnPublisher(origin,profiles,panel,gpu);
+        leave();
+        return result;
+    }
 #ifdef SCREENSHARE_ROOM_NETWORK_TEST
     if(network){
         Check(height==2160 && !qEnvironmentVariableIsSet("SCREENSHARE_BENCH_ENCODER_CONTENTION"));

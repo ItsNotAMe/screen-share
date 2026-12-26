@@ -144,6 +144,24 @@ logical processor and disables temporary wake boosts on that worker. The
 publisher CPU result then includes the artificial load. Leave both flags
 unset for the regular pattern.
 
+### Resolution changes and returning viewers
+
+For a transition test, replace `SCREENSHARE_BENCH_MIXED=1` with
+`SCREENSHARE_BENCH_CHURN=1` in the same 2160p setup. This runs nine stages.
+One viewer stays at 4K while the other three switch resolutions, leave with
+a pending change and rejoin from the same running clients. The host checks
+each viewer by ID against the expected resolution and independent bitrate
+ceiling, including after the room drops to one viewer and returns to four.
+The last step checks that all viewers can leave while the share stays up.
+
+Each viewer reports `readyMs` from the stage start in that client until
+video at the requested size arrives. This includes rejoining when applicable.
+Stage 1 includes a deliberate 120 ms interval between two selections.
+The uninterrupted viewer also reports UI frame delivery rate and longest
+gap including transitions. The test requires that viewer to stay at 2160p,
+average over 45 FPS and have no gap of 500 ms or more. It also requires
+hardware encoding to stay active without software fallback.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling
