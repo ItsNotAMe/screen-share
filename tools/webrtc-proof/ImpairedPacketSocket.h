@@ -17,7 +17,7 @@ struct LinkControl {
     Settings settings;
     const uint64_t seed;
     std::atomic<uint64_t> received{0}, delivered{0}, deliveredBytes{0}, lost{0}, overflow{0}, duplicated{0}, reordered{0};
-    std::atomic<uint64_t> queued{0}, bytes{0}, peakQueued{0}, peakBytes{0}, liveSockets{0}, socketSerial{0};
+    std::atomic<uint64_t> queued{0}, bytes{0}, peakQueued{0}, peakBytes{0}, liveSockets{0}, peakSockets{0}, socketSerial{0};
     std::atomic<uint64_t> maximumSchedulingDelayUs{0};
     std::atomic<uint64_t> maximumResidenceUs{0};
     std::atomic<bool> invalid{false};
@@ -91,7 +91,7 @@ class ImpairedPacketSocket final : public webrtc::AsyncPacketSocket {
 public:
     ImpairedPacketSocket(std::unique_ptr<webrtc::AsyncPacketSocket> socket, std::shared_ptr<LinkControl> control)
         : socket_(std::move(socket)), control_(std::move(control)), network_(control_->Read().network, control_->seed + control_->socketSerial++) {
-        ++control_->liveSockets;
+        LinkControl::Peak(control_->peakSockets, ++control_->liveSockets);
         socket_->RegisterReceivedPacketCallback([this](auto*, const auto& packet) {
             if (closed_) return;
             Configure(); ++control_->received; const auto sequence = ++sequence_;
@@ -125,11 +125,13 @@ public:
 
 class ImpairedPacketFactory final : public webrtc::BasicPacketSocketFactory {
     std::shared_ptr<LinkControl> control_;
+    // An ICE restart can gather a second set before the old sockets retire.
+    const unsigned socketLimit_;
 public:
-    ImpairedPacketFactory(webrtc::SocketFactory* sockets, std::shared_ptr<LinkControl> control)
-        : BasicPacketSocketFactory(sockets), control_(std::move(control)) {}
+    ImpairedPacketFactory(webrtc::SocketFactory* sockets, std::shared_ptr<LinkControl> control, bool overlapRestart = false)
+        : BasicPacketSocketFactory(sockets), control_(std::move(control)), socketLimit_(overlapRestart ? 16 : 8) {}
     std::unique_ptr<webrtc::AsyncPacketSocket> CreateUdpSocket(const webrtc::Environment& env, const webrtc::SocketAddress& address, uint16_t low, uint16_t high) override {
-        if (control_->liveSockets >= 8) { control_->invalid = true; return {}; }
+        if (control_->liveSockets >= socketLimit_) { control_->invalid = true; return {}; }
         auto socket = BasicPacketSocketFactory::CreateUdpSocket(env, address, low, high);
         return socket ? std::make_unique<ImpairedPacketSocket>(std::move(socket), control_) : nullptr;
     }

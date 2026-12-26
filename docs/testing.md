@@ -386,6 +386,30 @@ viewer continues receiving frames through the connection timeout/removal, and
 both endpoints retain the timeout evidence after cleanup. It does not establish
 real-WAN FPS or Windows 7 compatibility.
 
+The optional four-viewer network benchmark runs the actual room UI in five
+processes on a private Windows desktop. Configure the Release build with
+`-DSCREENSHARE_WEBRTC_TEST_SOURCE_DIR=<pinned WebRTC src checkout>` and
+build `RoomUiTests`. In a fresh PowerShell session run
+
+```powershell
+$env:SCREENSHARE_VISIBLE_TESTS = "0"
+$env:QT_QPA_PLATFORM = "windows"
+$env:SCREENSHARE_BENCH_HEIGHT = "2160"
+$env:SCREENSHARE_BENCH_NETWORK = "1"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/viewer-network media room-performance
+```
+
+Only the 1080p viewer's inbound UDP sockets use the simulated link. It
+limits bandwidth, adds jitter and packet loss, restores the link, drops
+all packets for 13 seconds and then restores delivery. The fixture allows
+two overlapping sets of sockets during ICE restart. Signaling stays online.
+The three unshaped clients must keep their selected size, video budget and
+connection with at least 45 UI frames per second averaged over each phase
+and no half-second freeze. The workload uses synthetic audio and moving
+4K textures with hardware codecs. Results include per-second frame counts
+and frame gaps across phase boundaries. This does not emulate a bottleneck
+on the publisher's shared uplink.
+
 `room-peer-departure` exercises the host's real networking thread and signaling
 coordinator after a viewer becomes reconnecting or leaves. Queued sends to that
 viewer are discarded while another viewer's signaling continues without a room

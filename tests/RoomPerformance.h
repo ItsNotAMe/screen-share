@@ -106,9 +106,9 @@ public:
     void Rebuild() override {Start();}
 };
 
-inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QSize size) {
-    return [gpu,size](WindowsRoomRuntimeOptions config)->RoomRuntimeFactory {
-        return [gpu,config,size](auto identity,auto send){
+inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QSize size, MediaEngine::PacketFactory packets) {
+    return [gpu,size,packets](WindowsRoomRuntimeOptions config)->RoomRuntimeFactory {
+        return [gpu,config,size,packets](auto identity,auto send){
             NativeRoomRuntimeOptions options;
             options.preferences.resolution=ResolutionMode::Fixed;
             options.preferences.width=size.width();
@@ -125,9 +125,9 @@ inline QtRoomSession::Factory Runtime(std::shared_ptr<MfHardwareSession> gpu, QS
                     [echo=config.echoReference](const PcmBlock& block){echo->Push(RoomEchoReference::Source::Watched,block);});
                 endpoints.playout=[control=options.playback]{return std::make_unique<ControlledPcmPlayout>(control);};
             }
-            options.engine=[gpu,endpoints]{
+            options.engine=[gpu,endpoints,packets]{
                 return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints,std::make_shared<PcmAudioDiagnostics>()),
-                    std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true));
+                    std::make_unique<MfVideoEncoderFactory>(gpu),std::make_unique<MfVideoDecoderFactory>(true),packets);
             };
             options.capture=[gpu,size]{return std::make_unique<Pattern>(gpu->device,size);};
             options.deliver=[](auto& source,const CaptureSample& sample){
@@ -168,7 +168,17 @@ inline void SelectQuality(RoomApplication& app,QualityLimit quality) {
 }
 } // namespace room_performance
 #include "RoomMixedQuality.h"
+#ifdef SCREENSHARE_ROOM_NETWORK_TEST
+#include "RoomViewerNetwork.h"
+#endif
 namespace room_performance {
+inline void StartPublisher(const auto& button,const auto& panel){
+    button("shareRoomScreen")->click();
+    auto* confirm=button("confirmSourceSelection");
+    Check(confirm && confirm->isEnabled());
+    confirm->click();
+    Wait([&]{return panel(true) && panel(true)->session().status().phase==RoomPhase::Active;});
+}
 // Each participant runs in a separate process. Markers synchronize
 // quality changes without requiring a fixed connection startup time.
 inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryDir& profiles,
@@ -184,11 +194,7 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
     QJsonArray samples;
     QProcess other;
     if(!peer){
-        button("shareRoomScreen")->click();
-        auto* confirm=button("confirmSourceSelection");
-        Check(confirm && confirm->isEnabled());
-        confirm->click();
-        Wait([&]{return panel(true) && panel(true)->session().status().phase==RoomPhase::Active;});
+        StartPublisher(button,panel);
         if(!mixed)StartViewer(other,origin,profiles.path());
     }else{
         Wait([&]{return panel(false) && panel(false)->session().frameStatistics().received>=10;});
@@ -308,7 +314,16 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
         ? std::make_shared<ContendedSession>(device) : std::make_shared<MfHardwareSession>(device);
     Check(!height || height==1080 || height==1440 || height==2160);
     const QSize size=height ? QSize(height*16/9,height) : QSize(1920,1080);
-    RoomApplication app(origin,Runtime(gpu,size),true,path,false);
+    MediaEngine::PacketFactory packets;
+    const bool network=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_NETWORK")==1;
+#ifdef SCREENSHARE_ROOM_NETWORK_TEST
+    auto link=std::make_shared<proof::LinkControl>(1729);
+    if(network && peer && slot==networkSlot)
+        packets=[link](auto* sockets){return std::make_unique<proof::ImpairedPacketFactory>(sockets,link,true);};
+#else
+    if(network)throw std::runtime_error("Set SCREENSHARE_WEBRTC_TEST_SOURCE_DIR to build the viewer network test");
+#endif
+    RoomApplication app(origin,Runtime(gpu,size,packets),true,path,false);
     app.show();
     auto& shell=app.window();
     auto button=[&](const char* name){return shell.findChild<QPushButton*>(name);};
@@ -326,6 +341,20 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
         button("createV2Room")->click();
     }
     Wait([&]{return button("shareRoomScreen") && button("shareRoomScreen")->isEnabled();});
+#ifdef SCREENSHARE_ROOM_NETWORK_TEST
+    if(network){
+        Check(height==2160 && !qEnvironmentVariableIsSet("SCREENSHARE_BENCH_ENCODER_CONTENTION"));
+        QJsonObject result;
+        if(peer)result=NetworkViewer(app,panel,slot,link);
+        else{
+            StartPublisher(button,panel);
+            result=NetworkPublisher(origin,profiles,panel,gpu);
+        }
+        button("leaveSharedRoom")->click();
+        Wait([&]{return !app.browser()->inRoom();});
+        return result;
+    }
+#endif
     if(height) return MeasureQuality(origin,peer,profiles,app,gpu,size,button,panel);
     auto* bar=dynamic_cast<RoomVoiceBar*>(shell.findChild<QWidget*>("roomVoice"));
     Check(bar);
