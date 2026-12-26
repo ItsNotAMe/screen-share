@@ -431,6 +431,44 @@ additional publisher pinning and stack sampling, one run timed out at
 startup and one failed the viewer's stage-end check. The original
 15-second deadline and 500 ms continuity threshold are unchanged.
 
+### First peer startup under CPU contention
+
+On four logical processors with four competitors, the publisher worker
+paused for 3,719 ms before adding the first peer. Stack samples during
+that pause showed the WebRTC voice engine waiting for the Windows startup
+callback of `rtc-low-prio`. The pinned SDK creates this queue for optional
+echo cancellation diagnostics even in a screen session. The queue now
+accepts work without blocking peer setup. Its first task sets the original
+below-normal Windows priority before any SDK work. Voice-only sessions
+keep their existing factory.
+
+All three instrumented baseline runs cleared startup. To isolate the wait,
+a local diagnostic build delayed the host queue's startup callback by
+13 seconds on four logical processors without competing test threads.
+On the new path the same delay ran before the first queue operation.
+Times below are the slowest of four viewers, measured from process launch.
+
+| Host diagnostic queue | Ten frames | Selected resolution | 15-second startup check |
+| --- | ---: | ---: | --- |
+| Synchronous | 14.86 s | Only two confirmed | Timed out |
+| Asynchronous, run 1 | 2.36 s | 2.69 s | Passed |
+| Asynchronous, run 2 | 2.30 s | 2.63 s | Passed |
+
+Both asynchronous runs completed all nine stages. The test delay exceeded
+the observed wait to isolate a startup failure. Earlier timeouts lacked
+stack samples, so this cannot explain all of them.
+
+Without injected delays or tracing, two normal runs passed at 59.2 and
+58.4 FPS. The last viewer reached its requested resolution by 2.46 s.
+With four competitors on four logical processors, all viewers reached
+their selected sizes within the deadline in all three runs. Only two
+runs passed host confirmation. In the third, all viewers had displayed a
+matching frame by 10.83 s, but the host still had a 2160p receiver report
+for the 720p stream at 15 s. One run passed all nine stages at 57.0 FPS.
+The other cleared startup but failed continuity with a 1,256 ms gap in
+stage 8. A baseline run also failed there with a 1,361 ms gap. These
+results do not establish a higher overall pass rate under saturation.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

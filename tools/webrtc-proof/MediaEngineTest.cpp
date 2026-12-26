@@ -5,7 +5,7 @@
 #include "media/webrtc/MediaPeer.h"
 #include "media/SignalingExecutor.h"
 #ifdef _WIN32
-#include "media/webrtc/EncoderTaskQueueFactory.h"
+#include "media/webrtc/ScreenTaskQueueFactory.h"
 #include "modules/audio_device/include/audio_device_default.h"
 #include <Windows.h>
 #include <future>
@@ -14,8 +14,8 @@ using namespace screenshare::media;
 using namespace proofmedia;
 #ifdef _WIN32
 namespace {
-void CheckEncoderQueues() {
-    EncoderTaskQueueFactory queues;
+void CheckScreenQueues() {
+    ScreenTaskQueueFactory queues;
     using Priority = webrtc::TaskQueueFactory::Priority;
     auto check = [&](const char* name, Priority priority, bool asynchronousStart) {
         std::promise<bool> result;
@@ -27,15 +27,20 @@ void CheckEncoderQueues() {
         queue->PostTask([&, expected = queue.get()] {
             // The nonblocking implementation uses Thread::Start. The native
             // Windows factory runs tasks on a PlatformThread instead.
-            result.set_value(first && expected->IsCurrent() &&
+            const bool priorityOk = priority != Priority::kLow ||
+                GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_BELOW_NORMAL;
+            result.set_value(first && priorityOk && expected->IsCurrent() &&
                 (webrtc::Thread::Current() == expected) == asynchronousStart);
         });
         Require(done.wait_for(std::chrono::seconds(5)) == std::future_status::ready && done.get(),
-            "Unexpected encoder queue startup path or task order");
+            "Unexpected screen queue startup, priority or task order");
     };
     check("AudioEncoderQueue", Priority::kNormal, true);
     check("VideoEncoderQueue", Priority::kNormal, true);
     check("VideoEncoderQueue", Priority::kVideo, false);
+    check("rtc-low-prio", Priority::kLow, true);
+    check("rtc-low-prio", Priority::kNormal, false);
+    check("UnrelatedQueue", Priority::kLow, false);
     check("UnrelatedQueue", Priority::kNormal, false);
 }
 
@@ -88,7 +93,7 @@ int main() {
                 catch (const std::invalid_argument&) { rejected = true; }
                 Require(rejected, "Missing engine dependencies accepted");
 #ifdef _WIN32
-                CheckEncoderQueues();
+                CheckScreenQueues();
                 CheckPublisherScheduling(THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_ABOVE_NORMAL);
                 CheckPublisherScheduling(THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_BELOW_NORMAL);
 #endif
