@@ -365,6 +365,37 @@ with 151 and 336 ms gaps in those stages. Two runs timed out at startup
 and two missed the 15-second resolution deadline during a rejoin.
 The timed-out runs did not report complete continuity measurements.
 
+### Resolution recovery under CPU contention
+
+The pinned WebRTC version uses the publisher's worker for packet pacing
+and congestion feedback across all viewers. Delayed work can depress the
+estimated send rate enough to trigger the existing 720p limit. On Windows,
+attaching host media now raises this private worker from normal to above
+normal if it had the default priority. The bandwidth limits, congestion
+response and 15-second stage deadline are unchanged.
+
+To isolate pacing, a diagnostic build ran the textured 4K switching test
+with all 16 logical processors available. It bound only the publisher's
+WebRTC worker and two normal-priority competitors to one processor using
+the test harness's WorkerContention helper. Temporary wake boosts were
+disabled on that worker. Neither affinity nor wake boosts change in the app.
+
+Both baseline runs missed the stage 1 deadline with all four streams at
+720p. With the publisher change, both runs reached the requested sizes
+in all nine stages. One passed at 58.9 FPS with a 185 ms maximum gap.
+The other failed the separate continuity check at 54.9 FPS with a 2,454 ms
+gap when three viewers rejoined. Its worker also had a 2,465 ms delay.
+Resolution recovery alone does not guarantee uninterrupted video.
+
+Without diagnostic instrumentation, the normal run passed at 58.6 FPS.
+The slowest viewer displayed its selected resolution in 1.30 seconds,
+including any rejoin. With four logical processors and four competing
+threads, two of three runs passed at 57.4 and 57.2 FPS. Their slowest
+viewer times were 2.90 and 4.12 seconds, with maximum continuous-viewer
+gaps of 260 and 270 ms. The third run failed the viewer's stage-end check
+(same panel, expected size and continued frame delivery). None reported
+a resolution timeout.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

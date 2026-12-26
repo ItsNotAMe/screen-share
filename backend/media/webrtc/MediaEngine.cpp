@@ -9,6 +9,9 @@
 #include "api/environment/environment_factory.h"
 #include "api/rtc_event_log/rtc_event_log_factory.h"
 #include <stdexcept>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 namespace screenshare::media {
 MediaEngine::MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
@@ -107,6 +110,15 @@ webrtc::scoped_refptr<webrtc::RtpSenderInterface> MediaEngine::AttachHostMedia(
         if (!peer.RemoveTrackOrError(result).ok()) peer.Close();
         throw std::runtime_error(audioSender.error().message());
     }
+#ifdef _WIN32
+    // This worker paces packets and processes congestion feedback for every
+    // viewer. Long scheduling gaps can look like a slow uplink to WebRTC.
+    worker_->PostTask([] {
+        const auto thread = GetCurrentThread();
+        if (GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL)
+            SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+    });
+#endif
     return result;
 }
 std::array<webrtc::scoped_refptr<webrtc::DataChannelInterface>, 3>

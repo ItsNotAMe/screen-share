@@ -4,8 +4,43 @@
 #include "rtc_base/experiments/rate_control_settings.h"
 #include "media/webrtc/MediaPeer.h"
 #include "media/SignalingExecutor.h"
+#ifdef _WIN32
+#include "modules/audio_device/include/audio_device_default.h"
+#include <Windows.h>
+#endif
 using namespace screenshare::media;
 using namespace proofmedia;
+#ifdef _WIN32
+namespace {
+// WebRTC initializes the audio device on the engine's private worker.
+class WorkerProbe : public webrtc::webrtc_impl::AudioDeviceModuleDefault<webrtc::AudioDeviceModule> {
+public:
+    int32_t Init() override {
+        worker = webrtc::Thread::Current();
+        return 0;
+    }
+    webrtc::Thread* worker = nullptr;
+};
+
+void CheckPublisherScheduling(int initialPriority, int expectedPriority) {
+    auto device = webrtc::make_ref_counted<WorkerProbe>();
+    MediaEngine engine(device, std::make_unique<MfVideoEncoderFactory>(), std::make_unique<MfVideoDecoderFactory>());
+    Peer peer;
+    peer.connection = engine.CreatePeer(peer);
+    auto* worker = device->worker;
+    Require(worker && worker != webrtc::Thread::Current(), "Missing private worker");
+    auto priority = [] { return GetThreadPriority(GetCurrentThread()); };
+    const int signalingPriority = priority();
+    Require(worker->BlockingCall(priority) == THREAD_PRIORITY_NORMAL, "Receive-only worker priority changed");
+    if (initialPriority != THREAD_PRIORITY_NORMAL)
+        Require(worker->BlockingCall([&] { return SetThreadPriority(GetCurrentThread(), initialPriority); }),
+                "Failed to set custom worker priority");
+    engine.AttachHostMedia(*peer.connection, webrtc::make_ref_counted<SyntheticVideo>(), engine.CreateAudioTrack());
+    Require(worker->BlockingCall(priority) == expectedPriority, "Incorrect publisher worker priority");
+    Require(priority() == signalingPriority, "Publisher changed signaling priority");
+}
+}
+#endif
 int main() {
     webrtc::WinsockInitializer winsock;
     if (winsock.error() || !webrtc::InitializeSSL()) return 1;
@@ -25,6 +60,10 @@ int main() {
                 try { MediaEngine invalid(nullptr, nullptr, nullptr); }
                 catch (const std::invalid_argument&) { rejected = true; }
                 Require(rejected, "Missing engine dependencies accepted");
+#ifdef _WIN32
+                CheckPublisherScheduling(THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_ABOVE_NORMAL);
+                CheckPublisherScheduling(THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_BELOW_NORMAL);
+#endif
                 for (bool throws : {false, true}) {
                     auto evidence = std::make_shared<proof::AudioEvidence>();
                     MediaEngine engine(CreatePcmAudioDeviceModule(proof::SyntheticAudio(evidence),
