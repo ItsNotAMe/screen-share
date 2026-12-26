@@ -140,6 +140,9 @@ void Run() {
     Require(encoder->Encode(frame, nullptr) == 0, "Hardware input rejected");
     sink.Wait(1);
     Require(events->hardwareFrames == 1 && device->readbackCount() == 1, "Hardware used CPU fallback");
+    const auto firstPolls = events->polls.load();
+    for (const double fps : {52.0, 57.0, 60.0}) encoder->SetRates({startup, fps});
+    Require(events->polls == firstPolls, "Cadence jitter after the first IDR reopened hardware");
     webrtc::VideoBitrateAllocation zero;
     encoder->SetRates({zero, 0});
     Require(encoder->Encode(frame, nullptr) == 0, "Suspended hardware input failed");

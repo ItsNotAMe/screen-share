@@ -124,11 +124,14 @@ public:
                 // setting. Restarting MF on 54/55 FPS jitter discards rate-control
                 // history and emits unnecessary IDRs. Real cadence changes still
                 // reconfigure; capture/WebRTC continue to enforce the user cap.
-                // Before the first hardware output, input FPS can reflect the
-                // time spent opening the encoder. Reopening it on that estimate
-                // stalls the first keyframe again. Still apply the bitrate below.
-                const bool starting = hardwareActive_ && !producedFrame_;
-                const int fps = !starting && std::abs(requestedFps - config_.fps) >= std::max(3, config_.fps / 10)
+                // Opening hardware distorts the first cadence estimates even
+                // after the initial IDR. Ignore modest jitter for half a
+                // second's worth of output. Accept large changes (60 to 30)
+                // after the first frame and always apply bitrate changes.
+                const int delta = std::abs(requestedFps - config_.fps);
+                const bool starting = hardwareActive_ && (startupFrames_ == 0 ||
+                    (startupFrames_ * 2 < config_.fps && delta * 4 < config_.fps));
+                const int fps = !starting && delta >= std::max(3, config_.fps / 10)
                     ? requestedFps : config_.fps;
                 const bool restart = !encoder_->isRunning() || fps != config_.fps;
                 config_.fps = fps;
@@ -196,7 +199,7 @@ private:
         keyframe_ = true;
     }
     void StartTransform() {
-        producedFrame_ = false;
+        startupFrames_ = 0;
         uint64_t generation;
         { std::lock_guard lock(mutex_); generation = generation_; }
         SetHardwareActive(false);
@@ -393,7 +396,7 @@ private:
                 webrtc::CodecSpecificInfo info{};
                 info.codecType = webrtc::kVideoCodecH264;
                 info.codecSpecific.H264.packetization_mode = webrtc::H264PacketizationMode::NonInterleaved;
-                producedFrame_ = true;
+                if (startupFrames_ < config_.fps) ++startupFrames_;
                 if (callback_) callback_->OnEncodedImage(image, &info);
             } catch (const UnreadableEncoderInput&) {
                 bool current;
@@ -443,7 +446,7 @@ private:
     std::shared_ptr<DiagnosticHistory> diagnostics_;
     std::atomic<bool> hardwareActive_{false};
     bool raisedPriority_ = false;
-    bool producedFrame_ = false;
+    int startupFrames_ = 0;
     int64_t hardwareSampleId_ = 0;
     const int level_;
     int maximumFps_ = kMaxEncodedFps;
