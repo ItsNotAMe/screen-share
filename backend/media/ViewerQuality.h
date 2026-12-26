@@ -69,6 +69,7 @@ public:
     void RestartIce(const std::string& connection) {
         connection_ = connection;
         sequence_ = 0;
+        queued_.reset();
         pending_ = false;
         next_ = {};
     }
@@ -87,11 +88,12 @@ public:
             if (sequence != sequence_ || limit != limit_) return false;
             pending_ = false;
         } else {
-            if (sequence < sequence_ || (sequence == sequence_ && limit != limit_) || now < earliest_) return false;
-            // Bound expensive encoder size changes, even for a broken client.
-            if (limit != limit_) earliest_ = now + std::chrono::milliseconds(500);
-            limit_ = limit;
+            if (sequence < sequence_ || (sequence == sequence_ && limit != queued_.value_or(limit_))) return false;
+            // Keep only the newest request during the encoder cooldown. Advance
+            // the sequence now so a reordered packet cannot replace it.
             sequence_ = sequence;
+            queued_ = limit;
+            ApplyQueued(now);
             pending_ = true;
         }
         supported_ = true;
@@ -99,6 +101,10 @@ public:
     }
     std::vector<uint8_t> Poll(QualityLimit requested, Clock::time_point now) {
         if (connection_.empty() || connection_.size() > 128) return {};
+        if (queued_) {
+            ApplyQueued(now);
+            if (queued_) return {}; // Never echo the new sequence with the previous limit.
+        }
         if (!host_ && (!sequence_ || requested != limit_)) {
             ++sequence_;
             limit_ = requested;
@@ -115,6 +121,13 @@ public:
         return bytes;
     }
 private:
+    void ApplyQueued(Clock::time_point now) {
+        if (now < earliest_) return;
+        if (*queued_ != limit_) earliest_ = now + std::chrono::milliseconds(500);
+        limit_ = *queued_;
+        queued_.reset();
+    }
+    std::optional<QualityLimit> queued_;
     bool host_, pending_ = false, supported_ = false;
     std::string connection_;
     QualityLimit limit_ = QualityLimit::Auto;

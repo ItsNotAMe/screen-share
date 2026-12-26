@@ -104,9 +104,14 @@ void CheckViewerQuality() {
             host.Receive(cap, now+1s) && !host.Receive(automatic, now+2s), "Invalid or reordered quality request accepted");
     auto delayed = host.Poll({}, now+1s);
     auto newest = viewer.Poll(QualityLimit::P480, now+1100ms);
-    Require(!host.Receive(newest, now+1100ms) && !viewer.Receive(delayed, now+1100ms) &&
-            host.Receive(viewer.Poll(QualityLimit::P480, now+2s), now+2s) &&
-            host.limit() == QualityLimit::P480, "Lost quality change did not converge");
+    Require(host.Receive(newest, now+1100ms) && !viewer.Receive(delayed, now+1100ms) &&
+            host.limit()==QualityLimit::P720 && host.Poll({},now+1499ms).empty(),
+            "A rapid quality change was dropped or acknowledged before it could be applied");
+    const auto applied=host.Poll({},now+1500ms);
+    Require(host.limit()==QualityLimit::P480 && viewer.Receive(applied,now+1500ms) &&
+            viewer.Poll(QualityLimit::P480,now+2s).empty(), "Rapid change required a retry");
+    // A lost acknowledgement must still be recoverable with the same sequence.
+    Require(host.Receive(newest,now+2s) && host.Poll({},now+2s)==applied, "Quality retry was not echoed");
     host.RestartIce("peer-a-restart");
     viewer.RestartIce("peer-a-restart");
     Require(host.limit()==QualityLimit::P480 && host.supported() && viewer.supported() &&
@@ -121,6 +126,19 @@ void CheckViewerQuality() {
             host.Receive(viewer.Poll(QualityLimit::Auto,now+4s),now+4s) &&
             host.limit()==QualityLimit::Auto, "A fresh viewer choice could not lift a retained cap");
     Require(host.Receive(viewer.Poll(QualityLimit::P720,now+5s),now+5s),"New manual cap rejected");
+    auto middle=viewer.Poll(QualityLimit::P1080,now+5100ms);
+    auto latest=viewer.Poll(QualityLimit::P1440,now+5200ms);
+    auto conflicting=latest;
+    conflicting[4]=uint8_t(QualityLimit::P480);
+    Require(host.Receive(middle,now+5100ms) && host.Receive(latest,now+5200ms) &&
+            !host.Receive(middle,now+5300ms) && !host.Receive(conflicting,now+5300ms) &&
+            host.limit()==QualityLimit::P720 && host.Poll({},now+5400ms).empty() &&
+            viewer.Receive(host.Poll({},now+5500ms),now+5500ms) && host.limit()==QualityLimit::P1440,
+            "A superseded or conflicting choice replaced the latest request");
+    Require(host.Receive(viewer.Poll(QualityLimit::P480,now+5600ms),now+5600ms),"Next change rejected");
+    host.RestartIce("peer-a-final");
+    Require(host.Poll({},now+6s).empty() && host.limit()==QualityLimit::P1440,
+            "Old negotiation applied an unconfirmed choice after restart");
     host.Bind("peer-b");
     Require(!host.Receive(newest, now+6s) && !host.supported() && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
 
