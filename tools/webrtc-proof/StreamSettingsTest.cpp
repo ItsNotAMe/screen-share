@@ -50,6 +50,21 @@ void CheckGamingLimit() {
     sample.targetVideoBps = 1400000;
     limit.Observe(sample, now+2s, now+2s, 60);
     Require(limit.Limit(Q::P1080)==Q::P720, "Rising target indefinitely blocked congestion relief");
+    // Returning 1080p viewer under CPU load. The first rebound did not
+    // cover the 720p budget. Three subsequent clean reports did.
+    sample.targetVideoBps = 3017500;
+    sample.availableOutgoingBps = 3875080;
+    limit.Observe(sample, now+3s, now+3s, 60);
+    sample.availableOutgoingBps = 9128000;
+    sample.targetVideoBps = 4311490;
+    limit.Observe(sample, now+4s, now+4s, 60);
+    sample.targetVideoBps = 5423150;
+    limit.Observe(sample, now+5s, now+5s, 60);
+    Require(limit.Limit(Q::P1080)==Q::P720, "Brief rebound bypassed the initial hold");
+    sample.targetVideoBps = 5550160;
+    limit.Observe(sample, now+6s, now+6s, 60);
+    Require(limit.Limit(Q::P1080)==Q::P1080, "Clean recovery remained stuck at 720p");
+    now += 6s;
     // Preserve the usual two-report response to packet loss, a bandwidth
     // limit or missing feedback. A healthy third report cancels a tentative drop.
     struct Case { VideoLimitReason reason; std::optional<double> loss; Q expected; };
@@ -74,6 +89,13 @@ void CheckGamingLimit() {
         sample.targetVideoBps = 7179170;
         limit.Observe(sample, now+2s, now+2s, 60);
         Require(limit.Limit(Q::P1080)==scenario.expected, "Startup loss handling changed");
+        sample.availableOutgoingBps = 9128000;
+        for (int i = 3; i <= 5; ++i) {
+            const auto at = now + i * 1s;
+            limit.Observe(sample, at, at, 60);
+        }
+        Require(limit.Limit(Q::P1080)==scenario.expected, "Unconfirmed recovery bypassed the initial hold");
+        now += 3s;
     }
     limit = {};
     now += 2s;
@@ -120,8 +142,14 @@ void CheckGamingLimit() {
     Require(full(), "Keyframe burst immediately retriggered scaling");
     observe(); observe(); observe();
     Require(!full(), "Sustained renewed congestion did not trigger relief");
+    sample.lossFraction = 0;
+    sample.limitingReason = VideoLimitReason::None;
+    sample.availableOutgoingBps = 9128000;
+    sample.targetVideoBps = 7185830;
+    observe(); observe(); observe();
+    Require(!full(), "Clean estimates bypassed failed-upgrade backoff");
     sample.targetVideoBps = 2300000;
-    for (int i = 0; i < 14; ++i) observe();
+    for (int i = 3; i < 14; ++i) observe();
     Require(!full(), "Retried a failed upgrade too early");
     observe(); observe(); observe();
     Require(full(), "Backoff blocked a later recovery");

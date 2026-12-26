@@ -11,7 +11,7 @@ class GamingVideoLimit {
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_{}, settleUntil_{}, lastUpgrade_{};
     int consecutive_ = 0;
-    bool reduced_ = false;
+    bool reduced_ = false, retry_ = false;
 public:
     static bool Enabled(const StreamPreferences& prefs, int allowance) {
         // Leave room to probe above the recovery threshold. A user-set
@@ -25,11 +25,22 @@ public:
         if (sampled <= last_) return;
         if (sampled - last_ > 2500ms) consecutive_ = 0;
         last_ = sampled;
-        if (sampled < settleUntil_ || now - sampled > 2s || !sample.targetVideoBps || !sample.encodedFps) {
+        if (now - sampled > 2s || !sample.targetVideoBps || !sample.encodedFps) {
             consecutive_ = 0;
             return;
         }
         const double target = *sample.targetVideoBps;
+        const bool clean = sample.lossFraction == 0 && sample.limitingReason == VideoLimitReason::None;
+        if (sampled < settleUntil_) {
+            // A cold encoder can temporarily depress the target. Count recovery
+            // during the first hold only if both estimates already cover the
+            // full 720p budget. Never shorten backoff after a failed upgrade.
+            constexpr int ceiling = QualityTierFor(QualityLimit::P720)->videoBpsAt60;
+            if (!reduced_ || retry_ || !clean || target < ceiling || sample.availableOutgoingBps.value_or(0) < ceiling) {
+                consecutive_ = 0;
+                return;
+            }
+        }
         // Require real traffic above target as well as lost cadence. A
         // static desktop, one bad second or CPU load alone is insufficient.
         const bool overloaded = target < 1500000 && *sample.encodedFps < fps * 0.7 &&
@@ -43,14 +54,13 @@ public:
         // Two low targets during startup can reflect CPU contention while
         // opening the encoder. If WebRTC reports neither a bandwidth limit
         // nor packet loss, confirm with one more sample before resizing.
-        const bool confirm = sample.lossFraction == 0 && sample.limitingReason == VideoLimitReason::None;
-        if (consecutive_ >= (reduced_ || confirm ? 3 : 2)) {
+        if (consecutive_ >= (reduced_ || clean ? 3 : 2)) {
             reduced_ = !reduced_;
             if (reduced_) {
                 // A failed upgrade costs another keyframe. Back off when
                 // the path cannot sustain a recent return to full size.
-                const bool retry = lastUpgrade_ != Clock::time_point{} && now - lastUpgrade_ < 15s;
-                settleUntil_ = now + (retry ? 15s : 6s);
+                retry_ = lastUpgrade_ != Clock::time_point{} && now - lastUpgrade_ < 15s;
+                settleUntil_ = now + (retry_ ? 15s : 6s);
             } else {
                 lastUpgrade_ = now;
                 settleUntil_ = now + 4s;
