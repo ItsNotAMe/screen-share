@@ -32,6 +32,34 @@ public:
         return true;
     }
 };
+// Test only. Place the chosen worker and two normal-priority competitors
+// on one processor. Suppress temporary wake boosts only on the tested worker.
+class WorkerContention {
+public:
+    void Bind() {
+        if(worker_!=GetCurrentThreadId()){
+            DWORD_PTR mask,system;
+            Check(GetProcessAffinityMask(GetCurrentProcess(),&mask,&system) && mask);
+            const auto cpu=DWORD_PTR(1)<<(std::bit_width(mask)-1);
+            Check(SetThreadAffinityMask(GetCurrentThread(),cpu)!=0);
+            Check(SetThreadPriorityBoost(GetCurrentThread(),TRUE));
+            while(pressure_.size()<2){
+                std::promise<bool> pinned;
+                auto ready=pinned.get_future();
+                pressure_.emplace_back([cpu,pin=std::move(pinned)](std::stop_token stop) mutable {
+                    const bool ok=SetThreadAffinityMask(GetCurrentThread(),cpu)!=0;
+                    pin.set_value(ok);
+                    while(ok && !stop.stop_requested())YieldProcessor();
+                });
+                Check(ready.get());
+            }
+            worker_=GetCurrentThreadId();
+        }
+    }
+private:
+    DWORD worker_=0;
+    std::vector<std::jthread> pressure_;
+};
 struct Texture final : CaptureResource {
     webrtc::scoped_refptr<D3dVideoFrameBuffer> buffer;
 };
@@ -39,6 +67,7 @@ class Pattern final : public ICaptureSource {
     std::vector<std::shared_ptr<Texture>> pool_;
     CaptureCadence cadence_{60};
     size_t index_=0;
+    WorkerContention pressure_;
 public:
     Pattern(const std::shared_ptr<D3dVideoDevice>& gpu, QSize size) {
         // Immutable, pre-uploaded moving pattern. Exclude scene generation
@@ -62,7 +91,10 @@ public:
             pool_.push_back(std::move(frame));
         }
     }
-    void Start() override {cadence_.Reset();}
+    void Start() override {
+        if(qEnvironmentVariableIntValue("SCREENSHARE_BENCH_CAPTURE_CONTENTION")==1)pressure_.Bind();
+        cadence_.Reset();
+    }
     std::optional<CaptureSample> Poll() override {
         const auto now=std::chrono::steady_clock::now();
         if(!cadence_.Due(now))return {};
@@ -116,14 +148,35 @@ inline double CpuSeconds() {
     auto ticks=[](FILETIME t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
     return (ticks(kernel)+ticks(user))*1e-7;
 }
-// One publisher and one viewer in separate processes. Only the publisher
-// is timed. Marker files let the viewer switch after the last complete
-// transport interval, without requiring a fixed connection startup time.
+inline void StartViewer(QProcess& other,const QUrl& origin,const QString& sync,int slot=0) {
+    auto env=QProcessEnvironment::systemEnvironment();
+    env.insert("SCREENSHARE_BENCH_SYNC",sync);
+    env.insert("SCREENSHARE_BENCH_SLOT",QString::number(slot));
+    other.setProcessEnvironment(env);
+    other.setCreateProcessArgumentsModifier([](auto* args){args->flags|=CREATE_NO_WINDOW;});
+    other.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    other.start(QCoreApplication::applicationFilePath(),{origin.toString(),"room-performance","peer"});
+    Check(other.waitForStarted());
+}
+inline void SelectQuality(RoomApplication& app,QualityLimit quality) {
+    auto* limit=app.window().findChild<QComboBox*>("viewerQuality");
+    Check(limit);
+    Wait([&]{return limit->findData(int(quality))>=0;});
+    const int index=limit->findData(int(quality));
+    limit->setCurrentIndex(index);
+    limit->activated(index);
+}
+} // namespace room_performance
+#include "RoomMixedQuality.h"
+namespace room_performance {
+// Each participant runs in a separate process. Markers synchronize
+// quality changes without requiring a fixed connection startup time.
 inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryDir& profiles,
     RoomApplication& app,const std::shared_ptr<MfHardwareSession>& gpu,QSize size,
     const auto& button,const auto& panel) {
     std::vector<QualityTier> tiers;
     const bool contention=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1;
+    const bool mixed=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_MIXED")==1;
     const int maximum=contention ? 720 : size.height();
     for(const auto& tier:kQualityTiers)if(tier.height<=maximum)tiers.push_back(tier);
     if(!qEnvironmentVariableIsSet("SCREENSHARE_REVERSE_LOAD"))std::reverse(tiers.begin(),tiers.end());
@@ -136,27 +189,23 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
         Check(confirm && confirm->isEnabled());
         confirm->click();
         Wait([&]{return panel(true) && panel(true)->session().status().phase==RoomPhase::Active;});
-        auto env=QProcessEnvironment::systemEnvironment();
-        env.insert("SCREENSHARE_BENCH_SYNC",profiles.path());
-        other.setProcessEnvironment(env);
-        other.setCreateProcessArgumentsModifier([](auto* args){args->flags|=CREATE_NO_WINDOW;});
-        other.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        other.start(QCoreApplication::applicationFilePath(),{origin.toString(),"room-performance","peer"});
-        Check(other.waitForStarted());
+        if(!mixed)StartViewer(other,origin,profiles.path());
     }else{
         Wait([&]{return panel(false) && panel(false)->session().frameStatistics().received>=10;});
+    }
+    if(mixed){
+        Check(size.height()==2160 && !contention);
+        auto result=peer ? MixedViewer(app,panel) : MixedPublisher(origin,profiles,gpu,panel);
+        button("leaveSharedRoom")->click();
+        Wait([&]{return !app.browser()->inRoom();});
+        return result;
     }
     for(const auto& tier:tiers){
         const int h=tier.height;
         const int w=(h*16/9)&~1; // The 16:9 fit rounds down to even NV12 dimensions.
         const QString marker=QString::number(h)+".done";
         if(peer){
-            auto* limit=app.window().findChild<QComboBox*>("viewerQuality");
-            Check(limit);
-            Wait([&]{return limit->findData(int(tier.limit))>=0;});
-            const int index=limit->findData(int(tier.limit));
-            limit->setCurrentIndex(index);
-            limit->activated(index);
+            SelectQuality(app,tier.limit);
             const auto file=QDir(qEnvironmentVariable("SCREENSHARE_BENCH_SYNC")).filePath(marker);
             QElapsedTimer timeout;timeout.start();
             while(!QFileInfo::exists(file)){
@@ -234,37 +283,15 @@ inline QJsonObject MeasureQuality(const QUrl& origin,bool peer,const QTemporaryD
     return {{"encoderContention",contention},{"sourceHeight",size.height()},{"logicalProcessors",int(cpus)},
             {"textured",qEnvironmentVariableIsSet("SCREENSHARE_BENCH_TEXTURE")},{"samples",samples}};
 }
-// Opt-in contention test only. Keep both competing threads on a single
-// logical processor with the encoder. Disable temporary priority boosts on
-// that worker so an incidental Windows wake boost cannot mask starvation.
 class ContendedSession final : public MfHardwareSession {
 public:
     using MfHardwareSession::MfHardwareSession;
     std::vector<screenshare::EncodedPacket> PollOutput(screenshare::H264StreamEncoder& encoder) override {
-        // One publisher, one viewer. Only the dedicated encoder worker polls.
-        if(worker_!=GetCurrentThreadId()){
-            DWORD_PTR mask,system;
-            Check(GetProcessAffinityMask(GetCurrentProcess(),&mask,&system) && mask);
-            const auto cpu=DWORD_PTR(1)<<(std::bit_width(mask)-1);
-            Check(SetThreadAffinityMask(GetCurrentThread(),cpu)!=0);
-            Check(SetThreadPriorityBoost(GetCurrentThread(),TRUE));
-            while(pressure_.size()<2){
-                std::promise<bool> pinned;
-                auto ready=pinned.get_future();
-                pressure_.emplace_back([cpu,pin=std::move(pinned)](std::stop_token stop) mutable {
-                    const bool ok=SetThreadAffinityMask(GetCurrentThread(),cpu)!=0;
-                    pin.set_value(ok);
-                    while(ok && !stop.stop_requested())YieldProcessor();
-                });
-                Check(ready.get());
-            }
-            worker_=GetCurrentThreadId();
-        }
+        pressure_.Bind();
         return MfHardwareSession::PollOutput(encoder);
     }
 private:
-    DWORD worker_=0;
-    std::vector<std::jthread> pressure_;
+    WorkerContention pressure_;
 };
 inline QJsonObject Run(const QUrl& origin,bool peer) {
     screenshare::WindowsMediaRuntime runtime;
@@ -272,7 +299,9 @@ inline QJsonObject Run(const QUrl& origin,bool peer) {
     QTemporaryDir profiles;
     Check(profiles.isValid());
     auto path=profiles.filePath("profile.ini");
-    Check(RoomProfile(path).saveNickname(peer?"Peer":"Observer"));
+    const int slot=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_SLOT");
+    const auto nickname=slot ? QString("Peer%1").arg(slot) : QString("Peer");
+    Check(RoomProfile(path).saveNickname(peer?nickname:QString("Observer")));
     const int height=qEnvironmentVariableIntValue("SCREENSHARE_BENCH_HEIGHT");
     const auto device=std::make_shared<D3dVideoDevice>();
     auto gpu=!peer && height && qEnvironmentVariableIntValue("SCREENSHARE_BENCH_ENCODER_CONTENTION")==1

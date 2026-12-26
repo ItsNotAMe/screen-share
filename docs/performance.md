@@ -114,6 +114,36 @@ For the stress case, use the same private desktop command above with
 480p and 720p. Its process CPU time includes both competing threads.
 Omit the contention flag for normal performance comparisons.
 
+## Mixed resolutions from one 4K share
+
+The mixed benchmark runs one publisher and four viewers in separate Windows
+processes on the private desktop. Start it in a fresh PowerShell session
+after building the Release `RoomUiTests` target.
+
+```powershell
+$env:SCREENSHARE_VISIBLE_TESTS = "0"
+$env:QT_QPA_PLATFORM = "windows"
+$env:SCREENSHARE_BENCH_HEIGHT = "2160"
+$env:SCREENSHARE_BENCH_MIXED = "1"
+node signaling-worker/tests/run-native-service.mjs build/release/RoomUiTests.exe build/mixed-quality media room-performance
+```
+
+The first viewer watches at 4K. A second joins at 1080p and two more join
+at 1440p and 720p. The 4K viewer then selects 480p while the others keep
+watching. Each stage checks sender and receiver dimensions and independent
+video ceilings, settles for three seconds, then measures about eight seconds.
+The result includes the publisher's CPU time, the sum of per-connection
+WebRTC upload rates including shared audio, and each viewer's CPU time
+and decoded and UI-delivered FPS. These are steady-state measurements.
+They exclude negotiation and the transition itself.
+
+Set `SCREENSHARE_BENCH_TEXTURE=1` for the detailed moving pattern. For a
+separate scheduling stress test, set `SCREENSHARE_BENCH_CAPTURE_CONTENTION=1`.
+This pins the capture worker and two normal-priority competitors to one
+logical processor and disables temporary wake boosts on that worker. The
+publisher CPU result then includes the artificial load. Leave both flags
+unset for the regular pattern.
+
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 
 Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with
