@@ -11,6 +11,7 @@
 #include <stdexcept>
 #ifdef _WIN32
 #include <Windows.h>
+#include "media/webrtc/EncoderTaskQueueFactory.h"
 #endif
 
 namespace screenshare::media {
@@ -25,7 +26,12 @@ MediaEngine::MediaEngine(webrtc::scoped_refptr<webrtc::AudioDeviceModule> audio,
     if (!network_->Start() || !worker_->Start())
         throw std::runtime_error("Media engine threads failed");
     webrtc::PeerConnectionFactoryDependencies dependencies;
-    dependencies.env = webrtc::CreateEnvironment(std::make_unique<MediaNetworkPolicy>());
+    webrtc::EnvironmentFactory environment;
+    environment.Set(std::make_unique<MediaNetworkPolicy>());
+#ifdef _WIN32
+    if (!voice_) environment.Set(std::make_unique<EncoderTaskQueueFactory>());
+#endif
+    dependencies.env = environment.Create();
     if (eventLogFactory_) dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
     dependencies.network_thread = network_.get();
     dependencies.worker_thread = worker_.get();

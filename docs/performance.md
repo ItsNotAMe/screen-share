@@ -396,6 +396,41 @@ gaps of 260 and 270 ms. The third run failed the viewer's stage-end check
 (same panel, expected size and continued frame delivery). None reported
 a resolution timeout.
 
+### Keeping encoder queue startup off the publisher's pacing path
+
+The original 2,454 ms freeze coincided with a 2,465 ms publisher worker
+delay. Three repeats with the same processor pinning passed (152–164 ms
+maximum gaps). With four logical processors and four additional competitors,
+stack samples caught the worker waiting for new audio and video encoder
+queues. The Windows queue factory waits for a callback on each new thread
+before returning to the worker that paces every viewer.
+
+A local diagnostic build delayed that callback by 2,450 ms on the ninth
+audio send queue, during the three-viewer rejoin in stage 7. On the new
+path the same delay ran before that queue's first encoder task. Both used
+the textured 4K run with the publisher worker and two competitors pinned
+as described above. The delay and stack sampling are absent from the app.
+
+| Windows send queue startup | Stage 7 gap | Longest gap | Continuous 4K FPS |
+| --- | ---: | ---: | ---: |
+| Wait for the new thread | 2,532 ms | 2,532 ms | 53.4 |
+| Accept tasks immediately, run 1 | 64 ms | 153 ms | 58.4 |
+| Accept tasks immediately, run 2 | 67 ms | 157 ms | 58.2 |
+
+Only normal-priority audio and video encoder queues in screen sessions use
+WebRTC's asynchronous Thread startup. The media engine test checks the two
+queue names, FIFO delivery and fallback for other names and priorities.
+The comparison reproduces a mechanism for the freeze. There was no stack
+sample from the original incident to identify its exact blocking call.
+
+Without instrumentation, both normal runs passed at 58.1 and 58.8 FPS
+(126 and 64 ms rejoin gaps). With four logical processors, both passed
+at 56.1 and 54.0 FPS (123 and 276 ms rejoin gaps). Adding four competing
+threads caused two startup timeouts before the rejoin stage. With the
+additional publisher pinning and stack sampling, one run timed out at
+startup and one failed the viewer's stage-end check. The original
+15-second deadline and 500 ms continuity threshold are unchanged.
+
 ### Windows measurements
 
 The table averages two runs of each pattern after the capture scheduling

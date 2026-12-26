@@ -5,13 +5,40 @@
 #include "media/webrtc/MediaPeer.h"
 #include "media/SignalingExecutor.h"
 #ifdef _WIN32
+#include "media/webrtc/EncoderTaskQueueFactory.h"
 #include "modules/audio_device/include/audio_device_default.h"
 #include <Windows.h>
+#include <future>
 #endif
 using namespace screenshare::media;
 using namespace proofmedia;
 #ifdef _WIN32
 namespace {
+void CheckEncoderQueues() {
+    EncoderTaskQueueFactory queues;
+    using Priority = webrtc::TaskQueueFactory::Priority;
+    auto check = [&](const char* name, Priority priority, bool asynchronousStart) {
+        std::promise<bool> result;
+        auto done = result.get_future();
+        bool first = false;
+        auto queue = queues.CreateTaskQueue(name, priority);
+        // Submit immediately, before the new thread necessarily has a message loop.
+        queue->PostTask([&] { first = true; });
+        queue->PostTask([&, expected = queue.get()] {
+            // The nonblocking implementation uses Thread::Start. The native
+            // Windows factory runs tasks on a PlatformThread instead.
+            result.set_value(first && expected->IsCurrent() &&
+                (webrtc::Thread::Current() == expected) == asynchronousStart);
+        });
+        Require(done.wait_for(std::chrono::seconds(5)) == std::future_status::ready && done.get(),
+            "Unexpected encoder queue startup path or task order");
+    };
+    check("AudioEncoderQueue", Priority::kNormal, true);
+    check("VideoEncoderQueue", Priority::kNormal, true);
+    check("VideoEncoderQueue", Priority::kVideo, false);
+    check("UnrelatedQueue", Priority::kNormal, false);
+}
+
 // WebRTC initializes the audio device on the engine's private worker.
 class WorkerProbe : public webrtc::webrtc_impl::AudioDeviceModuleDefault<webrtc::AudioDeviceModule> {
 public:
@@ -61,6 +88,7 @@ int main() {
                 catch (const std::invalid_argument&) { rejected = true; }
                 Require(rejected, "Missing engine dependencies accepted");
 #ifdef _WIN32
+                CheckEncoderQueues();
                 CheckPublisherScheduling(THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_ABOVE_NORMAL);
                 CheckPublisherScheduling(THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_BELOW_NORMAL);
 #endif
