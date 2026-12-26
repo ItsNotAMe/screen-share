@@ -422,11 +422,18 @@ remain connected, continue receiving frames in each phase without a
 1.5-second gap, stay within the chosen resolution and return to that
 resolution by the end. No operating system network settings change.
 
-Follow-up for the single-viewer interruption scenario on Windows. Two
-runs exited with 0xc0000005 after the publisher wrote its finished marker
-and before it saved the combined report. An instrumented run timed out.
-Three subsequent diagnostic runs and two normal Release reruns passed.
-The fault site is unknown. Preserve a failing process stack if it recurs.
+Two Windows interruption runs exited with 0xc0000005 after the publisher
+wrote its finished marker. Closing four viewers together reproduced an
+access violation in NVIDIA's H.264 Media Foundation worker even without
+packet loss. The original two crashes had no stack traces.
+
+For cancellation coverage, run `HardwareFrameWaitTest` and
+`MfHardwareAdapterTest` from `tools/webrtc-proof`. Cancellation before
+submission is immediate. After submission the encoder retains the input
+and polls for the final output for up to 100 ms within the existing 500 ms
+frame deadline. It discards that output. The first test covers delayed,
+already available, failed and missing output. The second cancels immediately
+after the hardware accepts a synthetic GPU frame across four encoder cycles.
 
 `room-peer-departure` exercises the host's real networking thread and signaling
 coordinator after a viewer becomes reconnecting or leaves. Queued sends to that

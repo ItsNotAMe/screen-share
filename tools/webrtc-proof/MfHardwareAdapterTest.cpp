@@ -1,4 +1,5 @@
 #include "media/webrtc/MfHardwareSession.h"
+#include "codec/HardwareFrameWait.h"
 #include "media/webrtc/MfVideoEncoderFactory.h"
 #include "api/environment/environment_factory.h"
 #include "api/video/i420_buffer.h"
@@ -75,6 +76,33 @@ void Run() {
             legacy.Stop();
         }
         Require(device->readbackCount() == 0, "Legacy hardware used CPU readback");
+    }
+    // Cancel as soon as Media Foundation accepts a real GPU texture.
+    // Release must not flush the transform while it still owns the frame.
+    {
+        screenshare::H264StreamEncoder hardware;
+        screenshare::H264StreamEncoderConfig config;
+        config.width = 640; config.height = 360;
+        config.backend = screenshare::H264StreamEncoderBackend::Hardware;
+        config.externalHardwareScheduling = true;
+        config.d3dDevice = device->device();
+        for (int cycle = 0; cycle < 4; ++cycle) {
+            hardware.Start(config);
+            bool submitted = false, cancelled = false;
+            size_t outputs = 0;
+            try {
+                screenshare::WaitForHardwareFrame(0, [&] {
+                    auto packets = hardware.PollHardwareOutput();
+                    outputs += packets.size();
+                    return packets;
+                }, [&] {
+                    submitted = hardware.TrySubmitHardwareFrame(original->RetainedNv12(), 0);
+                    return submitted;
+                }, [&] { return submitted; });
+            } catch (const screenshare::HardwareFrameCancelled&) { cancelled = true; }
+            Require(cancelled && outputs == 1, "Cancellation abandoned an accepted hardware frame");
+            hardware.Stop();
+        }
     }
     // A later upload must never mutate a frame retained by another viewer.
     std::fill_n(pixels.begin(), 640 * 360, uint8_t(170));

@@ -31,6 +31,48 @@ void Run() {
             [] { throw std::runtime_error("Submitted after cancellation"); return false; }, [] { return true; });
     } catch (const HardwareFrameCancelled&) { cancelled = true; }
     Require(cancelled);
+    // Release can race ProcessInput. Once the transform owns the frame,
+    // cancellation must consume its output without publishing or resubmitting.
+    submissions = polls = 0;
+    cancelled = false;
+    try {
+        WaitForHardwareFrame(1, [&] {
+            std::vector<EncodedPacket> output;
+            if (++polls == 4) { output.emplace_back(); output.back().timestamp100ns = 1; }
+            return output;
+        }, [&] { ++submissions; return true; }, [&] { return submissions != 0; });
+    } catch (const HardwareFrameCancelled&) { cancelled = true; }
+    Require(cancelled && submissions == 1 && polls == 4);
+    // If cancellation arrives in the output poll, the frame is already
+    // accounted for. Waiting for a second output would stall every reset.
+    cancelled = false;
+    polls = 0;
+    try {
+        WaitForHardwareFrame(1, [&] {
+            if (++polls == 1) return std::vector<EncodedPacket>{};
+            return std::vector<EncodedPacket>(1);
+        }, [] { return true; }, [&] { return polls == 2; });
+    } catch (const HardwareFrameCancelled&) { cancelled = true; }
+    Require(cancelled && polls == 2);
+    // A retiring transform can fail instead of producing the final output.
+    cancelled = false;
+    submissions = 0;
+    try {
+        WaitForHardwareFrame(1, [&] {
+            if (submissions) throw std::runtime_error("Device removed");
+            return std::vector<EncodedPacket>{};
+        }, [&] { ++submissions; return true; }, [&] { return submissions != 0; });
+    } catch (const HardwareFrameCancelled&) { cancelled = true; }
+    Require(cancelled && submissions == 1);
+    // A stalled device must not hold release until the normal frame timeout.
+    cancelled = false;
+    submissions = 0;
+    const auto retiring = std::chrono::steady_clock::now();
+    try {
+        WaitForHardwareFrame(1, [] { return std::vector<EncodedPacket>{}; },
+            [&] { ++submissions; return true; }, [&] { return submissions != 0; });
+    } catch (const HardwareFrameCancelled&) { cancelled = true; }
+    Require(cancelled && submissions == 1 && std::chrono::steady_clock::now() - retiring < std::chrono::milliseconds(300));
     bool mismatch = false;
     polls = 0;
     try {
