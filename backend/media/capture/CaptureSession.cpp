@@ -42,6 +42,15 @@ struct CaptureSession::Impl {
                 std::lock_guard lock(mutex);
                 status.source = source->Info();
             } catch (...) { if (!abandon()) throw; }
+#ifdef _WIN32
+            // Every viewer depends on this one polling thread. Under CPU
+            // contention a late wake loses the frame for all of them. Give
+            // this dedicated worker one step above normal, leaving custom
+            // priorities, affinity and the per-viewer workers alone.
+            const auto thread = GetCurrentThread();
+            if (GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL)
+                SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
             auto deadline = std::chrono::steady_clock::now() + startupTimeout;
             while (!stop.stop_requested()) {
                 try {

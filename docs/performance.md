@@ -144,6 +144,47 @@ logical processor and disables temporary wake boosts on that worker. The
 publisher CPU result then includes the artificial load. Leave both flags
 unset for the regular pattern.
 
+### Windows measurements
+
+The table averages two runs of each pattern after the capture scheduling
+change. The 4K, 60 FPS source used the same preloaded textures, local room,
+RTX 5070 Ti and 16 logical processors described above. CPU is the publisher
+process's share of total CPU capacity. FPS is the mean rate of delivery to
+each viewer's UI, in the order of the viewer resolutions.
+
+| Pattern | Viewer resolutions | Publisher CPU | Total upload | Viewer FPS |
+| --- | --- | ---: | ---: | --- |
+| Regular | 2160p | 0.84% | 18.17 Mbps | 59.4 |
+| Regular | 2160p, 1080p | 1.45% | 26.23 Mbps | 59.7, 59.9 |
+| Regular | 2160p, 1440p, 1080p, 720p | 2.37% | 44.77 Mbps | 59.7, 59.9, 59.9, 60.0 |
+| Regular | 1440p, 1080p, 720p, 480p | 2.24% | 28.66 Mbps | 60.0, 60.0, 59.9, 60.1 |
+| Detailed | 2160p | 0.75% | 23.10 Mbps | 57.9 |
+| Detailed | 2160p, 1080p | 1.25% | 32.54 Mbps | 58.6, 60.0 |
+| Detailed | 2160p, 1440p, 1080p, 720p | 2.22% | 52.74 Mbps | 59.3, 60.0, 60.0, 60.1 |
+| Detailed | 1440p, 1080p, 720p, 480p | 1.83% | 27.33 Mbps | 59.9, 59.9, 60.0, 60.0 |
+
+With four viewers, the separate WebRTC connections consumed the following
+upload rates in Mbps. Values include audio and transport overhead counted by WebRTC.
+
+| Pattern | 2160p | 1440p | 1080p | 720p | 480p after switching from 2160p |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Regular | 18.44 | 14.40 | 8.27 | 3.65 | 1.86 |
+| Detailed | 27.60 | 13.81 | 7.76 | 3.57 | 1.90 |
+
+One initial detailed run slowed to 44.5–49.7 FPS across viewers in the
+last stage. Repeating the same switch before changing the code delivered
+59.9–60.2 FPS. The first run did not record capture delivery counts, so
+its exact cause remains uncertain.
+
+The controlled capture contention test reproduced a shared bottleneck.
+With four viewers at 2160p, 1440p, 1080p and 720p, one run at the old
+priority delivered 239 capture frames per viewer in about eight seconds
+(29.3–29.4 FPS at the UI). Raising the shared polling thread one step above
+normal on Windows delivered 488 frames per viewer (59.7–60.0 FPS) in the
+same test. Both used hardware encoding. The app keeps normal processor
+affinity and dynamic boosts. This stress case isolates scheduling sensitivity
+and is excluded from the table.
+
 ## Voice and picture-in-picture during a two-way share (2026-12-12)
 
 Two Windows processes each published a 1920×1080 moving pattern at 60 FPS with

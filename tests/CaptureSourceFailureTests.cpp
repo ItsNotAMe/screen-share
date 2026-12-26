@@ -6,6 +6,9 @@
 #include <atomic>
 #include <iostream>
 #include <thread>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 using namespace screenshare::media;
 using namespace std::chrono_literals;
@@ -126,6 +129,10 @@ void ReadFailure() {
     uint64_t sequence = 0, generation = 0;
     CaptureSession capture(1, [=] { return std::make_unique<SwitchableCaptureSource>(Factory(state), control); },
         [&](auto sample) {
+#ifdef _WIN32
+            Check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_ABOVE_NORMAL,
+                "Shared capture worker lost its scheduling priority");
+#endif
             Check(sample.sequence > sequence && sample.generation >= generation, "Capture identity regressed after replacement");
             sequence = sample.sequence; generation = sample.generation;
         });
