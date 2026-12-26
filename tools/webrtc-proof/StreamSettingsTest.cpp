@@ -25,6 +25,57 @@ struct Sink : webrtc::VideoSinkInterface<webrtc::VideoFrame> {
         preset = metadata ? metadata->preset : std::nullopt;
     }
 };
+void CheckViewerQuality() {
+    using namespace std::chrono_literals;
+    QualityExchange host(true), viewer(false);
+    host.Bind("peer-a"); viewer.Bind("peer-a");
+    const auto now = QualityExchange::Clock::now();
+    auto automatic = viewer.Poll(QualityLimit::Auto, now);
+    Require(host.Receive(automatic, now) && viewer.Receive(host.Poll({}, now), now) &&
+            viewer.supported() && viewer.Poll({}, now+5s).empty(), "Quality handshake failed");
+    auto cap = viewer.Poll(QualityLimit::P720, now+1s);
+    auto invalid = cap;
+    invalid[4] = 99;
+    Require(!host.Receive(invalid, now+1s) && !host.Receive(std::span(cap).first(10), now+1s) &&
+            host.Receive(cap, now+1s) && !host.Receive(automatic, now+2s), "Invalid or reordered quality request accepted");
+    auto delayed = host.Poll({}, now+1s);
+    auto newest = viewer.Poll(QualityLimit::P480, now+1100ms);
+    Require(!host.Receive(newest, now+1100ms) && !viewer.Receive(delayed, now+1100ms) &&
+            host.Receive(viewer.Poll(QualityLimit::P480, now+2s), now+2s) &&
+            host.limit() == QualityLimit::P480, "Lost quality change did not converge");
+    host.Bind("peer-b");
+    Require(!host.Receive(newest, now+3s) && host.limit()==QualityLimit::Auto, "Quality leaked across connections");
+
+    auto first = webrtc::make_ref_counted<CaptureVideoSource>();
+    auto second = webrtc::make_ref_counted<CaptureVideoSource>();
+    Sink a, b;
+    webrtc::VideoSinkWants wants;
+    wants.is_active = true;
+    first->AddOrUpdateSink(&a,wants); second->AddOrUpdateSink(&b,wants);
+    StreamPreferences prefs;
+    prefs.resolution = ResolutionMode::Fixed;
+    first->Configure(prefs,1); second->Configure(prefs,1);
+    first->SetQualityLimit(QualityLimit::P720);
+    auto frame = webrtc::I420Buffer::Create(1920,1080);
+    webrtc::I420Buffer::SetBlack(frame.get());
+    const auto at = std::chrono::steady_clock::now() - 5s;
+    first->PushBuffer(frame,at); second->PushBuffer(frame,at);
+    Require(a.width==1280 && a.height==720 && b.width==1920 && b.height==1080,
+            "Quality changed a different viewer");
+    prefs.width=640; prefs.height=360;
+    first->Configure(prefs,2); first->PushBuffer(frame,at+1s);
+    Require(a.width==640 && a.height==360, "Viewer exceeded the new host resolution");
+    prefs.resolution=ResolutionMode::Native;
+    first->Configure(prefs,3);
+    auto portrait=webrtc::I420Buffer::Create(900,1600);
+    webrtc::I420Buffer::SetBlack(portrait.get());
+    first->PushBuffer(portrait,at+2s);
+    Require(a.width==720 && a.height==1280, "Portrait quality limit distorted the canvas");
+    first->SetQualityLimit(QualityLimit::Auto);
+    first->PushBuffer(portrait,at+3s);
+    Require(a.width==900 && a.height==1600, "Auto did not restore native resolution");
+    first->RemoveSink(&a); second->RemoveSink(&b);
+}
 int main(int argc, char** argv) try {
     GpuSubmissionQueue<std::shared_ptr<bool>> pendingGpu;
     std::vector<std::shared_ptr<bool>> completions;
@@ -46,6 +97,7 @@ int main(int argc, char** argv) try {
     logging.set_log_to_stderr(false);
     Require(webrtc::InitializeLogging(std::move(logging)), "Logging initialization failed");
     settings_test::Run();
+    CheckViewerQuality();
     StreamPreferences preferences;
     auto limits = ValidateStreamPreferences(preferences);
     Require(limits.maxVideoBitrateBps == 12441600 && limits.initialVideoBitrateBps == 3000000,

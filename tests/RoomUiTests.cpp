@@ -451,6 +451,7 @@ QtRoomSession::Factory Factory(std::shared_ptr<proof::AudioEvidence> audio, QSiz
         return [windows, audio,captureSize,closed,minimized,failed,example](auto identity, auto send) {
             NativeRoomRuntimeOptions options; options.preferences = windows.preferences; options.frames = windows.frames;
             options.presentation = windows.presentation;
+            options.viewerQuality = windows.viewerQuality;
             options.inputSink = windows.inputSink;
             auto endpoints = proof::SyntheticAudio(audio);
             if (!identity.host) {
@@ -3288,6 +3289,34 @@ void NativeResolutionScenario(const std::string& origin) {
         const auto before=frames;choice->setCurrentIndex(index);QMetaObject::invokeMethod(choice,"activated",Q_ARG(int,index));
         Wait([&]{return frames>before+5 && (index==1?received.width()>1920 && received.height()>1080:received.width()<=1280);});
     }
+    auto* limit=viewer.findChild<QComboBox*>("viewerQuality");
+    Wait([&]{return limit && limit->isEnabled();});
+    auto select=[&](int index, QSize size) {
+        const auto before=frames;
+        limit->setCurrentIndex(index);
+        QMetaObject::invokeMethod(limit,"activated",Q_ARG(int,index));
+        Wait([&]{return frames>before+2 && received==size;});
+    };
+    select(2,{1280,720});
+    select(1,{1920,1080});
+    auto settings=host.session().status().stream.preferences;
+    settings.resolution=ResolutionMode::Fixed;settings.width=960;settings.height=540;
+    host.session().apply(settings);
+    Wait([&]{return received==QSize(960,540);});
+    config.room.nickname="Second viewer";
+    RoomSessionWindow other(config,factory,true);other.show();
+    QSize otherSize;unsigned otherFrames=0;
+    auto otherPresent=other.session().frameReady;
+    other.session().frameReady=[&](auto frame){
+        otherSize=QSize(frame.width,frame.height);++otherFrames;otherPresent(std::move(frame));
+    };
+    Wait([&]{return otherFrames>=3 && otherSize==QSize(960,540);});
+    select(3,{852,480});
+    const auto before=otherFrames;
+    Wait([&]{return otherFrames>before+5;});
+    Check(otherSize==QSize(960,540) && received==QSize(852,480));
+    select(0,{960,540});
+    other.close();Wait([&]{return !other.session().running();});
     viewer.close();host.close();Wait([&]{return !viewer.session().running()&&!host.session().running();});
 }
 static void RoomStillPrivacy() {

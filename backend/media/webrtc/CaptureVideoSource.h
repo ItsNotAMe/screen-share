@@ -1,6 +1,7 @@
 #pragma once
 #include "media/capture/SyntheticCaptureSource.h"
 #include "media/StreamPreferences.h"
+#include "media/ViewerQuality.h"
 #include "media/SourceVideoStatus.h"
 #include "D3dVideoFrameBuffer.h"
 #include "MappedVideoBuffer.h"
@@ -28,6 +29,7 @@ public:
         if (!revision || revision <= revision_) throw std::invalid_argument("Stale source settings revision");
         preferences_ = preferences; revision_ = revision;
     }
+    void SetQualityLimit(QualityLimit limit) { qualityLimit_.store(limit, std::memory_order_relaxed); }
     uint64_t requestedRevision() const { std::lock_guard lock(settingsMutex_); return revision_; }
     SourceSettingsStats settingsStats() const { std::lock_guard lock(settingsMutex_); return stats_; }
     void PushBuffer(webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer,
@@ -114,6 +116,16 @@ private:
         }
         if (value.resolution != ResolutionMode::Auto && (width != canvasWidth || height != canvasHeight))
             throw std::runtime_error("Fixed output canvas is unsupported");
+        // Cap the host-selected canvas after adaptation, before the single
+        // GPU/CPU scale and input mapping. Never enlarge either dimension.
+        const auto limit = qualityLimit_.load(std::memory_order_relaxed);
+        if (limit != QualityLimit::Auto) {
+            const int longEdge = limit == QualityLimit::P1080 ? 1920 : limit == QualityLimit::P720 ? 1280 : 854;
+            const int shortEdge = limit == QualityLimit::P1080 ? 1080 : limit == QualityLimit::P720 ? 720 : 480;
+            const auto capped = width >= height ? Fit(width, height, longEdge, shortEdge, false)
+                                                : Fit(width, height, shortEdge, longEdge, false);
+            width = capped.first; height = capped.second;
+        }
         const auto fitted = Fit(buffer->width(), buffer->height(), width, height, true);
         const int left = ((width - fitted.first) / 2) & ~1;
         const int top = ((height - fitted.second) / 2) & ~1;
@@ -180,6 +192,7 @@ private:
     webrtc::VideoAdapter adapter_{2};
     std::optional<int> outputPixels_;
     int outputFps_ = 0;
+    std::atomic<QualityLimit> qualityLimit_{QualityLimit::Auto};
     mutable std::mutex settingsMutex_;
     std::optional<StreamPreferences> preferences_;
     uint64_t revision_ = 0;

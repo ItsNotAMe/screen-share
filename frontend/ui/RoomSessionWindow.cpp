@@ -244,6 +244,21 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     auto* playbackWidget = new QWidget(this); auto* playbackForm = new QFormLayout(playbackWidget);
     playbackForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     playbackWidget->setVisible(!config.room.host); layout->addWidget(playbackWidget);
+    QComboBox* quality = nullptr;
+    if (!config.room.host) {
+        auto& state = config.media.viewerQuality;
+        if (!state) state = std::make_shared<ViewerQuality>();
+        state->supported = false;
+        quality = new QComboBox;
+        quality->setObjectName("viewerQuality");
+        quality->addItems({"Auto", "1080p", "720p", "480p"});
+        quality->setEnabled(false);
+        quality->setToolTip("Quality selection requires a compatible sharer.");
+        playbackForm->addRow("Quality limit", quality);
+        connect(quality, &QComboBox::activated, this, [state](int index) {
+            if (index >= 0 && index <= int(QualityLimit::P480)) state->requested = QualityLimit(index);
+        });
+    }
     auto* output = new DeviceNameCombo;
     playbackDevice_ = output; playbackDevice_->setObjectName("playbackDevice");
     playbackDevice_->addItem(config.media.playbackDeviceId.empty() ? "Default output" : "Current output", QString::fromStdWString(config.media.playbackDeviceId));
@@ -419,7 +434,17 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
     connect(apply_, &QPushButton::clicked, this, [this] {
         error_->clear();streamSaveError_.clear();session_.apply(ReadPreferences());
     });
-    session_.statusChanged = [this, peerDiagnostics, sessionDetails, capacityWarning, playbackForm, host = config.room.host](const auto& value) {
+    session_.statusChanged = [this, peerDiagnostics, sessionDetails, capacityWarning, playbackForm,
+                              quality, state = config.media.viewerQuality, host = config.room.host](const auto& value) {
+        if (quality) {
+            const bool supported = value.phase == RoomPhase::Active && state->supported.load();
+            if (quality->isEnabledTo(quality->parentWidget()) != supported) {
+                quality->setEnabled(supported);
+                quality->setCurrentIndex(supported ? int(state->requested.load()) : 0);
+                quality->setToolTip(supported ? "Only affects your video. The sharer's resolution is the maximum."
+                                              : "Quality selection requires a compatible sharer.");
+            }
+        }
         if (value.phase == RoomPhase::Active) roomWasActive_ = true;
         sessionDetails->Update(value);
         phase_->setText(!host && value.phase == RoomPhase::Active && value.failedPeers ? "Connection failed — leave and rejoin" : Phase(value.phase));

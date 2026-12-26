@@ -743,6 +743,8 @@ void SharedRoomPage::RetireViewer(){
     viewer_->revokeControl();viewer_->setEnabled(false);viewer_->sharedActions()->setEnabled(false);viewer_->close();
 }
 void SharedRoomPage::StartMedia(bool publishing, const QString& owner, const QString& stream) {
+    if (!publishing && !defaults_.media.viewerQuality)
+        defaults_.media.viewerQuality = std::make_shared<media::ViewerQuality>();
     auto config = defaults_;
     if (profile_) {
         if (publishing) config.media.preferences = profile_->streamPreferences();

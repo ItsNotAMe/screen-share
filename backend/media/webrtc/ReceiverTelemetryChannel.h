@@ -1,6 +1,7 @@
 #pragma once
 #include "media/ReceiverTelemetry.h"
 #include "media/HostShareTelemetry.h"
+#include "media/ViewerQuality.h"
 #include "media/ReceiverBufferInterval.h"
 #include "api/data_channel_interface.h"
 #include "api/make_ref_counted.h"
@@ -63,6 +64,8 @@ public:
 // stats callbacks retain only a mailbox, never this observer or its native peer.
 class ReceiverTelemetryChannel final : public webrtc::DataChannelObserver {
     bool host_;
+    QualityExchange quality_;
+    std::shared_ptr<ViewerQuality> viewer_;
     std::string connection_;
     webrtc::scoped_refptr<webrtc::DataChannelInterface> channel_;
     ReceiverTelemetryInbox inbox_;
@@ -74,8 +77,10 @@ class ReceiverTelemetryChannel final : public webrtc::DataChannelObserver {
     uint64_t sent_ = 0;
     std::shared_ptr<PresentationTelemetry> presentation_;
 public:
-    explicit ReceiverTelemetryChannel(bool host, std::shared_ptr<PresentationTelemetry> presentation = {})
-        : host_(host), presentation_(std::move(presentation)) {}
+    explicit ReceiverTelemetryChannel(bool host, std::shared_ptr<PresentationTelemetry> presentation = {},
+                                      std::shared_ptr<ViewerQuality> viewer = {})
+        : host_(host), quality_(host), viewer_(host ? nullptr : std::move(viewer)), presentation_(std::move(presentation)) {}
+    QualityLimit Limit() const { return quality_.limit(); }
     ~ReceiverTelemetryChannel() override { if (channel_) channel_->UnregisterObserver(); }
     void Attach(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel) {
         if (channel_) channel_->UnregisterObserver();
@@ -83,8 +88,12 @@ public:
     }
     void OnStateChange() override {}
     void OnMessage(const webrtc::DataBuffer& buffer) override {
-        if (host_ && buffer.binary) inbox_.Receive({buffer.data.cdata<uint8_t>(), buffer.data.size()});
-        else if (!host_ && buffer.binary) hostShare_.Receive({buffer.data.cdata<uint8_t>(), buffer.data.size()});
+        if (!buffer.binary) return;
+        std::span<const uint8_t> bytes(buffer.data.cdata<uint8_t>(), buffer.data.size());
+        if (bytes.size() >= 2 && bytes[0] == 'S' && bytes[1] == 'Q') {
+            if (quality_.Receive(bytes, QualityExchange::Clock::now()) && viewer_) viewer_->supported = true;
+        } else if (host_) inbox_.Receive(bytes);
+        else hostShare_.Receive(bytes);
     }
     ReceiverVideoStatus Status() const { return inbox_.Read(); }
     HostShareStatus RemoteShare() const { return hostShare_.Read(); }
@@ -93,6 +102,8 @@ public:
         using namespace std::chrono_literals;
         if (connection != connection_) {
             connection_ = connection; inbox_.Bind(connection); sent_ = 0;
+            quality_.Bind(connection);
+            if (viewer_) viewer_->supported = false;
             hostShare_.Bind(connection);lastShare_.reset();shareSequence_=0;nextShare_={};earliestShare_={};
             // A late callback from an earlier ICE negotiation cannot publish
             // into the new generation's mailbox or send under its identifier.
@@ -100,6 +111,10 @@ public:
         }
         if (!ready || connection.empty() || !channel_ || channel_->state() != webrtc::DataChannelInterface::kOpen) return;
         const auto now = std::chrono::steady_clock::now();
+        if ((host_ || viewer_) && channel_->buffered_amount() == 0) {
+            const auto bytes = quality_.Poll(viewer_ ? viewer_->requested.load() : QualityLimit::Auto, now);
+            if (!bytes.empty()) channel_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(bytes.data(), bytes.size()), true));
+        }
         if (host_) {
             // Latest state only, at most four sends/second and a one-second
             // heartbeat. SCTP pressure never creates an application backlog.

@@ -126,7 +126,7 @@ public:
         const auto trace = entry->events;
         const char* constructionStage = "peer-setup";
         try {
-        entry->telemetry = std::make_unique<ReceiverTelemetryChannel>(identity_.host, options_.presentation);
+        entry->telemetry = std::make_unique<ReceiverTelemetryChannel>(identity_.host, options_.presentation, options_.viewerQuality);
         if (!options_.channel) entry->input = std::make_unique<InputChannels>(input_, id);
         auto* raw = entry.get();
         entry->events->Event("peer-added", next_);
@@ -424,6 +424,7 @@ public:
                     return viewer.viewer == entry.generation && viewer.connectionGeneration == entry.generation;
                 })) failed_.insert(it->first);
             if (!entry.removing && !failed_.contains(it->first) && identity_.host && entry.negotiation->ready()) {
+                entry.source->SetQualityLimit(entry.telemetry->Limit());
                 if (const auto applied = entry.settings.Update(*entry.sender, *entry.source, options_.preferences, settingsRevision_, now,
                         AllocateViewerVideo(options_.preferences, allocatedViewers_))) {
                     entry.attemptedRevision = settingsRevision_;

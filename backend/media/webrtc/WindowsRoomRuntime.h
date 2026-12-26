@@ -35,6 +35,7 @@ struct WindowsRoomRuntimeOptions {
     webrtc::PeerConnectionInterface::RTCConfiguration connection;
     bool useDefaultStun = true; // Explicit ICE servers take precedence. Synthetic tests stay offline.
     std::shared_ptr<PresentationTelemetry> presentation;
+    std::shared_ptr<ViewerQuality> viewerQuality;
     std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> frames;
     std::shared_ptr<input::Sink> inputSink;
     bool enableDesktopInput = false; // Explicit frontend opt-in; ignored when an injected sink exists.

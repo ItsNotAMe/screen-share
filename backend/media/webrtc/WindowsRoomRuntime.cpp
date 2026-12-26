@@ -163,6 +163,7 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
         native.inputSink = options.inputSink;
         if(identity.host && options.enableDesktopInput && !native.inputSink)native.inputSink=input::CreateWindowsDesktopSink(target);
         native.presentation = options.presentation;
+        native.viewerQuality = options.viewerQuality;
         native.codecStatus = [state] {
             CodecPipelineStatus value;
             if (const auto hardware = state->Get()) {

@@ -206,6 +206,12 @@ Use the chevron beside the online count to show or hide the member list. **Live*
 under a name means that person is sharing a screen. The list stays open or
 closed as you resize the window or switch streams.
 
+In **Playback**, choose a **Quality limit** for the video you receive.
+**Auto** follows the sharer's settings. **1080p**, **720p** and **480p** cap
+only your stream before encoding. The sharer's resolution remains the maximum,
+and automatic adaptation may reduce it further. This choice follows you between
+screens in the same room. Older sharers leave the control disabled on Auto.
+
 Each tile shows a still of the shared window or display, including shares you
 haven’t watched. Switching the shared source replaces its still. When you join
 or reconnect, the sharing app captures a fresh preview for you. This protection

@@ -36,6 +36,7 @@ struct NativeRoomRuntimeOptions {
     std::function<void(const std::string&, webrtc::scoped_refptr<webrtc::DataChannelInterface>)> channel;
     StreamPreferences preferences;
     std::shared_ptr<PresentationTelemetry> presentation;
+    std::shared_ptr<ViewerQuality> viewerQuality;
     std::function<CodecPipelineStatus()> codecStatus;
     webrtc::PeerConnectionInterface::RTCConfiguration connection;
     std::shared_ptr<DiagnosticHistory> diagnostics;
