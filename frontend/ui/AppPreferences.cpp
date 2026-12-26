@@ -447,6 +447,16 @@ void AppPreferences::audio(RoomProfile& profile) {
     };
     connect(volume, &QSpinBox::valueChanged, this, save);
     connect(muted, &QCheckBox::toggled, this, save);
+    auto* sounds = toggle(playback, "profileRoomSounds", "Room notification sounds", profile.roomSounds());
+    sounds->setToolTip("Hear when someone joins, leaves, watches your screen or requests control.");
+    connect(sounds, &QCheckBox::toggled, this, [this, &profile, sounds](bool enabled) {
+        if (!profile.saveRoomSounds(enabled)) {
+            const QSignalBlocker block(sounds);
+            sounds->setChecked(profile.roomSounds());
+            return showError("Could not save notification sounds.");
+        }
+        showError({});
+    });
     body->addStretch();
 }
 

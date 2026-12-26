@@ -222,6 +222,11 @@ The room service relays the image without storing it. Receiving a preview does
 not start playback or add you to the viewer count. A monitor icon appears until
 an image is available. Older publishers may only show a preview after you watch them.
 
+Turn on **Settings → Audio → Room notification sounds** for Windows sounds
+when someone joins or leaves the room, starts watching your share or requests
+control. Sounds are off by default and work independently of voice chat.
+Joining and immediately watching produces one alert.
+
 The eye on each stream shows how many room members are watching. Select
 the eye count on **Your screen** to see their names, including while you watch
 someone else. Previewing your own screen never adds you to its audience.

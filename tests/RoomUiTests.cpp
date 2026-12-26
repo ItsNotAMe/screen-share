@@ -3596,7 +3596,39 @@ static QJsonObject MeasureFrameHandoff(QtRoomSession& viewer) {
     return {{"delivered",int(waits.size())},{"replaced",int(after.replaced-before.replaced)},
             {"medianUs",qint64(waits[waits.size()/2])},{"p95Us",qint64(waits[(95*waits.size()-1)/100])}};
 }
+static void CheckRoomNotifications() {
+    using Event = RoomNotifications::Event;
+    RoomNotifications sounds;
+    bool enabled = false;
+    QList<Event> events;
+    sounds.enabled = [&]{ return enabled; };
+    sounds.play = [&](Event event){ events.append(event); };
+    const auto at = RoomNotifications::Clock::now();
+    sounds.roster({"a"}, true, at);
+    sounds.roster({"a","b"}, false, at+1s);
+    sounds.audience({"a"}, at+1s);
+    enabled = true;
+    sounds.roster({"b","a"}, false, at+2s);
+    sounds.audience({"a"}, at+2s);
+    sounds.roster({"b","c"}, true, at+3s); // reconnect snapshot
+    Check(events.isEmpty());
+    sounds.roster({"b","c","d"}, false, at+4s);
+    sounds.audience({"a","d"}, at+4100ms); // join + auto-watch
+    sounds.roster({"b","c"}, false, at+5s);
+    sounds.audience({}, at+5s);
+    sounds.audience({"b"}, at+6s);
+    sounds.request("b",1,at+6100ms); // control takes priority
+    sounds.request("b",1,at+8s); // same prompt on a later poll
+    sounds.request({},0,at+9s);
+    sounds.request("b",1,at+10s);
+    enabled = false;
+    sounds.roster({}, false, at+11s);
+    const QList<Event> expected{Event::Joined,Event::Left,Event::Watching,Event::Control,Event::Control};
+    Check(events==expected);
+}
+
 static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool hostHandoff,QJsonObject& metrics) {
+    CheckRoomNotifications();
     RoomStillPrivacy();
 #ifdef SCREENSHARE_WINDOWS_UI_PROOF
     {
@@ -4570,6 +4602,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         enter->click();Wait([&]{return joined->isVisible() && joined->text()=="Muted" && indicators("Mic on")+indicators("Speaking")==1;});
         button(*casey,"TitleSettings")->click();
         button(*casey,"preferencesAudio")->click();
+        auto* sounds=casey->window().findChild<QCheckBox*>("profileRoomSounds");
+        Check(sounds && !sounds->isChecked());
+        sounds->click();
+        Check(RoomProfile(profiles.filePath("Casey.ini")).roomSounds());
         auto* show=casey->window().findChild<QCheckBox*>("profileShowVoice");
         Check(show && show->isChecked());show->click();
         Check(!RoomProfile(profiles.filePath("Casey.ini")).showVoice());
@@ -4577,6 +4613,10 @@ static void SharedRoomsScenario(const QUrl& origin,bool verifyPresentation,bool 
         Check(!enter->isVisible() && !joined->isVisible());
         button(*casey,"TitleSettings")->click();
         button(*casey,"preferencesAudio")->click();
+        sounds=casey->window().findChild<QCheckBox*>("profileRoomSounds");
+        Check(sounds && sounds->isChecked());
+        sounds->click();
+        Check(!RoomProfile(profiles.filePath("Casey.ini")).roomSounds());
         casey->window().findChild<QCheckBox*>("profileShowVoice")->click();
         button(*casey,"preferencesBack")->click();
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);

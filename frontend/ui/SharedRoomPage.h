@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomSessionWindow.h"
+#include "RoomNotifications.h"
 #include "GlobalShortcuts.h"
 #include "media/audio/NoiseSuppression.h"
 #include "input/StreamGamepadReader.h"
@@ -69,6 +70,7 @@ private:
     RoomProfile* profile_;
     Connection connection_;
     Connection::Roster roster_;
+    RoomNotifications notifications_;
     QHash<QString,QString> memberLabels_;
     QSet<qint64> previewSeats_;
     QString watching_, watchStream_, pendingPeer_, pendingStream_, endNotice_;

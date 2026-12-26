@@ -30,6 +30,8 @@ public:
         return settings_->value("updates/automatic", true).toBool();
     }
     bool saveAutomaticUpdates(bool enabled) { return saveValue("updates/automatic", enabled); }
+    bool roomSounds() const { return settings_->value("audio/roomSounds", false).toBool(); }
+    bool saveRoomSounds(bool enabled) { return saveValue("audio/roomSounds", enabled); }
     bool showVoice() const;
     bool saveShowVoice(bool);
     screenshare::media::NoiseSuppression noiseSuppression() const;

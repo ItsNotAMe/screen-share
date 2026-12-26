@@ -9,6 +9,8 @@
 #include "Toast.h"
 #include "shared/RoomLink.h"
 #include "shared/RoomProfile.h"
+#include <windows.h>
+#include <mmsystem.h>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
@@ -34,6 +36,25 @@
 using namespace screenshare;
 
 namespace {
+void playRoomSound(RoomNotifications::Event event) {
+    using Event = RoomNotifications::Event;
+    // Keep playback in this process, which shared-source loopback excludes.
+    // Use an absolute system path and never fall back to an error beep.
+    wchar_t folder[MAX_PATH];
+    const auto count = GetWindowsDirectoryW(folder, MAX_PATH);
+    if (!count || count >= MAX_PATH) return;
+    const wchar_t* file = nullptr;
+    switch (event) {
+    case Event::Joined: file = L"Windows Pop-up Blocked.wav"; break; // rising pair
+    case Event::Left: file = L"Windows Notify.wav"; break; // falling pair
+    case Event::Watching: file = L"Windows Information Bar.wav"; break;
+    case Event::Control: file = L"Windows Ding.wav"; break;
+    default: return;
+    }
+    const auto path = std::wstring(folder, count) + L"\\Media\\" + file;
+    if (!PlaySoundW(path.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT))
+        PlaySoundW(L"SystemNotification", nullptr, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+}
 QString taggedName(const QString& name,const QString& id) {
     return name+" · "+id.left(5);
 }
@@ -437,7 +458,16 @@ SharedRoomPage::SharedRoomPage(RoomSessionConfig config, QtRoomSession::Factory 
     notice_ = new QLabel; notice_->setTextFormat(Qt::PlainText); notice_->setWordWrap(true); page->addWidget(notice_); notice_->hide();
     page->addWidget(bottom_);
     share_->setEnabled(false); invite_->setEnabled(false);
+    notifications_.enabled = [this] {
+        return !ending_ && connection_.Ready() && profile_ && profile_->roomSounds();
+    };
+    if (!loopback_) notifications_.play = playRoomSound;
     connection_.changed = [this](const auto& roster){
+        QSet<QString> others;
+        // Reconnecting members keep their seat until an actual departure.
+        for (const auto& member : roster.members)
+            if (member.id != connection_.self()) others.insert(member.id);
+        notifications_.roster(std::move(others), !entered_ || notice_->property("reconnecting").toBool());
         previewSeats_.clear();for(const auto& m:roster.members)if(m.connected && m.previewSeat)previewSeats_.insert(m.previewSeat);
         roster_ = roster; static_cast<MemberName*>(title_)->setName(roster.name); title_->setToolTip(roster.name.toHtmlEscaped());
         // A non-viewer joining, leaving or renaming can disambiguate a current
@@ -896,7 +926,10 @@ void SharedRoomPage::MediaClosed(bool publishing) {
         defaults_.media.playbackMuted=playback.muted;
         defaults_.media.playbackDeviceId=playback.deviceId;
     }
-    else static_cast<AudienceButton*>(audience_)->access->hide();
+    else {
+        notifications_.audience({});
+        static_cast<AudienceButton*>(audience_)->access->hide();
+    }
     auto* tabs=settingsDrawer_->tabs;
     tabs->removeTab(tabs->indexOf(panel->sharedSettingsPage()));
     // Keep the old page mounted until the next view is selected. Removing the
@@ -1044,13 +1077,16 @@ void SharedRoomPage::UpdateAudience(const v2::RoomStatus& status){
     const bool available=status.phase==v2::RoomPhase::Active;
     RoomAudienceMenu::Viewers names;
     if(available){
+        QSet<QString> viewers;
         for(const auto& m:status.members)if(!m.host){
             const auto id=QString::fromStdString(m.peerId),name=QString::fromStdString(m.nickname);
+            if (id != connection_.self()) viewers.insert(id);
             const auto* member=Member(id);
             // The media and room sockets can deliver renames in either order.
             // Keep the peer tag until both agree on the name.
             names.append({id,member && member->name==name?memberLabels_.value(id):taggedName(name,id)});
         }
+        notifications_.audience(std::move(viewers));
         std::sort(names.begin(),names.end(),[](const auto& a,const auto& b){
             const int order=a.second.compare(b.second,Qt::CaseInsensitive);return order?order<0:a.first<b.first;
         });
@@ -1066,6 +1102,7 @@ void SharedRoomPage::UpdateInputRequest(){
         QString waitingId,waitingKind,waitingHint;
         uint8_t waitingCap=0;
         auto show=[&](const QString& id,uint8_t cap,const QString& kind,const QString& hint){
+            notifications_.request(id, cap);
             requestedPeer_=id;requestedInput_=cap;
             requestedName_=audience->nameFor(id);
             const auto message=requestedName_+" requested "+kind+" access";
@@ -1091,6 +1128,7 @@ void SharedRoomPage::UpdateInputRequest(){
         }
         if(waitingCap){show(waitingId,waitingCap,waitingKind,waitingHint);return;}
     }
+    notifications_.request({}, 0);
     requestedPeer_.clear();requestedName_.clear();requestedInput_=0;requestBar_->hide();
     voice_->setCompact(false);
 }
