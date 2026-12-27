@@ -7,6 +7,14 @@ native D3D surface. See [runtime ownership](../docs/architecture.md) and
 notes no longer describe current routing. Do not remove production capture,
 codec or input code merely because the legacy diagnostics also use it.
 
+The Windows host preview and shared video use the same SDR conversion before
+NV12 encoding. For HDR sources, resolve the source monitor's Windows SDR white
+level, falling back to 203 nits. Map scRGB and 10-bit PQ highlights with one
+gain per pixel. The viewer presents SDR on both display types and Windows
+handles the destination display's brightness. There is no HDR passthrough.
+`capture-color` runs synthetic textures through the capture shaders and checks
+the preview and NV12 readback without opening a window or recording a desktop.
+
 2026-11-23 room signaling recovery: count one outage from a transport failure
 or timeout until the next authoritative snapshot. Failed handshake retries
 share its 35-second deadline. Four distinct outages in a rolling minute still

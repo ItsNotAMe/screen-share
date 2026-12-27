@@ -78,13 +78,49 @@ struct CaptureColorTest {
             for (size_t c = 0; c < 3; ++c) {
                 const size_t index = 4*x + 2-c;
                 const int value = int(frame.pixels[index]);
-                worst = std::max(worst, std::abs(value - samples[i][c]));
+                if (frame.displayHdrActive && samples[i][c] == 255) {
+                    Check(value >= 251 && value < 255, "HDR reference white headroom");
+                } else {
+                    worst = std::max(worst, std::abs(value - samples[i][c]));
+                }
                 videoError = std::max(videoError, std::abs(video[index] - value));
             }
         }
-        std::cout << " max preview error " << worst << ", NV12 round-trip error " << videoError << '\n';
+        std::cout << " max error below highlight roll-off " << worst << ", NV12 round-trip error " << videoError << '\n';
         Check(worst <= 1, "SDR reference changed");
         Check(videoError <= 3, "NV12 levels changed");
+    }
+
+    void Highlights()
+    {
+        capture.whiteLevel_.SDRWhiteLevel = 3000; // 240 nits, scRGB 3.0
+        std::vector<DirectX::PackedVector::XMHALF4> row;
+        for (const float value : {3.f, 6.f, 48.f})
+            row.insert(row.end(), patchWidth, {value, value, value, 1.f});
+        row.insert(row.end(), patchWidth, {12.f, 6.f, 3.f, 1.f});
+        const auto hdr = Convert(DXGI_FORMAT_R16G16B16A16_FLOAT, row);
+        const auto channel = [&](int patch, int offset) { return int(hdr.pixels[4*patchWidth*patch + offset]); };
+        std::cout << "HDR ramp " << channel(0,0) << " " << channel(1,0) << " " << channel(2,0)
+                  << ", amber " << channel(3,2) << " " << channel(3,1) << " " << channel(3,0) << '\n';
+        Check(channel(0,0) < channel(1,0) && channel(1,0) < channel(2,0), "clipped HDR highlights");
+        Check(channel(3,2) >= 250 && std::abs(channel(3,1)-188) <= 3 && std::abs(channel(3,0)-137) <= 3,
+            "HDR color ratios lost");
+
+        // ST 2084 neutral 10-bit codes at 0, 51.8, 240 and 960 nits.
+        for (bool studio : {false, true}) {
+            capture.outputColorSpace_ = studio ? DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020
+                                               : DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            const auto codes = studio ? std::array{64,453,588,719} : std::array{0,454,612,765};
+            std::vector<uint32_t> pq;
+            for (uint32_t code : codes)
+                pq.insert(pq.end(), patchWidth, 0xc0000000u | (code<<20) | (code<<10) | code);
+            const auto frame = Convert(DXGI_FORMAT_R10G10B10A2_UNORM, pq);
+            const auto gray = [&](int patch) { return int(frame.pixels[4*patchWidth*patch]); };
+            std::cout << (studio ? "Studio" : "Full") << " PQ " << gray(0) << " " << gray(1)
+                      << " " << gray(2) << " " << gray(3) << '\n';
+            Check(gray(0) == 0 && std::abs(gray(1)-128) <= 1 && gray(2) >= 250 && gray(2) < gray(3),
+                "PQ reference levels");
+        }
     }
 
     void Run()
@@ -109,6 +145,7 @@ struct CaptureColorTest {
             std::cout << "scRGB " << white << " nits";
             Verify(ScRgb(white));
         }
+        Highlights();
         capture.SetTargetSize(patchWidth * std::size(samples) / 2, 4);
         capture.whiteLevel_.SDRWhiteLevel = 3000;
         std::cout << "Scaled HDR";

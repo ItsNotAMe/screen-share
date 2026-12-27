@@ -347,7 +347,7 @@ struct ScaleConstants {
     float outputWidth = 1.0f;
     float outputHeight = 1.0f;
     float resizeSharpness = 0.0f;
-    float padding0 = 0.0f;
+    uint32_t studioPq = 0;
     float padding1 = 0.0f;
     float padding2 = 0.0f;
 };
@@ -1223,7 +1223,7 @@ cbuffer ColorConversion : register(b0)
     float outputWidth;
     float outputHeight;
     float resizeSharpness;
-    float padding0;
+    uint studioPq;
     float padding1;
     float padding2;
 };
@@ -1250,17 +1250,18 @@ float3 SrgbToLinear(float3 srgb)
         srgb.b <= 0.04045 ? low.b : high.b);
 }
 
-float3 ScRgbToSdr(float3 scRgb)
+float3 HdrToSdr(float3 relativeRgb)
 {
-    float whiteScale = max(hdrSdrWhiteNits / 80.0, 0.01);
-    float3 normalized = max(scRgb, 0.0) / whiteScale;
-    return LinearToSrgb(saturate(normalized));
-}
-
-float3 LinearHdrToSdr(float3 linearRgb)
-{
-    float whiteScale = max(hdrSdrWhiteNits / 80.0, 0.01);
-    return LinearToSrgb(saturate(max(linearRgb, 0.0) / whiteScale));
+    // Preserve SDR through code 249. Ease the peak towards white with a
+    // continuous slope and one gain for all channels, so bright colors retain
+    // their hue. No frame-dependent exposure changes on scene cuts.
+    const float knee = 0.95;
+    float peak = max(relativeRgb.r, max(relativeRgb.g, relativeRgb.b));
+    if (peak > knee) {
+        float mapped = 1.0 - (1.0 - knee) * rsqrt(1.0 + 2.0 * (peak - knee) / (1.0 - knee));
+        relativeRgb *= mapped / peak;
+    }
+    return LinearToSrgb(relativeRgb);
 }
 
 float3 PqToNits(float3 pq)
@@ -1287,10 +1288,10 @@ float3 Rec2020ToRec709(float3 rec2020)
 
 float3 PqP2020ToSdr(float3 pqRec2020)
 {
+    if (studioPq != 0) pqRec2020 = (pqRec2020 * 1023.0 - 64.0) / 876.0;
     float3 nits2020 = PqToNits(pqRec2020);
     float3 nits709 = Rec2020ToRec709(nits2020);
-    float3 linear709 = max(nits709, 0.0) / max(hdrSdrWhiteNits, 1.0);
-    return LinearToSrgb(saturate(linear709));
+    return HdrToSdr(nits709 / hdrSdrWhiteNits);
 }
 
 float3 HdrDesktopBgraToSdr(float3 sdrRgb)
@@ -1344,12 +1345,10 @@ float4 ps_main(VertexOut input) : SV_Target
     float4 color = sharpResize > 0.5
         ? SampleSharpResize(input.uv)
         : desktopTexture.Sample(linearSampler, input.uv);
-    if (colorConversionMode == 1) {
-        color.rgb = ScRgbToSdr(color.rgb);
+    if (colorConversionMode == 1 || colorConversionMode == 3) {
+        color.rgb = HdrToSdr(color.rgb * (80.0 / hdrSdrWhiteNits));
     } else if (colorConversionMode == 2) {
         color.rgb = LinearToSrgb(color.rgb);
-    } else if (colorConversionMode == 3) {
-        color.rgb = LinearHdrToSdr(color.rgb);
     } else if (colorConversionMode == 4) {
         color.rgb = PqP2020ToSdr(color.rgb);
     } else if (colorConversionMode == 5) {
@@ -1946,6 +1945,7 @@ ID3D11Texture2D* DesktopCapturer::ScaleFrameIfNeeded(ID3D11Texture2D* sourceText
 
     ScaleConstants constants;
     constants.colorConversionMode = colorConversionMode;
+    constants.studioPq = outputColorSpace_ == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
     // Windows reports thousandths of scRGB's 80-nit reference white.
     constants.hdrSdrWhiteNits = whiteLevel_.SDRWhiteLevel
         ? float(whiteLevel_.SDRWhiteLevel) * 0.08f
