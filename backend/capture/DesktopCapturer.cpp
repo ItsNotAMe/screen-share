@@ -289,6 +289,34 @@ void ConfigureWindowsGraphicsCaptureBorder(capture::GraphicsCaptureSession const
     }
 }
 
+// DXGI names the GDI source. Windows stores the SDR brightness on its target,
+// whose ID need not match the source ID (or the DXGI output index).
+DISPLAYCONFIG_SDR_WHITE_LEVEL FindWhiteLevel(const wchar_t* deviceName)
+{
+    constexpr UINT flags = QDC_ONLY_ACTIVE_PATHS;
+    UINT paths = 0, modes = 0;
+    if (GetDisplayConfigBufferSizes(flags, &paths, &modes) != ERROR_SUCCESS) return {};
+    std::vector<DISPLAYCONFIG_PATH_INFO> pathInfo(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modeInfo(modes);
+    if (QueryDisplayConfig(flags, &paths, pathInfo.data(), &modes, modeInfo.data(), nullptr) != ERROR_SUCCESS)
+        return {};
+    for (UINT i = 0; i < paths; ++i) {
+        const auto& path = pathInfo[i];
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+            path.sourceInfo.adapterId, path.sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+            _wcsicmp(source.viewGdiDeviceName, deviceName) != 0) continue;
+
+        DISPLAYCONFIG_SDR_WHITE_LEVEL level{};
+        level.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(level),
+            path.targetInfo.adapterId, path.targetInfo.id};
+        if (DisplayConfigGetDeviceInfo(&level.header) == ERROR_SUCCESS && level.SDRWhiteLevel)
+            return level;
+    }
+    return {};
+}
+
 uint32_t ColorConversionMode(DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE colorSpace, bool hdrToSdr, bool outputHdrActive)
 {
     if (hdrToSdr && IsScRgbFormat(format)) {
@@ -563,6 +591,10 @@ void DesktopCapturer::ResetGraphicsResources()
     nv12TextureCursor_ = 0;
     outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     outputHdrActive_ = false;
+    colorFactory_.Reset();
+    colorMonitor_ = nullptr;
+    whiteLevel_ = {};
+    nextColorCheck_ = {};
     lastColorConversionMode_ = 0;
 }
 
@@ -680,7 +712,10 @@ std::optional<CapturedFrame> DesktopCapturer::TryCaptureFrame(std::chrono::milli
         sourceState_ = CaptureSourceState::Active;
     }
     if (wgc_) {
-        try { return TryCaptureWindowsGraphicsFrame(timeout); }
+        try {
+            RefreshCaptureColor();
+            return TryCaptureWindowsGraphicsFrame(timeout);
+        }
         catch (const winrt::hresult_error& error) { ThrowIfFailed(error.code(), "WGC acquisition"); throw; }
     }
 
@@ -688,6 +723,7 @@ std::optional<CapturedFrame> DesktopCapturer::TryCaptureFrame(std::chrono::milli
         throw std::logic_error("DesktopCapturer::Start must be called before capturing frames");
     }
 
+    RefreshCaptureColor();
     DXGI_OUTDUPL_FRAME_INFO frameInfo{};
     Microsoft::WRL::ComPtr<IDXGIResource> desktopResource;
     const HRESULT acquireResult = duplication_->AcquireNextFrame(
@@ -1008,8 +1044,11 @@ void DesktopCapturer::CreateWindowsGraphicsCaptureForWindow(uint64_t windowHandl
 
 void DesktopCapturer::DetectOutputColorSpaceForMonitor(HMONITOR monitor)
 {
-    outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    outputHdrActive_ = false;
+    // Keep the previous conversion through transient topology changes, and
+    // throttle retries even if the new monitor cannot yet be enumerated.
+    colorMonitor_ = monitor;
+    colorFactory_.Reset();
+    nextColorCheck_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     if (monitor == nullptr) {
         return;
     }
@@ -1025,9 +1064,7 @@ void DesktopCapturer::DetectOutputColorSpaceForMonitor(HMONITOR monitor)
         if (adapterResult == DXGI_ERROR_NOT_FOUND) {
             break;
         }
-        if (FAILED(adapterResult)) {
-            continue;
-        }
+        if (FAILED(adapterResult)) break;
 
         for (UINT outputIndex = 0;; ++outputIndex) {
             Microsoft::WRL::ComPtr<IDXGIOutput> output;
@@ -1035,9 +1072,7 @@ void DesktopCapturer::DetectOutputColorSpaceForMonitor(HMONITOR monitor)
             if (outputResult == DXGI_ERROR_NOT_FOUND) {
                 break;
             }
-            if (FAILED(outputResult)) {
-                continue;
-            }
+            if (FAILED(outputResult)) break;
 
             DXGI_OUTPUT_DESC outputDesc{};
             if (FAILED(output->GetDesc(&outputDesc))) {
@@ -1053,9 +1088,6 @@ void DesktopCapturer::DetectOutputColorSpaceForMonitor(HMONITOR monitor)
 
 void DesktopCapturer::DetectOutputColorSpace(IDXGIOutput* output)
 {
-    outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    outputHdrActive_ = false;
-
     Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
     if (output == nullptr || FAILED(output->QueryInterface(IID_PPV_ARGS(&output6)))) {
         return;
@@ -1068,6 +1100,49 @@ void DesktopCapturer::DetectOutputColorSpace(IDXGIOutput* output)
 
     outputColorSpace_ = outputDesc.ColorSpace;
     outputHdrActive_ = IsHdrColorSpace(outputDesc.ColorSpace);
+    colorMonitor_ = outputDesc.Monitor;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    colorFactory_.Reset();
+    if (SUCCEEDED(output->GetParent(IID_PPV_ARGS(&adapter))))
+        adapter->GetParent(IID_PPV_ARGS(&colorFactory_));
+    whiteLevel_ = outputHdrActive_ && config_.hdrToSdr
+        ? FindWhiteLevel(outputDesc.DeviceName) : DISPLAYCONFIG_SDR_WHITE_LEVEL{};
+    nextColorCheck_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+}
+
+void DesktopCapturer::RefreshCaptureColor()
+{
+    if (!config_.hdrToSdr) return;
+    const auto now = std::chrono::steady_clock::now();
+    const HMONITOR monitor = config_.sourceType == CaptureSourceType::Window
+        ? MonitorFromWindow(reinterpret_cast<HWND>(config_.windowHandle), MONITOR_DEFAULTTONEAREST)
+        : selectedDisplay_.Monitor;
+    if (monitor == colorMonitor_ && now < nextColorCheck_) return;
+    nextColorCheck_ = now + std::chrono::seconds(1);
+
+    // Refresh metadata only. Never retarget the pinned capture item or output.
+    if (monitor != colorMonitor_ || !colorFactory_ || !colorFactory_->IsCurrent()) {
+        const bool wasHdr = outputHdrActive_;
+        DetectOutputColorSpaceForMonitor(monitor);
+        if (wgc_ && wasHdr != outputHdrActive_) {
+            wgc_->framePool.Recreate(wgc_->device, outputHdrActive_
+                ? directx::DirectXPixelFormat::R16G16B16A16Float
+                : directx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, wgc_->size);
+        }
+    } else if (outputHdrActive_) {
+        // The SDR brightness slider can change without invalidating DXGI.
+        auto level = whiteLevel_;
+        if (level.header.size && DisplayConfigGetDeviceInfo(&level.header) == ERROR_SUCCESS && level.SDRWhiteLevel) {
+            whiteLevel_ = level;
+        } else {
+            MONITORINFOEXW info{};
+            info.cbSize = sizeof(info);
+            if (GetMonitorInfoW(monitor, &info)) {
+                level = FindWhiteLevel(info.szDevice);
+                if (level.SDRWhiteLevel) whiteLevel_ = level;
+            }
+        }
+    }
 }
 
 void DesktopCapturer::EnsureSourceTexture(const D3D11_TEXTURE2D_DESC& sourceDesc)
@@ -1871,7 +1946,10 @@ ID3D11Texture2D* DesktopCapturer::ScaleFrameIfNeeded(ID3D11Texture2D* sourceText
 
     ScaleConstants constants;
     constants.colorConversionMode = colorConversionMode;
-    constants.hdrSdrWhiteNits = std::clamp(config_.hdrSdrWhiteNits, 80.0f, 1000.0f);
+    // Windows reports thousandths of scRGB's 80-nit reference white.
+    constants.hdrSdrWhiteNits = whiteLevel_.SDRWhiteLevel
+        ? float(whiteLevel_.SDRWhiteLevel) * 0.08f
+        : std::clamp(config_.hdrSdrWhiteNits, 80.0f, 1000.0f);
     constants.hdrSdrBgraExposure = std::clamp(config_.hdrSdrBgraExposure, 0.25f, 2.0f);
     const bool resized =
         outputWidth != static_cast<int>(sourceDesc.Width) ||

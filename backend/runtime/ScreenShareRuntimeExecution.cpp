@@ -3244,7 +3244,7 @@ void RunCaptureStats(
     }
     if (options.hdrToSdr) {
         std::cout
-            << ", HDR-to-SDR enabled at " << options.hdrSdrWhiteNits << " nits"
+            << ", HDR-to-SDR using display SDR white (fallback " << options.hdrSdrWhiteNits << " nits)"
             << ", HDR desktop exposure " << options.hdrSdrBgraExposure;
     } else {
         std::cout << ", HDR-to-SDR disabled";

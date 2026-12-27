@@ -421,6 +421,9 @@ target_link_libraries(ScreenShareAPI PUBLIC
 )
 
 if(BUILD_TESTING)
+    add_executable(CaptureColorTests tests/CaptureColorTests.cpp)
+    target_link_libraries(CaptureColorTests PRIVATE ScreenShareCore)
+    add_test(NAME capture-color COMMAND CaptureColorTests)
     add_executable(InputServiceTests tests/InputServiceTests.cpp backend/input/v2/InputService.cpp)
     target_compile_features(InputServiceTests PRIVATE cxx_std_20)
     target_include_directories(InputServiceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/backend")

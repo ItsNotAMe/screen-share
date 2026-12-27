@@ -88,6 +88,7 @@ struct CaptureConfig {
     bool ownedNv12 = false;
     bool includeBgraReadback = true;
     bool hdrToSdr = true;
+    // Fallback when Windows cannot report the source monitor's SDR white.
     float hdrSdrWhiteNits = 203.0f;
     float hdrSdrBgraExposure = 0.88f;
     [[nodiscard]] std::pair<int, int> OutputSize(int sourceWidth, int sourceHeight) const;
@@ -151,6 +152,7 @@ public:
     [[nodiscard]] std::optional<RECT> InputBounds() const;
 
 private:
+    friend struct CaptureColorTest;
     std::unique_ptr<WindowsCaptureDispatcher> dispatcher_;
     void ResetGraphicsResources();
     void CreateDevice(IDXGIAdapter* adapter);
@@ -162,6 +164,7 @@ private:
     void CreateWindowsGraphicsCaptureForWindow(uint64_t windowHandle);
     void DetectOutputColorSpace(IDXGIOutput* output);
     void DetectOutputColorSpaceForMonitor(HMONITOR monitor);
+    void RefreshCaptureColor();
     void InitializeWinRt();
     void EnsureSourceTexture(const D3D11_TEXTURE2D_DESC& sourceDesc);
     void EnsureScalePipeline();
@@ -217,6 +220,10 @@ private:
     std::unique_ptr<WindowsGraphicsCaptureState> wgc_;
     DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     bool outputHdrActive_ = false;
+    HMONITOR colorMonitor_ = nullptr;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> colorFactory_;
+    DISPLAYCONFIG_SDR_WHITE_LEVEL whiteLevel_{};
+    std::chrono::steady_clock::time_point nextColorCheck_{};
     uint32_t lastColorConversionMode_ = 0;
     bool winrtInitialized_ = false;
     D3D11_TEXTURE2D_DESC sourceTextureDesc_{};
