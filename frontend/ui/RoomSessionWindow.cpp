@@ -1,4 +1,5 @@
 #include "ui/RoomSessionWindow.h"
+#include "render/HdrDisplay.h"
 #include "ui/RoomGamepadControl.h"
 #include "ui/RoomApplication.h"
 #include "shared/RoomLink.h"
@@ -254,7 +255,29 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         quality->addItem("Auto", int(QualityLimit::Auto));
         quality->setEnabled(false);
         quality->setToolTip("No manual quality limits are available for this share.");
+        auto* range = new QComboBox;
+        range->setObjectName("viewerDynamicRange");
+        range->setAccessibleName("Dynamic range");
+        range->addItems({"Auto", "SDR"});
+        range->setToolTip("Automatically use HDR on compatible displays, or always watch in SDR.");
+        range->setCurrentIndex(state->forceSdr ? 1 : 0);
         playbackForm->addRow("Quality limit", quality);
+        playbackForm->addRow("Dynamic range", range);
+        state->hdrFailed = false;
+        state->hdrRequested = false;
+        auto* monitorTimer = new QTimer(this);
+        auto checkDisplay = [this, state, display = std::make_shared<screenshare::HdrDisplay>()] {
+            if (!video_->isVisible()) return;
+            const auto hwnd = reinterpret_cast<HWND>(video_->window()->winId());
+            state->hdrRequested = !state->forceSdr && display->Active(hwnd);
+        };
+        connect(monitorTimer, &QTimer::timeout, this, checkDisplay);
+        monitorTimer->start(500);
+        connect(range, &QComboBox::activated, this, [state, checkDisplay](int index) {
+            state->forceSdr = index == 1;
+            state->hdrFailed = false;
+            checkDisplay();
+        });
         connect(quality, &QComboBox::activated, this, [state, quality](int index) {
             if (index >= 0 && index < quality->count()) state->requested = QualityLimit(quality->itemData(index).toInt());
         });
@@ -560,7 +583,13 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
             if(profileNicknameResult)profileNicknameResult(result.error==RoomUpdateError::None?QString():"Saved for future rooms, but this room's nickname was not confirmed. "+roomUpdateState_->text());
         }
     };
-    if (!config.room.host && config.preview) session_.frameReady = [this](screenshare::Nv12VideoFrame frame) {
+    if (!config.room.host && config.preview) session_.frameReady = [this, state=config.media.viewerQuality, previousHdr=false, errors=uint64_t{}](screenshare::Nv12VideoFrame frame) mutable {
+        if (frame.hdrP010) {
+            const auto renderer = video_->presentationStats().renderer;
+            if (previousHdr && (renderer.terminal || renderer.errors>errors)) state->hdrFailed = true;
+            errors = renderer.errors;
+        }
+        previousHdr = frame.hdrP010;
         if(remoteVideoBlocked_)return;
         if(video_->setVideoFrame(std::move(frame)))gamepad_->SetVideoAvailable(true);
         if(player_ && player_->isVisible())player_->syncVideoSize();
@@ -769,9 +798,10 @@ RoomSessionWindow::RoomSessionWindow(RoomSessionConfig config, QtRoomSession::Fa
         auto decoded=std::make_shared<unsigned>(0);auto* fpsTimer=new QTimer(this);fpsTimer->setInterval(1000);
         auto sampleClock=std::make_shared<QElapsedTimer>();sampleClock->start();
         auto decodedSize=std::make_shared<QSize>();
-        connect(fpsTimer,&QTimer::timeout,this,[decoded,decodedSize,sessionDetails,fpsInfo,sampleClock]{const auto ms=sampleClock->restart();const auto fps=ms?1000.0*(*decoded)/ms:0;fpsInfo->setText(QString::number(fps,'f',0));sessionDetails->SetVideo(*decodedSize,fps);*decoded=0;});fpsTimer->start();
+        auto decodedHdr=std::make_shared<bool>(false);
+        connect(fpsTimer,&QTimer::timeout,this,[decoded,decodedSize,decodedHdr,sessionDetails,fpsInfo,sampleClock]{const auto ms=sampleClock->restart();const auto fps=ms?1000.0*(*decoded)/ms:0;fpsInfo->setText(QString::number(fps,'f',0));sessionDetails->SetVideo(*decodedSize,fps,*decodedHdr);*decoded=0;});fpsTimer->start();
         auto present=session_.frameReady;
-        session_.frameReady=[present,videoInfo,decoded,decodedSize](auto frame){++*decoded;*decodedSize=QSize(frame.width,frame.height);videoInfo->setText(QString("%1 %2 %3").arg(frame.width).arg(QChar(0x00d7)).arg(frame.height));if(present)present(std::move(frame));};
+        session_.frameReady=[present,videoInfo,decoded,decodedSize,decodedHdr](auto frame){*decodedHdr=frame.hdrP010;++*decoded;*decodedSize=QSize(frame.width,frame.height);videoInfo->setText(QString("%1 %2 %3").arg(frame.width).arg(QChar(0x00d7)).arg(frame.height) + (frame.hdrP010 ? QStringLiteral("  HDR") : QString{}));if(present)present(std::move(frame));};
     }
     layout->removeWidget(sourceSettings); layout->removeWidget(playbackWidget);
     // Compact source actions and progressive disclosure keep the common stream

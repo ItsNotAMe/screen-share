@@ -1777,6 +1777,14 @@ std::optional<CapturedFrame> DesktopCapturer::ReadTextureFrame(
     frame.displayHdrActive = outputHdrActive_;
     frame.colorConversionMode = lastColorConversionMode_;
     frame.lastPresentTimeQpc = presentTimeQpc;
+    // Snapshot before the capture pool reuses this surface. The same fence as
+    // NV12 covers both copies. Failure only removes the optional HDR layer.
+    if (config_.ownedNv12 && outputHdrActive_ && config_.hdrDemand && config_.hdrDemand->load() &&
+        (sourceDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || lastColorConversionMode_ == 4)) {
+        auto desc = sourceTextureDesc_;
+        if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &frame.hdrTexture)))
+            context_->CopyResource(frame.hdrTexture.Get(), sourceTexture_.Get());
+    }
 
     if (auto completion = GenerateNv12Frame(outputTexture, outputDesc, frame)) {
         // The submitted snapshot is private until its fence completes. Let

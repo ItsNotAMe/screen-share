@@ -7,13 +7,20 @@ native D3D surface. See [runtime ownership](../docs/architecture.md) and
 notes no longer describe current routing. Do not remove production capture,
 codec or input code merely because the legacy diagnostics also use it.
 
-The Windows host preview and shared video use the same SDR conversion before
-NV12 encoding. For HDR sources, resolve the source monitor's Windows SDR white
-level, falling back to 203 nits. Map scRGB and 10-bit PQ highlights with one
-gain per pixel. The viewer presents SDR on both display types and Windows
-handles the destination display's brightness. There is no HDR passthrough.
-`capture-color` runs synthetic textures through the capture shaders and checks
-the preview and NV12 readback without opening a window or recording a desktop.
+The Windows host preview and H.264 viewers use the same SDR conversion before
+NV12 encoding. Resolve the source monitor's SDR white level (203 nit fallback)
+and map highlights with one gain per pixel. Windows handles SDR presentation
+on the receiving display. Keep this path usable without an HDR-capable driver.
+
+HDR Auto starts in H.264. A viewer on an HDR monitor renews a short-lived
+request over the existing peer telemetry channel. With demand, retain a
+snapshot of the original scRGB or PQ texture before SDR conversion. An eligible
+sender switches only that viewer to AV1 using the negotiated RTP parameters.
+The encoder scales directly into P010 and carries the exact input mapping in
+per-picture metadata. The viewer decodes with dav1d and submits BT.2020 PQ to
+a 10-bit flip swap chain. No room-service changes or second media track.
+A failed encoder or overloaded decoder falls back to SDR for the affected
+viewer. See the hardware checks in docs/testing.md.
 
 2026-11-23 room signaling recovery: count one outage from a transport failure
 or timeout until the next authoritative snapshot. Failed handshake retries

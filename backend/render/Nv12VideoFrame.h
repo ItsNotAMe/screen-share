@@ -30,6 +30,7 @@ struct Nv12VideoFrame {
     std::shared_ptr<const NativeNv12Frame> native;
     // Local decoder callback time, on the same clock as the presentation owner.
     std::optional<std::chrono::steady_clock::time_point> receivedAt;
+    bool hdrP010 = false; // packed 10-bit BT.2020 PQ instead of 8-bit NV12
     std::span<const uint8_t> pixels() const {
         if (native) return native->pixels();
         return retainedPixels ? std::span<const uint8_t>(retainedPixels.get(), retainedBytes) : std::span<const uint8_t>(nv12);

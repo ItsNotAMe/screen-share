@@ -76,11 +76,15 @@ class ReceiverTelemetryChannel final : public webrtc::DataChannelObserver {
     std::chrono::steady_clock::time_point nextShare_{}, earliestShare_{};
     std::shared_ptr<ReceiverStatsMailbox> mailbox_ = std::make_shared<ReceiverStatsMailbox>();
     uint64_t sent_ = 0;
+    uint32_t hdrSequence_ = 0;
+    std::chrono::steady_clock::time_point hdrDeadline_{};
+    bool hdr_ = false;
     std::shared_ptr<PresentationTelemetry> presentation_;
 public:
     explicit ReceiverTelemetryChannel(bool host, std::shared_ptr<PresentationTelemetry> presentation = {},
                                       std::shared_ptr<ViewerQuality> viewer = {})
         : host_(host), quality_(host), viewer_(host ? nullptr : std::move(viewer)), presentation_(std::move(presentation)) {}
+    bool WantsHdr() const { return hdr_ && std::chrono::steady_clock::now() < hdrDeadline_; }
     QualityLimit Limit() const { return quality_.limit(); }
     ~ReceiverTelemetryChannel() override { if (channel_) channel_->UnregisterObserver(); }
     void Attach(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel) {
@@ -91,7 +95,16 @@ public:
     void OnMessage(const webrtc::DataBuffer& buffer) override {
         if (!buffer.binary) return;
         std::span<const uint8_t> bytes(buffer.data.cdata<uint8_t>(), buffer.data.size());
-        if (bytes.size() >= 2 && bytes[0] == 'S' && bytes[1] == 'Q') {
+        // Unordered channel. A delayed request cannot undo a newer opt-out.
+        if (host_ && bytes.size()==9 && bytes[0]=='H' && bytes[1]=='D' && bytes[2]=='R' && bytes[3]==1 && bytes[4]<=1) {
+            uint32_t sequence = 0;
+            for (size_t i=5;i<9;++i) sequence = (sequence<<8) | bytes[i];
+            if (sequence > hdrSequence_) {
+                hdrSequence_ = sequence;
+                hdr_ = bytes[4]!=0;
+                hdrDeadline_ = std::chrono::steady_clock::now()+std::chrono::seconds(6);
+            }
+        } else if (bytes.size() >= 2 && bytes[0] == 'S' && bytes[1] == 'Q') {
             quality_.Receive(bytes, QualityExchange::Clock::now());
         } else if (host_) inbox_.Receive(bytes);
         else if (hostShare_.Receive(bytes) && viewer_) viewer_->maximum = hostShare_.maximum();
@@ -120,6 +133,17 @@ public:
         if (!ready || connection.empty() || !channel_ || channel_->state() != webrtc::DataChannelInterface::kOpen) return;
         const auto now = std::chrono::steady_clock::now();
         if ((host_ || viewer_) && channel_->buffered_amount() == 0) {
+            if (viewer_) {
+                const bool request = viewer_->hdrRequested && !viewer_->hdrFailed;
+                if (request!=hdr_ || (request && now>=hdrDeadline_)) {
+                    const uint32_t s = ++hdrSequence_;
+                    const uint8_t packet[]{'H','D','R',1,uint8_t(request),uint8_t(s>>24),uint8_t(s>>16),uint8_t(s>>8),uint8_t(s)};
+                    if (channel_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(packet,sizeof(packet)),true))) {
+                        hdr_ = request;
+                        hdrDeadline_ = now+1s;
+                    }
+                }
+            }
             const auto bytes = quality_.Poll(viewer_ ? viewer_->requested.load() : QualityLimit::Auto, now);
             if (!bytes.empty()) channel_->Send(webrtc::DataBuffer(webrtc::CopyOnWriteBuffer(bytes.data(), bytes.size()), true));
         }

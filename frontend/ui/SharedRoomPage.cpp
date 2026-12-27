@@ -1,4 +1,5 @@
 #include "SharedRoomPage.h"
+#include "HdrPreview.h"
 #include "RoomVoiceBar.h"
 #include "RoomShareStill.h"
 #include "RoomAudienceMenu.h"
@@ -225,6 +226,11 @@ public:
         if (w<2 || h<2 || w%2 || h%2 || qsizetype(bytes.size())<qsizetype(w)*h*3/2) return;
         const QSize size=QSize(w,h).scaled(112,68,Qt::KeepAspectRatio);
         if (size.isEmpty()) return;
+        if (frame.hdrP010) {
+            poster=QPixmap::fromImage(HdrPreview(frame,size));
+            sampled.start(); expiry.start(20000); update();
+            return;
+        }
         QImage image(size,QImage::Format_RGB32);
         const auto* uv=bytes.data()+qsizetype(w)*h;
         for (int y=0;y<size.height();++y) {

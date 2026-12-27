@@ -1,4 +1,5 @@
 #include "WindowsRoomRuntime.h"
+#include "HdrAv1.h"
 #include "RoomIceConfiguration.h"
 #include "MicrophoneCapture.h"
 #include "media/capture/WindowsCaptureSource.h"
@@ -64,6 +65,11 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
         NativeRoomRuntimeOptions native;
         native.diagnostics = state->diagnostics;
         native.captureDemand = state->captureDemand;
+        const bool hdr = identity.host ? options.preferHardwareEncoding && HasAv1Driver()
+                                       : bool(options.viewerQuality);
+        auto captureConfig = options.capture;
+        if (identity.host && hdr)
+            captureConfig.hdrDemand = native.hdrDemand = std::make_shared<std::atomic<bool>>(false);
         native.audioDiagnostics = std::make_shared<PcmAudioDiagnostics>();
         native.audioDiagnostics->events = native.diagnostics;
         native.initialCapture = {options.capture.sourceType == CaptureSourceType::Window ? CaptureKind::Window : CaptureKind::Display,
@@ -135,24 +141,30 @@ v2::RoomRuntimeFactory WindowsRoomRuntimeFactory(WindowsRoomRuntimeOptions optio
                 return WasapiPcmEndpoints({}, selection.deviceId).playout;
             };
         }
-        native.engine = [endpoints = std::move(endpoints), state, preferHardware = options.preferHardwareEncoding,
+        native.engine = [hdr, quality = options.viewerQuality, endpoints = std::move(endpoints), state, preferHardware = options.preferHardwareEncoding,
                          hardwareDecode = options.preferHardwareDecoding, viewer = !identity.host, retirement = native.encoderRetirement,
                          encoderDecorator = options.encoderDecorator, decoderDecorator = options.decoderDecorator,
                          packetFactory = options.packetFactory, diagnostics = native.diagnostics, audioDiagnostics = native.audioDiagnostics] {
-            std::unique_ptr<webrtc::VideoEncoderFactory> encoder = std::make_unique<MfVideoEncoderFactory>(preferHardware ? state->Get() : nullptr, diagnostics, retirement);
+            auto mfEncoder = std::make_unique<MfVideoEncoderFactory>(preferHardware ? state->Get() : nullptr, diagnostics, retirement);
             MfVideoDecoderFactory::DeviceFactory device;
             if (viewer && hardwareDecode) device = MfVideoDecoderFactory::PrepareViewerDevice();
-            std::unique_ptr<webrtc::VideoDecoderFactory> decoder = std::make_unique<MfVideoDecoderFactory>(hardwareDecode, std::move(device), diagnostics);
+            auto mfDecoder = std::make_unique<MfVideoDecoderFactory>(hardwareDecode, std::move(device), diagnostics);
+            if (hdr) {
+                mfEncoder->EnableHdr();
+                mfDecoder->EnableHdr(quality);
+            }
+            std::unique_ptr<webrtc::VideoEncoderFactory> encoder = std::move(mfEncoder);
+            std::unique_ptr<webrtc::VideoDecoderFactory> decoder = std::move(mfDecoder);
             if (encoderDecorator) encoder = encoderDecorator(std::move(encoder));
             if (decoderDecorator) decoder = decoderDecorator(std::move(decoder));
             return std::make_unique<MediaEngine>(CreatePcmAudioDeviceModule(endpoints, audioDiagnostics),
                 std::move(encoder), std::move(decoder), packetFactory);
         };
         native.engineReady = [state] { return bool(state->Get()); };
-        native.capture = [capture = options.capture, state, target] { return std::make_unique<DeviceCapture>(capture, state, target); };
+        native.capture = [capture = captureConfig, state, target] { return std::make_unique<DeviceCapture>(capture, state, target); };
         if (options.captureDecorator) native.capture = options.captureDecorator(std::move(native.capture));
         native.connection = RoomIceConfiguration(options.connection, options.useDefaultStun && !options.audioEndpoints && !options.packetFactory);
-        native.captureForSelection = [base = options.capture, state, target, decorate = options.captureDecorator](CaptureSelection selection) -> CaptureSession::Factory {
+        native.captureForSelection = [base = captureConfig, state, target, decorate = options.captureDecorator](CaptureSelection selection) -> CaptureSession::Factory {
             auto config = base; config.sourceType = selection.kind == CaptureKind::Window ? CaptureSourceType::Window : CaptureSourceType::Display;
             config.displayIndex = selection.display; config.windowHandle = selection.window; config.targetFps = selection.fps;
             CaptureSession::Factory factory = [config, state, target] { return std::make_unique<DeviceCapture>(config, state, target); };

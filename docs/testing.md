@@ -23,6 +23,24 @@ off-screen geometry simulates a missing monitor, without physically unplugging o
 
 Build tests with the same native toolchain as the application; see [build](build.md).
 
+### HDR video on Windows
+
+`capture-color` checks the SDR path without opening a window. The following
+explicit hardware checks need an NVIDIA GPU with 10-bit AV1 encoding and
+a driver supporting NVENC API 13. They use generated textures.
+
+- `HdrAv1Tests --bench` checks PQ levels, bitrate updates, control mapping,
+  and encode/decode times at 360p, 1080p and 2160p.
+- `HdrAv1Tests --display` also needs an HDR monitor. It exercises the actual
+  player swap chain on a private desktop. An occluded present checks resource
+  creation and color-space selection, not emitted light.
+- `MixedHdrTests --uhd` runs two WebRTC viewers, measures SDR and mixed
+  2160p/1080p delivery and process CPU, changes the HDR viewer's resolution,
+  toggles source and viewer HDR, and simulates decoder fallback. Without
+  `--uhd` both viewers receive 720p. Rates count decoder output before display.
+  The synthetic moving pattern is not representative of every game.
+
+
 `capture-source-failure` injects acquisition failure, failed rebuild, exhausted
 three-rebuild recovery and first-frame timeout into a replaceable capture source.
 It requires source retirement/destruction on its owner, persistent failure reason,

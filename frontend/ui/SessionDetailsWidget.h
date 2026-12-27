@@ -14,7 +14,7 @@ class SessionDetailsWidget final : public QWidget {
 public:
     explicit SessionDetailsWidget(bool host, QWidget* parent = nullptr);
     void Update(const screenshare::v2::RoomStatus&);
-    void SetVideo(QSize size, double framesPerSecond);
+    void SetVideo(QSize size, double framesPerSecond, bool hdr = false);
     void SelectPeer(const QString&);
     QString SelectedPeer() const;
     std::function<void(const QString&)> selectedPeerChanged;
@@ -28,5 +28,6 @@ private:
     QHash<QString,QLabel*> values_;
     screenshare::v2::RoomStatus status_;
     QSize videoSize_;
+    bool hdr_ = false;
     double videoFps_ = 0;
 };

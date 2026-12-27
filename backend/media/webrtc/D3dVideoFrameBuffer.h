@@ -73,12 +73,19 @@ public:
     webrtc::scoped_refptr<webrtc::NV12BufferInterface> ToNv12();
     webrtc::scoped_refptr<webrtc::VideoFrameBuffer> GetMappedFrameBuffer(std::span<Type>) override;
     CapturedFrame RetainedNv12() const;
+    ID3D11Texture2D* HdrTexture() const { return hdrTexture_.Get(); }
+    bool studioPq() const { return studioPq_; }
+    std::array<int,4> hdrRect() const { return hdrRect_; }
     // Null means GPU scaling is unavailable; the caller may use ToI420().
     webrtc::scoped_refptr<D3dVideoFrameBuffer> Scale(int width, int height,
         int left, int top, int imageWidth, int imageHeight);
     const std::shared_ptr<D3dVideoDevice>& deviceOwner() const noexcept { return owner_; }
     bool retired() const noexcept { return owner_->retired(); }
 private:
+    friend class D3dVideoDevice;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> hdrTexture_;
+    bool studioPq_ = false;
+    std::array<int,4> hdrRect_{};
     std::shared_ptr<D3dVideoDevice> owner_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
     int width_, height_;

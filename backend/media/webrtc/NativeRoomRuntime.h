@@ -22,6 +22,7 @@ struct NativeRoomRuntimeOptions {
     // Requested capture FPS for the current viewers. Zero permits idle health
     // sampling. The capture owner also applies the selected source's own cap.
     std::shared_ptr<std::atomic<int>> captureDemand;
+    std::shared_ptr<std::atomic<bool>> hdrDemand;
     CaptureSelection initialCapture;
     std::function<CaptureSession::Factory(CaptureSelection)> captureForSelection;
     std::shared_ptr<CaptureSwitchControl> captureSwitch;

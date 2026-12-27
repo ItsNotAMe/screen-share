@@ -22,7 +22,7 @@ struct PreviewConstants {
     float lumaTexelWidth = 1.0f;
     float lumaTexelHeight = 1.0f;
     float sharpenAmount = 0.0f;
-    float padding = 0.0f;
+    float hdrP010 = 0.0f;
 };
 
 std::string HResultMessageLocal(HRESULT hr)
@@ -101,6 +101,7 @@ void ValidateNv12Frame(const Nv12D3D11Presenter::FrameView& frame)
         throw std::runtime_error("Embedded preview frame dimensions must be even for NV12");
     }
 
+    if (frame.hdrP010 && frame.texture) throw std::invalid_argument("Expected packed P010");
     if (frame.texture) {
         D3D11_TEXTURE2D_DESC description{}; frame.texture->GetDesc(&description);
         if (description.Width != UINT(frame.width) || description.Height != UINT(frame.height) ||
@@ -110,7 +111,7 @@ void ValidateNv12Frame(const Nv12D3D11Presenter::FrameView& frame)
         return;
     }
     const std::uint64_t lumaBytes = static_cast<std::uint64_t>(frame.width) * static_cast<std::uint64_t>(frame.height);
-    const std::uint64_t requiredBytes = lumaBytes + lumaBytes / 2;
+    const std::uint64_t requiredBytes = frame.hdrP010 ? lumaBytes * 3 : lumaBytes + lumaBytes / 2;
     if (requiredBytes > std::numeric_limits<std::size_t>::max() ||
         frame.dataSize < static_cast<std::size_t>(requiredBytes)) {
         throw std::runtime_error("Embedded preview NV12 frame data is too small");
@@ -181,7 +182,22 @@ struct Nv12D3D11Presenter::Impl {
     Microsoft::WRL::ComPtr<ID3D11Buffer> previewConstants;
     D3D11_TEXTURE2D_DESC lumaDesc{};
     D3D11_TEXTURE2D_DESC chromaDesc{};
+    bool hdrP010 = false;
     int frameWidth = 0;
+    void SetOutputColorSpace() {
+        if (!hdrP010) {
+            SetSwapChainSdrColorSpace(swapChain.Get());
+            return;
+        }
+        Microsoft::WRL::ComPtr<IDXGISwapChain3> chain;
+        ThrowIfFailed(swapChain.As(&chain), "HDR swap chain");
+        constexpr auto pq = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        UINT support = 0;
+        ThrowIfFailed(chain->CheckColorSpaceSupport(pq, &support), "HDR display support");
+        if (!(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+            throw PresentationError(DXGI_ERROR_UNSUPPORTED, "HDR display unavailable");
+        ThrowIfFailed(chain->SetColorSpace1(pq), "HDR10 presentation");
+    }
     int frameHeight = 0;
 
     void ResetSwapChainResources()
@@ -243,7 +259,7 @@ struct Nv12D3D11Presenter::Impl {
         DXGI_SWAP_CHAIN_DESC swapChainDesc{};
         swapChainDesc.BufferDesc.Width = clientWidth;
         swapChainDesc.BufferDesc.Height = clientHeight;
-        swapChainDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        swapChainDesc.BufferDesc.Format = hdrP010 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
         swapChainDesc.BufferDesc.RefreshRate.Numerator = 0;
         swapChainDesc.BufferDesc.RefreshRate.Denominator = 1;
         swapChainDesc.SampleDesc.Count = 1;
@@ -330,7 +346,7 @@ struct Nv12D3D11Presenter::Impl {
             ThrowIfFailed(queue->GetMaximumFrameLatency(&maximumFrameLatency), "DXGI frame queue measurement");
         }
         DisableDxgiDefaultAltEnter(swapChain.Get(), hwnd);
-        SetSwapChainSdrColorSpace(swapChain.Get());
+        SetOutputColorSpace();
         EnsureRenderTarget();
         swapChainResizePending = false;
     }
@@ -347,7 +363,7 @@ struct Nv12D3D11Presenter::Impl {
         ThrowIfFailed(
             swapChain->ResizeBuffers(0, clientWidth, clientHeight, DXGI_FORMAT_UNKNOWN, 0),
             "IDXGISwapChain::ResizeBuffers(embedded preview)");
-        SetSwapChainSdrColorSpace(swapChain.Get());
+        SetOutputColorSpace();
         swapChainResizePending = false;
         EnsureRenderTarget();
     }
@@ -407,7 +423,7 @@ cbuffer PreviewConstants : register(b0)
     float lumaTexelWidth;
     float lumaTexelHeight;
     float sharpenAmount;
-    float padding;
+    float hdrP010;
 };
 
 float SharpenLuma(float2 uv, float y)
@@ -432,6 +448,14 @@ float4 ps_main(VertexOut input) : SV_Target
     y = SharpenLuma(input.uv, y);
     float2 uv = chromaTexture.Sample(previewSampler, input.uv).rg;
 
+    if (hdrP010 > 0.5) {
+        // P010 uses the high ten bits. Undo studio range and BT.2020
+        // non-constant luminance, leaving PQ intact for the HDR10 swap chain.
+        float l = (y * (65535.0/64.0) - 64.0)/876.0;
+        float2 cbcr = (uv * (65535.0/64.0) - 512.0)/896.0;
+        float3 pq = l + float3(1.4746*cbcr.y, -0.164553*cbcr.x-0.571353*cbcr.y, 1.8814*cbcr.x);
+        return float4(saturate(pq),1.0);
+    }
     float c = max(0.0, y - (16.0 / 255.0));
     float u = uv.x - (128.0 / 255.0);
     float v = uv.y - (128.0 / 255.0);
@@ -511,7 +535,7 @@ float4 ps_main(VertexOut input) : SV_Target
         lumaDesc.Height = static_cast<UINT>(height);
         lumaDesc.MipLevels = 1;
         lumaDesc.ArraySize = 1;
-        lumaDesc.Format = DXGI_FORMAT_R8_UNORM;
+        lumaDesc.Format = hdrP010 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
         lumaDesc.SampleDesc.Count = 1;
         lumaDesc.SampleDesc.Quality = 0;
         lumaDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -520,7 +544,7 @@ float4 ps_main(VertexOut input) : SV_Target
         chromaDesc = lumaDesc;
         chromaDesc.Width = static_cast<UINT>(width / 2);
         chromaDesc.Height = static_cast<UINT>(height / 2);
-        chromaDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+        chromaDesc.Format = hdrP010 ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
 
         ThrowIfFailed(device->CreateTexture2D(&lumaDesc, nullptr, &lumaTexture), "ID3D11Device::CreateTexture2D(embedded luma)");
         ThrowIfFailed(device->CreateTexture2D(&chromaDesc, nullptr, &chromaTexture), "ID3D11Device::CreateTexture2D(embedded chroma)");
@@ -618,6 +642,7 @@ float4 ps_main(VertexOut input) : SV_Target
         const float sourceHeight = static_cast<float>(std::max(frameHeight, 1));
         const float displayScale = viewport.Width / sourceWidth;
         PreviewConstants constants;
+        constants.hdrP010 = hdrP010 ? 1.f : 0.f;
         constants.lumaTexelWidth = 1.0f / sourceWidth;
         constants.lumaTexelHeight = 1.0f / sourceHeight;
         constants.sharpenAmount = displayScale > 1.01f
@@ -663,8 +688,12 @@ Nv12D3D11Presenter::~Nv12D3D11Presenter()
     impl_ = nullptr;
 }
 
-void Nv12D3D11Presenter::Attach(HWND hwnd)
+void Nv12D3D11Presenter::Attach(HWND hwnd, bool hdrP010)
 {
+    if (impl_->hdrP010 != hdrP010) {
+        impl_->ResetDevice();
+        impl_->hdrP010 = hdrP010;
+    }
     if (impl_->hwnd == hwnd && impl_->device) {
         return;
     }
@@ -737,6 +766,10 @@ void Nv12D3D11Presenter::SetLowLatency(bool enabled)
 bool Nv12D3D11Presenter::TryPresent(const FrameView& frame)
 {
     ValidateNv12Frame(frame);
+    if (impl_->hdrP010 != frame.hdrP010) {
+        impl_->ResetDevice();
+        impl_->hdrP010 = frame.hdrP010;
+    }
     if (impl_->hwnd == nullptr) {
         throw std::runtime_error("Embedded preview presenter has no target window");
     }
@@ -769,9 +802,10 @@ bool Nv12D3D11Presenter::TryPresent(const FrameView& frame)
         ThrowIfFailed(impl_->device->CreateShaderResourceView(frame.texture, &view, &impl_->chromaView), "GPU preview chroma view");
     } else {
         impl_->EnsureFrameTextures(frame.width, frame.height);
-        const std::size_t lumaBytes = static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
-        impl_->context->UpdateSubresource(impl_->lumaTexture.Get(), 0, nullptr, frame.data, static_cast<UINT>(frame.width), 0);
-        impl_->context->UpdateSubresource(impl_->chromaTexture.Get(), 0, nullptr, frame.data + lumaBytes, static_cast<UINT>(frame.width), 0);
+        const UINT pitch = frame.width * (frame.hdrP010 ? 2 : 1);
+        const std::size_t lumaBytes = size_t(pitch) * frame.height;
+        impl_->context->UpdateSubresource(impl_->lumaTexture.Get(), 0, nullptr, frame.data, pitch, 0);
+        impl_->context->UpdateSubresource(impl_->chromaTexture.Get(), 0, nullptr, frame.data + lumaBytes, pitch, 0);
     }
     impl_->frameWidth = frame.width;
     impl_->frameHeight = frame.height;

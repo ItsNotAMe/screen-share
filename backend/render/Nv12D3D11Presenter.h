@@ -41,6 +41,7 @@ public:
         const std::uint8_t* data = nullptr;
         std::size_t dataSize = 0;
         ID3D11Texture2D* texture = nullptr;
+        bool hdrP010 = false;
     };
 
     enum class ScaleMode {
@@ -54,7 +55,7 @@ public:
     Nv12D3D11Presenter(const Nv12D3D11Presenter&) = delete;
     Nv12D3D11Presenter& operator=(const Nv12D3D11Presenter&) = delete;
 
-    void Attach(HWND hwnd);
+    void Attach(HWND hwnd, bool hdrP010 = false);
     void Resize(std::uint32_t width, std::uint32_t height, bool redraw = true);
     void SetScaleMode(ScaleMode mode, bool redraw = true);
     void SetLinearSampling(bool enabled, bool redraw = true);

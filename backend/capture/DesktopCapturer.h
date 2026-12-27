@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -88,6 +89,8 @@ struct CaptureConfig {
     bool ownedNv12 = false;
     bool includeBgraReadback = true;
     bool hdrToSdr = true;
+    // Only retain extended-range pixels while a negotiated viewer wants them.
+    std::shared_ptr<std::atomic<bool>> hdrDemand;
     // Fallback when Windows cannot report the source monitor's SDR white.
     float hdrSdrWhiteNits = 203.0f;
     float hdrSdrBgraExposure = 0.88f;
@@ -111,6 +114,7 @@ struct CapturedFrame {
     Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> nv12Texture;
     uint32_t nv12TextureSubresource = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> hdrTexture;
     bool nv12GeneratedOnGpu = false;
     bool nv12OwnedAndComplete = false;
 };

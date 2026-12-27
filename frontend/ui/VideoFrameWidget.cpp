@@ -1,6 +1,7 @@
 #include "ui/VideoFrameWidget.h"
 
 #include "render/Nv12D3D11Presenter.h"
+#include "HdrPreview.h"
 
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
@@ -215,7 +216,7 @@ private:
                 const auto pixels = work.frame->native ? std::span<const uint8_t>{} : work.frame->pixels();
                 presented = presenter.Present(work.hwnd, work.width, work.height, work.smoothScaling,
                     work.lowLatency, {work.frame->width, work.frame->height, pixels.data(), pixels.size(),
-                        work.frame->native ? work.frame->native->texture() : nullptr});
+                        work.frame->native ? work.frame->native->texture() : nullptr, work.frame->hdrP010});
             } else if (active && (!expired || work.resizePending || work.smoothPending)) {
                 redrawn = presenter.Update(work.hwnd, work.width, work.height, work.smoothScaling, work.lowLatency);
             }
@@ -418,7 +419,7 @@ bool VideoFrameWidget::setVideoFrame(screenshare::SessionEvent::VideoFrame frame
         frameHeight_.store(frame.height, std::memory_order_relaxed);
     }
     if (d3dSurface_ == nullptr) {
-        QImage image = nv12ToRgb(frame);
+        QImage image = frame.hdrP010 ? HdrPreview(frame,{frame.width,frame.height}) : nv12ToRgb(frame);
         if (image.isNull()) {
             return false;
         }

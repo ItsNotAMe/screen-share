@@ -5,6 +5,7 @@
 #include "api/video/nv12_buffer.h"
 #include "media/webrtc/D3dVideoFrameBuffer.h"
 #include "media/webrtc/MappedVideoBuffer.h"
+#include "media/webrtc/HdrAv1.h"
 #include "libyuv/planar_functions.h"
 #include <functional>
 #include <limits>
@@ -116,6 +117,17 @@ public:
         result.inputMapping = screenshare::media::Mapping(frame->video_frame_buffer());
         result.receivedAt = receivedAt;
         auto buffer = screenshare::media::Unwrap(frame->video_frame_buffer());
+        if (auto* hdr = dynamic_cast<screenshare::media::HdrPicture*>(buffer.get())) {
+            result.hdrP010 = true;
+            result.retainedBytes = size_t(width)*height*3;
+            auto owner = std::make_shared<webrtc::scoped_refptr<webrtc::VideoFrameBuffer>>(std::move(buffer));
+            result.retainedPixels = std::shared_ptr<const uint8_t>(std::move(owner),
+                reinterpret_cast<const uint8_t*>(hdr->pixels.get()));
+            std::lock_guard lock(mutex_);
+            ++stats_.retained;
+            completion.success = true;
+            return result;
+        }
         if (auto* gpu = dynamic_cast<screenshare::media::D3dVideoFrameBuffer*>(buffer.get())) {
             result.native = std::make_shared<RetainedRoomGpuFrame>(webrtc::scoped_refptr<screenshare::media::D3dVideoFrameBuffer>(gpu), readbacks_);
             { std::lock_guard lock(mutex_); ++stats_.retained; ++stats_.gpuRetained; }

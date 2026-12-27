@@ -46,6 +46,7 @@ inline QualityLimit EffectiveQuality(QualityLimit choice, QualityLimit ceiling) 
     return selected && maximum && selected->height <= maximum->height ? choice : QualityLimit::Auto;
 }
 struct ViewerQuality {
+    std::atomic<bool> hdrRequested{false}, hdrFailed{false}, forceSdr{false};
     std::atomic<QualityLimit> requested{QualityLimit::Auto};
     std::atomic<QualityLimit> maximum{QualityLimit::Auto};
 };

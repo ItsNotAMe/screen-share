@@ -95,6 +95,7 @@ private:
             return false;
         }
     }
+    bool hdr_ = false;
     FramePresentationFactory factory_;
     std::unique_ptr<FramePresentationBackend> backend_;
     screenshare::media::PresentationRecovery recovery_;

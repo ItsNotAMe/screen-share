@@ -1,3 +1,4 @@
+#include "HdrAv1.h"
 #include "media/webrtc/MfVideoDecoderFactory.h"
 #include "media/CodecDiagnostics.h"
 #include "media/webrtc/OwnedNv12Buffer.h"
@@ -259,8 +260,10 @@ MfVideoDecoderFactory::DeviceFactory MfVideoDecoderFactory::PrepareViewerDevice(
 }
 
 std::vector<webrtc::SdpVideoFormat> MfVideoDecoderFactory::GetSupportedFormats() const {
-    return {{"H264", {{"profile-level-id", "640034"}, {"level-asymmetry-allowed", "1"}, {"packetization-mode", "1"}}},
+    std::vector<webrtc::SdpVideoFormat> formats = {{"H264", {{"profile-level-id", "640034"}, {"level-asymmetry-allowed", "1"}, {"packetization-mode", "1"}}},
         {"H264", {{"profile-level-id", "42e01f"}, {"level-asymmetry-allowed", "1"}, {"packetization-mode", "1"}}}};
+    if (hdr_) formats.push_back(webrtc::SdpVideoFormat::AV1Profile0());
+    return formats;
 }
 
 webrtc::VideoDecoderFactory::CodecSupport MfVideoDecoderFactory::QueryCodecSupport(
@@ -273,6 +276,7 @@ webrtc::VideoDecoderFactory::CodecSupport MfVideoDecoderFactory::QueryCodecSuppo
 std::unique_ptr<webrtc::VideoDecoder> MfVideoDecoderFactory::Create(
     const webrtc::Environment&, const webrtc::SdpVideoFormat& format) {
     if (!QueryCodecSupport(format, false, std::nullopt).is_supported) return nullptr;
+    if (format.name == "AV1") return CreateHdrDecoder(viewer_);
     return std::make_unique<MfVideoDecoder>(preferHardware_, deviceFactory_, hardwareQuarantined_, diagnostics_);
 }
 } // namespace screenshare::media

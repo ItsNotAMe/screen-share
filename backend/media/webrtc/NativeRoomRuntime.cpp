@@ -42,6 +42,24 @@ class NativeRoomRuntime final : public v2::RoomRuntime {
         webrtc::scoped_refptr<CaptureVideoSource> source;
         webrtc::scoped_refptr<webrtc::RtpSenderInterface> sender;
         ViewerStreamSettings settings;
+        bool sendingHdr = false;
+        std::chrono::steady_clock::time_point nextCodecChange{};
+        void SelectCodec(bool hdr, std::chrono::steady_clock::time_point now) {
+            if (hdr==sendingHdr || now<nextCodecChange) return;
+            auto parameters = sender->GetParameters();
+            if (parameters.encodings.size()!=1) return;
+            nextCodecChange = now + std::chrono::milliseconds(500);
+            for (const auto& codec : parameters.codecs) {
+                if (codec.name != (hdr ? "AV1" : "H264")) continue;
+                parameters.encodings.front().codec = codec;
+                if (sender->SetParameters(parameters).ok()) {
+                    sendingHdr = hdr;
+                    events->Event(hdr ? "video-av1-hdr" : "video-h264-sdr");
+                    return;
+                }
+            }
+            if (hdr) *source->hdrFailed = true;
+        }
         GamingVideoLimit gamingLimit;
         uint64_t attemptedRevision = 0;
         bool settingsRejected = false;
@@ -414,6 +432,7 @@ public:
             if (identity_.host && options_.preferences.aggregateUploadLimitBps) ++settingsRevision_;
         }
         int captureFps = 0;
+        bool retainHdr = false;
         for (auto it = peers_.begin(); it != peers_.end();) {
             auto& entry = *it->second;
             if (entry.retired) { it = peers_.erase(it); continue; }
@@ -472,6 +491,11 @@ public:
                 entry.negotiation->ready() && status && !status->peerClosed &&
                 status->state == PeerLifecycleState::Connected && entry.settings.revision() != 0 &&
                 entry.settings.appliedVideoBitrateBps() > 0;
+            if (deliverFrames && options_.hdrDemand) {
+                const bool wants = entry.telemetry->WantsHdr() && !*entry.source->hdrFailed;
+                retainHdr |= wants;
+                entry.SelectCodec(wants && entry.source->hdrAvailable, now);
+            }
             entry.deliverFrames->store(deliverFrames, std::memory_order_relaxed);
             if (deliverFrames) captureFps = std::max(captureFps, entry.settings.preferences()->fps);
             if (!entry.removing && !entry.negotiation->closed()) {
@@ -518,6 +542,7 @@ public:
             }
             ++it;
         }
+        if (identity_.host && options_.hdrDemand) options_.hdrDemand->store(retainHdr);
         if (identity_.host && options_.captureDemand) options_.captureDemand->store(captureFps, std::memory_order_relaxed);
     }
     std::shared_future<void> BeginStop() override {

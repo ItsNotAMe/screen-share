@@ -5,7 +5,7 @@
 namespace {
 class NativeFramePresentation final : public FramePresentationBackend {
     screenshare::Nv12D3D11Presenter presenter_;
-    bool lowLatency_ = false;
+    bool lowLatency_ = false, hdrP010_ = false;
     screenshare::PresentationOutcome outcome_ = screenshare::PresentationOutcome::Unknown;
 public:
     bool Present(HWND window, uint32_t width, uint32_t height, bool smooth,
@@ -14,6 +14,7 @@ public:
         if (!window || !IsWindow(window)) { Reset(); outcome_ = screenshare::PresentationOutcome::Unavailable; return false; }
         outcome_ = screenshare::PresentationTargetBlockReason(window);
         if (outcome_ != screenshare::PresentationOutcome::Unknown) return false;
+        hdrP010_ = frame.hdrP010;
         Prepare(window, width, height, smooth, lowLatency, scale);
         const bool result = presenter_.TryPresent(frame);
         outcome_ = presenter_.lastOutcome(); return result;
@@ -32,7 +33,7 @@ public:
         if (lowLatency_ != lowLatency) {
             presenter_.Reset(); presenter_.SetLowLatency(lowLatency); lowLatency_ = lowLatency;
         }
-        presenter_.Attach(window);
+        presenter_.Attach(window, hdrP010_);
         // Qt supplies logical dimensions; DXGI uses actual HWND client pixels.
         // Feeding a different size on every frame triggers Resize's redraw of
         // the old image, consuming the one-frame queue before TryPresent runs.
@@ -61,6 +62,12 @@ std::unique_ptr<FramePresentationBackend> CreateNativeFramePresentation() {
 bool FramePresentationSession::Present(HWND window, uint32_t width, uint32_t height, bool smooth,
     bool lowLatency, const screenshare::Nv12D3D11Presenter::FrameView& frame,
     screenshare::Nv12D3D11Presenter::ScaleMode scale) {
+    // An unsupported HDR swap chain must not make the SDR fallback terminal.
+    if (hdr_ != frame.hdrP010) {
+        Clear();
+        backend_.reset();
+        hdr_ = frame.hdrP010;
+    }
     return Run([&](auto& backend) { return backend.Present(window, width, height, smooth, lowLatency, frame, scale); }, true);
 }
 

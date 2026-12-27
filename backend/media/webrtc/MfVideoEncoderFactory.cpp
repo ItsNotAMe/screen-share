@@ -1,3 +1,4 @@
+#include "HdrAv1.h"
 #include "media/webrtc/MfVideoEncoderFactory.h"
 #include "media/webrtc/EncoderRetirement.h"
 #include "media/CodecDiagnostics.h"
@@ -483,10 +484,16 @@ private:
 };
 }
 std::vector<webrtc::SdpVideoFormat> MfVideoEncoderFactory::GetSupportedFormats() const {
-    return {{"H264", {{"profile-level-id", "640034"}, {"level-asymmetry-allowed", "1"}, {"packetization-mode", "1"}}}};
+    std::vector<webrtc::SdpVideoFormat> formats = {{"H264", {{"profile-level-id", "640034"}, {"level-asymmetry-allowed", "1"}, {"packetization-mode", "1"}}}};
+    if (hdr_) formats.push_back(webrtc::SdpVideoFormat::AV1Profile0());
+    return formats;
 }
 webrtc::VideoEncoderFactory::CodecSupport MfVideoEncoderFactory::QueryCodecSupport(
     const webrtc::SdpVideoFormat& format, std::optional<std::string> mode, std::optional<webrtc::Resolution> size) const {
+    if (format.name == "AV1")
+        return {hdr_ && format.IsCodecInList(GetSupportedFormats()) && (!mode || *mode == "L1T1") &&
+            (!size || (size->width >= 16 && size->width <= 3840 && size->height >= 16 &&
+                size->height <= 2160 && !(size->width % 2) && !(size->height % 2))), true};
     const auto level = format.parameters.find("profile-level-id");
     // IsCodecInList compares profiles, not levels. Until per-level MF limits are
     // implemented, only accept the explicit 1080p and UHD limits below.
@@ -499,6 +506,7 @@ webrtc::VideoEncoderFactory::CodecSupport MfVideoEncoderFactory::QueryCodecSuppo
 std::unique_ptr<webrtc::VideoEncoder> MfVideoEncoderFactory::Create(const webrtc::Environment&,
     const webrtc::SdpVideoFormat& format) {
     if (!QueryCodecSupport(format, std::nullopt, std::nullopt).is_supported) return nullptr;
+    if (format.name == "AV1") return CreateHdrEncoder();
     return std::make_unique<MfVideoEncoder>(hardware_,format.parameters.at("profile-level-id")=="640034"?52:42, diagnostics_, retirement_);
 }
 }

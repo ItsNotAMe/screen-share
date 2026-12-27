@@ -15,7 +15,9 @@ public:
         std::optional<std::string>, std::optional<webrtc::Resolution>) const override;
     std::unique_ptr<webrtc::VideoEncoder> Create(const webrtc::Environment&,
         const webrtc::SdpVideoFormat&) override;
+    void EnableHdr() { hdr_ = true; }
 private:
+    bool hdr_ = false;
     std::shared_ptr<MfHardwareSession> hardware_;
     std::shared_ptr<DiagnosticHistory> diagnostics_;
     std::shared_ptr<EncoderRetirement> retirement_;

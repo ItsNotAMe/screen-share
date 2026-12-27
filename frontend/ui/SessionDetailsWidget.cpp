@@ -138,7 +138,7 @@ void SessionDetailsWidget::Update(const RoomStatus& status) {
     }
     Refresh();
 }
-void SessionDetailsWidget::SetVideo(QSize size,double fps) {videoSize_=size;videoFps_=fps;Refresh();}
+void SessionDetailsWidget::SetVideo(QSize size,double fps,bool hdr) {hdr_=hdr;videoSize_=size;videoFps_=fps;Refresh();}
 void SessionDetailsWidget::SelectPeer(const QString& id) {if(peer_) {const int index=peer_->findData(id);if(index>=0)peer_->setCurrentIndex(index);}}
 QString SessionDetailsWidget::SelectedPeer() const {return peer_?peer_->currentData().toString():QString();}
 void SessionDetailsWidget::Refresh() {
@@ -181,7 +181,7 @@ void SessionDetailsWidget::Refresh() {
             peer->appliedRevision && !peer->appliedVideoBitrateBps?"Paused by upload allowance":
             peer->appliedRevision<status_.stream.requestedRevision?"Applying settings":
             peer->observedRevision?"Sending video":"Waiting for source";
-    } else if(active && !host_ && videoSize_.isValid())video=videoFps_>0?"Receiving video":"No new video frames";
+    } else if(active && !host_ && videoSize_.isValid())video=videoFps_>0?(hdr_?"Receiving video · HDR10":"Receiving video"):"No new video frames";
     Value("detailsVideoState",video);
     if(host_) {
         Value("detailsEncodedSize",active && peer && peer->observedRevision?Size(peer->width,peer->height):unavailable);

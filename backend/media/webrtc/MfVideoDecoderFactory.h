@@ -8,6 +8,7 @@
 
 namespace screenshare::media {
 class D3dVideoDevice;
+struct ViewerQuality;
 class MfVideoDecoderFactory final : public webrtc::VideoDecoderFactory {
 public:
     using DeviceFactory = std::function<std::shared_ptr<D3dVideoDevice>()>;
@@ -20,7 +21,10 @@ public:
         std::optional<webrtc::Resolution>) const override;
     std::unique_ptr<webrtc::VideoDecoder> Create(const webrtc::Environment&,
         const webrtc::SdpVideoFormat&) override;
+    void EnableHdr(std::shared_ptr<ViewerQuality> viewer) { hdr_ = true; viewer_ = std::move(viewer); }
 private:
+    bool hdr_ = false;
+    std::shared_ptr<ViewerQuality> viewer_;
     bool preferHardware_;
     DeviceFactory deviceFactory_;
     std::shared_ptr<DiagnosticHistory> diagnostics_;

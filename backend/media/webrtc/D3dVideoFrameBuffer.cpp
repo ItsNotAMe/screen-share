@@ -57,7 +57,11 @@ webrtc::scoped_refptr<D3dVideoFrameBuffer> D3dVideoDevice::RetainCapture(const C
     if (retired()) throw CaptureDeviceLostError(DXGI_ERROR_DEVICE_REMOVED);
     if (!frame.nv12OwnedAndComplete || frame.nv12TextureSubresource != 0 || frame.d3dDevice.Get() != device_.Get())
         throw std::invalid_argument("Capture frame is not completed/owned by this device");
-    return webrtc::make_ref_counted<D3dVideoFrameBuffer>(shared_from_this(), frame.nv12Texture, frame.width, frame.height);
+    auto buffer = webrtc::make_ref_counted<D3dVideoFrameBuffer>(shared_from_this(), frame.nv12Texture, frame.width, frame.height);
+    buffer->hdrTexture_ = frame.hdrTexture;
+    buffer->studioPq_ = frame.displayColorSpace == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
+    buffer->hdrRect_ = {0, 0, frame.width, frame.height};
+    return buffer;
 }
 D3dVideoDevice::~D3dVideoDevice() {
     owner_->Stop();
@@ -216,6 +220,9 @@ webrtc::scoped_refptr<D3dVideoFrameBuffer> D3dVideoFrameBuffer::Scale(int width,
     // Busy/failure results are not cached; the next frame can retry normally.
     auto output = owner_->Scale(texture_.Get(), width, height, left, top, imageWidth, imageHeight);
     if (!output || retired()) return nullptr;
+    output->hdrTexture_ = hdrTexture_;
+    output->studioPq_ = studioPq_;
+    output->hdrRect_ = {left, top, imageWidth, imageHeight};
     if (scaled_.size() == 4) scaled_.erase(scaled_.begin());
     scaled_.push_back({geometry, output});
     return output;

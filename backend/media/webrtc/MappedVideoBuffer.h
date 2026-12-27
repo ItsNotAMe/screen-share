@@ -3,6 +3,8 @@
 #include "media/StreamPreferences.h"
 #include "api/video/video_frame_buffer.h"
 #include "api/make_ref_counted.h"
+#include <atomic>
+#include <memory>
 
 namespace screenshare::media {
 // Retains the original GPU/CPU buffer without copies. Only our codec boundary
@@ -17,6 +19,7 @@ public:
     int height() const override { return buffer->height(); }
     webrtc::scoped_refptr<webrtc::I420BufferInterface> ToI420() override { return buffer->ToI420(); }
     const webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer;
+    std::shared_ptr<std::atomic<bool>> hdrFailed;
     const input::FrameMapping mapping;
     // Snapshot from the same settings revision as this frame's adaptation.
     const std::optional<StreamPreset> preset;

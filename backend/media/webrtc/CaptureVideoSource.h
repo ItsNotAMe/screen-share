@@ -21,6 +21,8 @@ namespace screenshare::media {
 using SourceSettingsStats = SourceVideoStatus;
 class CaptureVideoSource : public webrtc::VideoTrackSource {
 public:
+    std::atomic<bool> hdrAvailable{false};
+    const std::shared_ptr<std::atomic<bool>> hdrFailed = std::make_shared<std::atomic<bool>>(false);
     bool is_screencast() const override { return true; }
     std::optional<bool> needs_denoising() const override { return false; }
     void Configure(const StreamPreferences& preferences, uint64_t revision) {
@@ -42,7 +44,12 @@ public:
         std::optional<int> fixedFps;
         buffer = Adapt(std::move(buffer), timestamp, mapping, preset, fixedFps);
         if (!buffer) return;
+        const auto* native = dynamic_cast<D3dVideoFrameBuffer*>(buffer.get());
+        hdrAvailable = native && native->HdrTexture();
         buffer = WithMapping(std::move(buffer), mapping, preset, fixedFps);
+        if (hdrAvailable) {
+            if (auto* mapped = dynamic_cast<MappedVideoBuffer*>(buffer.get())) mapped->hdrFailed = hdrFailed;
+        }
         broadcaster_.OnFrame(webrtc::VideoFrame::Builder().set_video_frame_buffer(std::move(buffer))
             .set_timestamp_us(timestamp).build());
     }
