@@ -77,9 +77,9 @@ try {
         -ZipPath build/release/ScreenShare-release-windows-x64.zip `
         -InstallerPath "build/release/ScreenShare-Setup-$version-windows-x64.exe" `
         -OutputPath $manifest -Notes @(
-            'Choose a quality limit while watching, up to the resolution being shared. Lower limits reduce the video bitrate budget for your stream.',
-            'Turn on room notification sounds for joins, departures, new viewers and control requests.',
-            'Improved 4K sharing when viewers join, leave or change resolution, especially under CPU load.'
+            'Corrected brightness and colors when sharing from an HDR display.',
+            'Compatible viewers can watch in HDR while others keep watching in SDR. Supported NVIDIA GPUs can decode HDR video in hardware.',
+            'Improved frame rates during the first seconds of a 4K stream.'
         )
     & "$PSScriptRoot/sign-update-manifest.ps1" -ManifestPath $manifest -PrivateKeyPath $privateKey -PublicKeyPath $publicKey -PassphraseFile $passphrase
     & "$PSScriptRoot/verify-update-manifest.ps1" -ManifestPath $manifest -PublicKeyPath $publicKey
