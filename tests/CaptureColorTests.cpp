@@ -123,6 +123,23 @@ struct CaptureColorTest {
         }
     }
 
+    void NeutralRamp()
+    {
+        // Two pixels per shade so no chroma sample straddles a boundary.
+        std::vector<uint32_t> row;
+        for (unsigned gray = 0; gray < 256; ++gray)
+            row.insert(row.end(), 2, 0xff000000u | gray * 0x010101u);
+        const auto frame = Convert(DXGI_FORMAT_B8G8R8A8_UNORM, row);
+        const auto cpu = ConvertBgraToNv12(frame.pixels.data(), frame.rowPitch, frame.width, frame.height);
+        const auto tinted = [&](const auto& pixels) {
+            return std::count_if(pixels.begin() + frame.width * frame.height, pixels.end(),
+                [](std::byte value) { return value != std::byte{128}; });
+        };
+        std::cout << "Non-neutral chroma samples GPU " << tinted(frame.nv12Pixels)
+                  << ", CPU " << tinted(cpu) << '\n';
+        Check(!tinted(frame.nv12Pixels) && !tinted(cpu), "neutral ramp has color cast");
+    }
+
     void Run()
     {
         // Probe the actual monitor when one exists, then inject independent
@@ -160,6 +177,7 @@ struct CaptureColorTest {
         capture.SetTargetSize(0, 0);
         std::cout << "Native SDR";
         Verify(Convert(DXGI_FORMAT_B8G8R8A8_UNORM, sdr));
+        NeutralRamp();
     }
 };
 }

@@ -1474,7 +1474,8 @@ float Bt709LimitedLuma(float3 rgb)
 
 float2 Bt709LimitedChroma(float3 rgb)
 {
-    float u = (128.0 / 255.0) + dot(rgb, float3(-26.0, -87.0, 112.0)) / 256.0;
+    // Keep both chroma rows zero-sum so equal RGB maps to exactly neutral UV.
+    float u = (128.0 / 255.0) + dot(rgb, float3(-26.0, -86.0, 112.0)) / 256.0;
     float v = (128.0 / 255.0) + dot(rgb, float3(112.0, -102.0, -10.0)) / 256.0;
     return saturate(float2(u, v));
 }

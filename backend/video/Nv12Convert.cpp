@@ -97,7 +97,8 @@ std::vector<std::byte> ConvertBgraToNv12(const std::byte* data, uint32_t rowPitc
                 const uint8_t b = pixel[0];
                 const uint8_t g = pixel[1];
                 const uint8_t r = pixel[2];
-                uSum += ((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128;
+                // Match the zero-sum chroma weights in the capture shader.
+                uSum += ((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128;
                 vSum += ((112 * r - 102 * g - 10 * b + 128) >> 8) + 128;
             }
 
