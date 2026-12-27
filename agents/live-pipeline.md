@@ -17,10 +17,13 @@ request over the existing peer telemetry channel. With demand, retain a
 snapshot of the original scRGB or PQ texture before SDR conversion. An eligible
 sender switches only that viewer to AV1 using the negotiated RTP parameters.
 The encoder scales directly into P010 and carries the exact input mapping in
-per-picture metadata. The viewer decodes with dav1d and submits BT.2020 PQ to
-a 10-bit flip swap chain. No room-service changes or second media track.
-A failed encoder or overloaded decoder falls back to SDR for the affected
-viewer. See the hardware checks in docs/testing.md.
+per-picture metadata. Auto viewers try NVDEC on the active D3D11 adapter.
+Keep both 10-bit planes on the GPU through the BT.2020 PQ swap chain. CPU
+readback is reserved for thumbnails, offscreen rendering and assertions.
+Software mode, unavailable drivers and hardware failures use dav1d. After
+losing GPU references, resume on a keyframe with its own input mapping.
+A failed encoder or overloaded decoder falls back to SDR for just that viewer.
+No room-service changes or second media track. See docs/testing.md.
 
 2026-11-23 room signaling recovery: count one outage from a transport failure
 or timeout until the next authoritative snapshot. Failed handshake retries

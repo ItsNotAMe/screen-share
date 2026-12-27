@@ -119,6 +119,14 @@ public:
         auto buffer = screenshare::media::Unwrap(frame->video_frame_buffer());
         if (auto* hdr = dynamic_cast<screenshare::media::HdrPicture*>(buffer.get())) {
             result.hdrP010 = true;
+            if (hdr->native) {
+                result.native = hdr->native;
+                std::lock_guard lock(mutex_);
+                ++stats_.retained;
+                ++stats_.gpuRetained;
+                completion.success = true;
+                return result;
+            }
             result.retainedBytes = size_t(width)*height*3;
             auto owner = std::make_shared<webrtc::scoped_refptr<webrtc::VideoFrameBuffer>>(std::move(buffer));
             result.retainedPixels = std::shared_ptr<const uint8_t>(std::move(owner),

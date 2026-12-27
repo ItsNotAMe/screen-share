@@ -31,6 +31,13 @@ a driver supporting NVENC API 13. They use generated textures.
 
 - `HdrAv1Tests --bench` checks PQ levels, bitrate updates, control mapping,
   and encode/decode times at 360p, 1080p and 2160p.
+- `HdrAv1Tests --compare` requires NVDEC 10-bit AV1 support as well. It
+  encodes a moving 1080p and 2160p clip once each, then alternates dav1d and
+  NVDEC across three rounds. Each pass excludes 20 warmup frames and times
+  240 frames at 60 FPS and uncapped. CPU is process time normalized across
+  logical processors. Decode times include the handoff to the sink, excluding
+  presentation, readback and encoding. It also checks missing hardware, device
+  failure between keyframes, retained textures and exact 10-bit Y/UV agreement.
 - `HdrAv1Tests --display` also needs an HDR monitor. It exercises the actual
   player swap chain on a private desktop. An occluded present checks resource
   creation and color-space selection, not emitted light.

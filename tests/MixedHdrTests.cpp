@@ -53,16 +53,23 @@ struct CaptureColorTest final : ICaptureSource {
 #include <deque>
 
 struct Frames final : webrtc::VideoSinkInterface<webrtc::VideoFrame> {
-    std::atomic<int> hdr{0},sdr{0},bad{0},height{0};
+    std::atomic<int> hdr{0},gpu{0},sdr{0},bad{0},height{0};
     void OnFrame(const webrtc::VideoFrame& frame) override {
         height=frame.height();
         auto pixels = Unwrap(frame.video_frame_buffer());
         if (auto* image = dynamic_cast<HdrPicture*>(pixels.get())) {
-            const int peak=image->pixels[image->width()*3/4]>>6;
+            // Sample native output at most once per second. A readback on
+            // every frame would measure PCIe transfers instead of playback.
+            std::optional<int> peak;
+            if (!image->native || (++gpu % 60)==1) {
+                const auto* data = image->native ?
+                    reinterpret_cast<const uint16_t*>(image->native->pixels().data()) : image->pixels.get();
+                peak = data[image->width()*3/4]>>6;
+            }
             const auto mapping=Mapping(frame.video_frame_buffer());
-            if (mapping.generation!=42 || peak<690) {
+            if (mapping.generation!=42 || (peak && *peak<690)) {
                 if (++bad<=3) std::cerr<<"Invalid HDR frame: generation "<<mapping.generation
-                                        <<" peak "<<peak<<" height "<<frame.height()<<std::endl;
+                                        <<" peak "<<peak.value_or(-1)<<" height "<<frame.height()<<std::endl;
             }
             ++hdr;
         } else ++sdr;
@@ -210,7 +217,7 @@ int main(int argc,char** argv) {
             }
             Check(!a->bad && !b->hdr);
         } catch (const std::exception& e) { result=1;std::cerr<<e.what()<<'\n'; }
-        std::cerr<<"HDR "<<a->hdr<<" SDR "<<a->sdr<<" bad "<<a->bad<<" other "<<b->sdr<<" demand "<<*demand<<'\n';
+        std::cerr<<"GPU "<<a->gpu<<" HDR "<<a->hdr<<" SDR "<<a->sdr<<" bad "<<a->bad<<" other "<<b->sdr<<" demand "<<*demand<<'\n';
         std::vector<std::shared_future<void>> stops;
         run([&]{ for(auto& p:peers) if(p) stops.push_back(p->BeginStop()); });
         Wait([&]{

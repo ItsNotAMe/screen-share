@@ -77,12 +77,13 @@ inline DiagnosticRecord TransportDiagnostics(const webrtc::RTCStatsReport& repor
         put("FreezeSeconds", value->total_freezes_duration); put("Width", value->frame_width); put("Height", value->frame_height);
         put("NackCount", value->nack_count); put("PliCount", value->pli_count);
         if (kind == "video") label("decoder", value->decoder_implementation,
-            {"Media Foundation H264 (CPU NV12)", "Media Foundation H264 (D3D11 NV12)"});
+            {"Media Foundation H264 (CPU NV12)", "Media Foundation H264 (D3D11 NV12)",
+             "NVDEC AV1 HDR10", "dav1d AV1 HDR10"});
         if (value->codec_id) {
             const auto* codec = report.Get(*value->codec_id);
             if (codec && std::string_view(codec->type()) == webrtc::RTCCodecStats::kType)
                 result.labels[kind + "Codec"] = DiagnosticLabel(codec->cast_to<webrtc::RTCCodecStats>().mime_type,
-                    {"video/H264", "audio/opus"});
+                    {"video/H264", "video/AV1", "audio/opus"});
         }
     }
     for (const auto* value : report.GetStatsOfType<webrtc::RTCOutboundRtpStreamStats>()) {
@@ -96,7 +97,7 @@ inline DiagnosticRecord TransportDiagnostics(const webrtc::RTCStatsReport& repor
         put("TargetBps", value->target_bitrate); put("RetransmittedPackets", value->retransmitted_packets_sent);
         put("KeyFrames", value->key_frames_encoded); put("NackCount", value->nack_count); put("PliCount", value->pli_count);
         if (kind == "video") {
-            label("encoder", value->encoder_implementation, {"Media Foundation H264 hardware (D3D11/NV12)", "Media Foundation H264 software (CPU I420/NV12)"});
+            label("encoder", value->encoder_implementation, {"Media Foundation H264 hardware (D3D11/NV12)", "Media Foundation H264 software (CPU I420/NV12)", "NVENC AV1 HDR10"});
             label("qualityLimitation", value->quality_limitation_reason, {"none", "cpu", "bandwidth", "other"});
         }
     }

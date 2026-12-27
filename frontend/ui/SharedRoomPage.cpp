@@ -199,7 +199,7 @@ public:
         if(frame.native){
             if(gpuPending || (lastGpuAttempt.isValid() && lastGpuAttempt.elapsed()<4000))return;
             auto native=std::dynamic_pointer_cast<const RetainedRoomGpuFrame>(frame.native);
-            if(!native)return;
+            if(!native && !frame.hdrP010)return;
             const QSize fit=QSize(frame.width,frame.height).scaled(112,68,Qt::KeepAspectRatio);
             const QSize size(qMax(2,fit.width()&~1),qMax(2,fit.height()&~1));
             auto* work=new QFutureWatcher<QImage>(this);
@@ -209,10 +209,11 @@ public:
                 poster=QPixmap::fromImage(image);sampled.start();expiry.start(20000);update();
             });
             QPromise<QImage> result;work->setFuture(result.future());gpuPending=true;lastGpuAttempt.start();
-            QThreadPool::globalInstance()->start([native=std::move(native),size,result=std::move(result)]() mutable {
+            QThreadPool::globalInstance()->start([native=std::move(native),frame,size,result=std::move(result)]() mutable {
                 result.start();QImage image;
                 try{
-                    if(auto scaledBuffer=native->thumbnail(size.width(),size.height())){
+                    if(frame.hdrP010) image=HdrPreview(frame,size);
+                    else if(auto scaledBuffer=native->thumbnail(size.width(),size.height())){
                         QImage pixels(size,QImage::Format_RGB32);
                         if(!pixels.isNull() && !libyuv::NV12ToARGB(scaledBuffer->DataY(),scaledBuffer->StrideY(),scaledBuffer->DataUV(),scaledBuffer->StrideUV(),
                             pixels.bits(),int(pixels.bytesPerLine()),size.width(),size.height()))image=std::move(pixels);

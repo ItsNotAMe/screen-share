@@ -216,7 +216,8 @@ private:
                 const auto pixels = work.frame->native ? std::span<const uint8_t>{} : work.frame->pixels();
                 presented = presenter.Present(work.hwnd, work.width, work.height, work.smoothScaling,
                     work.lowLatency, {work.frame->width, work.frame->height, pixels.data(), pixels.size(),
-                        work.frame->native ? work.frame->native->texture() : nullptr, work.frame->hdrP010});
+                        work.frame->native ? work.frame->native->texture() : nullptr, work.frame->hdrP010,
+                        work.frame->native ? work.frame->native->chromaTexture() : nullptr});
             } else if (active && (!expired || work.resizePending || work.smoothPending)) {
                 redrawn = presenter.Update(work.hwnd, work.width, work.height, work.smoothScaling, work.lowLatency);
             }

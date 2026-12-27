@@ -16,6 +16,8 @@ class NativeNv12Frame {
 public:
     virtual ~NativeNv12Frame() = default;
     virtual ID3D11Texture2D* texture() const = 0;
+    // Separate R16 and RG16 planes for native HDR. NV12 uses a single texture.
+    virtual ID3D11Texture2D* chromaTexture() const { return nullptr; }
     virtual std::span<const uint8_t> pixels() const = 0;
 };
 // Packed, visible-aperture NV12. Retained pixels are immutable and their owner

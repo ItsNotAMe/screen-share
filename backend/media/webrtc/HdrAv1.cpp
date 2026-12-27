@@ -156,21 +156,60 @@ Metadata Pack(input::FrameMapping m) {
     }
     return data;
 }
+input::FrameMapping ReadMapping(const uint8_t* p) {
+    input::FrameMapping m;
+    for (int n=0;n<8;++n) m.generation = (m.generation<<8) | *p++;
+    for (auto* x : {&m.width,&m.height,&m.left,&m.top,&m.imageWidth,&m.imageHeight}) {
+        *x = uint16_t(p[0]*256+p[1]);
+        p+=2;
+    }
+    return m.Valid() ? m : input::FrameMapping{};
+}
 input::FrameMapping Unpack(const Dav1dPicture& picture) {
     for (size_t i=0;i<picture.n_itut_t35;++i) {
         const auto& t = picture.itut_t35[i];
-        if (t.country_code!=0xb5 || t.payload_size!=Metadata{}.size()-1 || memcmp(t.payload,"SSMA\1",5)) continue;
-        input::FrameMapping m;
-        const auto* p = t.payload+5;
-        for (int n=0;n<8;++n) m.generation = (m.generation<<8) | *p++;
-        for (auto* x : {&m.width,&m.height,&m.left,&m.top,&m.imageWidth,&m.imageHeight}) {
-            *x = uint16_t(p[0]*256+p[1]);
-            p+=2;
-        }
-        if (m.Valid()) return m;
+        if (t.country_code==0xb5 && t.payload_size==Metadata{}.size()-1 && !memcmp(t.payload,"SSMA\1",5))
+            return ReadMapping(t.payload+5);
     }
     return {};
 }
+
+// NVDEC supplies pixels, not the frame's T.35 payload. Walk the bounded,
+// length-delimited OBUs produced by WebRTC. Never search compressed tile data
+// for a marker, nor carry forward control coordinates from an earlier picture.
+struct HdrPacket {
+    input::FrameMapping mapping;
+    bool sequence = false;
+    bool Parse(std::span<const uint8_t> bytes) {
+        for (unsigned i=0; !bytes.empty() && i<256; ++i) {
+            const uint8_t header = bytes[0];
+            const unsigned type = (header>>3)&15;
+            size_t pos = 1 + ((header>>2)&1);
+            if ((header&0x81) || !(header&2)) return false;
+            uint64_t size = 0;
+            for (unsigned shift=0;;shift+=7) {
+                if (pos>=bytes.size() || shift>=56) return false;
+                const auto value = bytes[pos++];
+                size |= uint64_t(value&127)<<shift;
+                if (!(value&128)) break;
+            }
+            if (size>bytes.size()-pos) return false;
+            if (type==1) {
+                Dav1dSequenceHeader seq{};
+                if (sequence || dav1d_parse_sequence_header(&seq,bytes.data(),pos+size)<0 ||
+                    seq.hbd!=1 || seq.layout!=DAV1D_PIXEL_LAYOUT_I420 || seq.pri!=9 || seq.trc!=16 ||
+                    seq.mtrx!=9 || seq.color_range || seq.max_width>3840 || seq.max_height>2160)
+                    return false;
+                sequence = true;
+            } else if (type==5 && size==Metadata{}.size()+2 &&
+                       !memcmp(bytes.data()+pos,"\4\xb5SSMA\1",7) && bytes[pos+size-1]==0x80) {
+                mapping = ReadMapping(bytes.data()+pos+7);
+            }
+            bytes = bytes.subspan(pos+size);
+        }
+        return bytes.empty();
+    }
+};
 
 class EncodeSession {
     NV_ENCODE_API_FUNCTION_LIST api{NV_ENCODE_API_FUNCTION_LIST_VER};
@@ -362,6 +401,10 @@ public:
 
 class HdrDecoder final : public webrtc::VideoDecoder {
     Dav1dContext* decoder = nullptr;
+    std::unique_ptr<HdrHardwareDecoder> gpu;
+    HdrDecoderFactory openHardware;
+    std::atomic<bool> hardwareActive{false};
+    bool needsKeyframe = false;
     webrtc::DecodedImageCallback* sink = nullptr;
     std::shared_ptr<ViewerQuality> quality;
     unsigned failures = 0;
@@ -387,11 +430,20 @@ class HdrDecoder final : public webrtc::VideoDecoder {
         return WEBRTC_VIDEO_CODEC_ERROR;
     }
 public:
-    explicit HdrDecoder(std::shared_ptr<ViewerQuality> state) : quality(std::move(state)) {}
+    HdrDecoder(std::shared_ptr<ViewerQuality> state, HdrDecoderFactory open) : openHardware(open), quality(std::move(state)) {}
     ~HdrDecoder() override { Release(); }
     bool Configure(const Settings& settings) override {
         if (decoder) dav1d_close(&decoder);
         if (settings.codec_type()!=webrtc::kVideoCodecAV1) return false;
+        gpu.reset();
+        hardwareActive = false;
+        needsKeyframe = false;
+        if (openHardware) {
+            try { gpu = openHardware(); hardwareActive = bool(gpu); }
+            catch (const std::exception& e) {
+                RTC_LOG(LS_INFO) << "Using dav1d for HDR: " << e.what();
+            }
+        }
         Dav1dSettings config;
         dav1d_default_settings(&config);
         config.max_frame_delay = 1;
@@ -411,14 +463,43 @@ public:
     }
     int32_t Release() override {
         if (decoder) dav1d_close(&decoder);
+        gpu.reset();
+        hardwareActive = false;
         sink = nullptr;
         return WEBRTC_VIDEO_CODEC_OK;
     }
-    DecoderInfo GetDecoderInfo() const override { return {"dav1d AV1 HDR10",false}; }
+    DecoderInfo GetDecoderInfo() const override { return hardwareActive ? DecoderInfo{"NVDEC AV1 HDR10",true} : DecoderInfo{"dav1d AV1 HDR10",false}; }
     int32_t Decode(const webrtc::EncodedImage& image, int64_t) override {
         if (!decoder || !sink) return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
         if (!image.size() || image.size()>16*1024*1024) return Error();
         const auto start=Clock::now();
+        if (gpu) {
+            HdrPacket packet;
+            if (!packet.Parse({image.data(),image.size()})) return Error();
+            webrtc::scoped_refptr<HdrPicture> picture;
+            try {
+                picture = gpu->Decode(image);
+            } catch (const std::exception& e) {
+                RTC_LOG(LS_WARNING) << "Switching AV1 HDR playback to dav1d: " << e.what();
+                gpu.reset();
+                hardwareActive = false;
+                openHardware = nullptr;
+                needsKeyframe = !packet.sequence;
+                observed={}; busy={};
+            }
+            if (picture) {
+                auto frame = webrtc::VideoFrame::Builder().set_video_frame_buffer(WithMapping(picture,packet.mapping))
+                    .set_rtp_timestamp(image.RtpTimestamp()).set_ntp_time_ms(image.ntp_time_ms_).build();
+                failures = 0;
+                ObserveDecode(start);
+                sink->Decoded(frame);
+                return WEBRTC_VIDEO_CODEC_OK;
+            }
+        }
+        // The software decoder has no GPU reference pictures. Request a
+        // keyframe instead of treating dependent frames as repeated failures.
+        if (needsKeyframe && image._frameType!=FrameType::kVideoFrameKey) return WEBRTC_VIDEO_CODEC_ERROR;
+        needsKeyframe = false;
         Dav1dData data{};
         uint8_t* bytes = dav1d_data_create(&data,image.size());
         if (!bytes) return Error();
@@ -453,7 +534,7 @@ public:
 }
 bool HasAv1Driver() { return Driver()!=nullptr; }
 std::unique_ptr<webrtc::VideoEncoder> CreateHdrEncoder() { return std::make_unique<HdrEncoder>(); }
-std::unique_ptr<webrtc::VideoDecoder> CreateHdrDecoder(std::shared_ptr<ViewerQuality> state) {
-    return std::make_unique<HdrDecoder>(std::move(state));
+std::unique_ptr<webrtc::VideoDecoder> CreateHdrDecoder(std::shared_ptr<ViewerQuality> state, HdrDecoderFactory open) {
+    return std::make_unique<HdrDecoder>(std::move(state),open);
 }
 }

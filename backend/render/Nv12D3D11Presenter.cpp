@@ -101,7 +101,23 @@ void ValidateNv12Frame(const Nv12D3D11Presenter::FrameView& frame)
         throw std::runtime_error("Embedded preview frame dimensions must be even for NV12");
     }
 
-    if (frame.hdrP010 && frame.texture) throw std::invalid_argument("Expected packed P010");
+    if (frame.hdrP010 && frame.texture) {
+        if (!frame.chromaTexture) throw std::invalid_argument("Missing HDR chroma");
+        Microsoft::WRL::ComPtr<ID3D11Device> owner;
+        frame.texture->GetDevice(&owner);
+        for (int i=0; i<2; ++i) {
+            auto* plane = i ? frame.chromaTexture : frame.texture;
+            Microsoft::WRL::ComPtr<ID3D11Device> device;
+            plane->GetDevice(&device);
+            D3D11_TEXTURE2D_DESC desc{};
+            plane->GetDesc(&desc);
+            if (owner.Get()!=device.Get() || desc.Width!=UINT(frame.width>>i) || desc.Height!=UINT(frame.height>>i) ||
+                desc.Format!=(i ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R16_UNORM) || desc.ArraySize!=1 ||
+                desc.MipLevels!=1 || desc.SampleDesc.Count!=1 || !(desc.BindFlags & D3D11_BIND_SHADER_RESOURCE))
+                throw std::invalid_argument("Invalid HDR texture");
+        }
+        return;
+    }
     if (frame.texture) {
         D3D11_TEXTURE2D_DESC description{}; frame.texture->GetDesc(&description);
         if (description.Width != UINT(frame.width) || description.Height != UINT(frame.height) ||
@@ -796,10 +812,10 @@ bool Nv12D3D11Presenter::TryPresent(const FrameView& frame)
         impl_->lumaView.Reset(); impl_->chromaView.Reset();
         D3D11_SHADER_RESOURCE_VIEW_DESC view{};
         view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; view.Texture2D.MipLevels = 1;
-        view.Format = DXGI_FORMAT_R8_UNORM;
+        view.Format = frame.hdrP010 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
         ThrowIfFailed(impl_->device->CreateShaderResourceView(frame.texture, &view, &impl_->lumaView), "GPU preview luma view");
-        view.Format = DXGI_FORMAT_R8G8_UNORM;
-        ThrowIfFailed(impl_->device->CreateShaderResourceView(frame.texture, &view, &impl_->chromaView), "GPU preview chroma view");
+        view.Format = frame.hdrP010 ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
+        ThrowIfFailed(impl_->device->CreateShaderResourceView(frame.hdrP010 ? frame.chromaTexture : frame.texture, &view, &impl_->chromaView), "GPU preview chroma view");
     } else {
         impl_->EnsureFrameTextures(frame.width, frame.height);
         const UINT pitch = frame.width * (frame.hdrP010 ? 2 : 1);

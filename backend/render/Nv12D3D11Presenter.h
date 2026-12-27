@@ -42,6 +42,7 @@ public:
         std::size_t dataSize = 0;
         ID3D11Texture2D* texture = nullptr;
         bool hdrP010 = false;
+        ID3D11Texture2D* chromaTexture = nullptr;
     };
 
     enum class ScaleMode {

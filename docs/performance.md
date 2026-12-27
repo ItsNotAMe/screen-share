@@ -5,6 +5,27 @@ Internet-latency guarantees. Backend comparisons controlled hardware/software,
 viewer counts and run order. Retain the modular backend; outstanding qualification is listed
 in [known limitations](known-limitations.md).
 
+## Viewer AV1 HDR10 decoding
+
+Release build, Ryzen 7 9800X3D (16 logical processors), RTX 5070 Ti.
+`HdrAv1Tests --compare` replays the same encoded moving stripe clip for both
+decoders. Each entry is the median of three runs alternating their order.
+CPU is the share of total machine capacity consumed by the decoder test
+process. The 60 FPS runs are paced. Uncapped rates measure decoder capacity
+on this synthetic clip, excluding rendering, network delivery and encoding.
+
+| Video | Decoder | CPU at 60 FPS | Decoded FPS | Mean decode time per frame | Uncapped FPS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | dav1d | 2.44% | 59.97 | 5.45 ms | 188 |
+| 1080p | NVDEC | 0.17% | 59.97 | 1.00 ms | 1140 |
+| 2160p | dav1d | 4.12% | 59.94 | 6.33 ms | 135 |
+| 2160p | NVDEC | 0.19% | 59.89 | 2.34 ms | 493 |
+
+Uncapped 4K throughput varied from 77 to 178 FPS on dav1d and 493 to
+498 FPS on NVDEC. The practical benefit was lower CPU use at the same
+playback rate. A separate two-viewer loopback run exercised live 4K HDR
+and 1080p SDR with resolution, source and decoder changes.
+
 ## Viewer quality limits during a one-way share
 
 The earlier implementation (measured at `ef93bc0`) resized the video but

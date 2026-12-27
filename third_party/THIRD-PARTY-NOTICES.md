@@ -31,13 +31,15 @@ build recorded in `cmake/dependencies`. Their generated license/copyright
 notices are included in `licenses/webrtc`, including bundled codec libraries.
 Build scripts, patches and pinned source revisions are in the repository.
 
-**NVIDIA NVENC interface header** from nv-codec-headers n13.0.19.0
+**NVIDIA NVENC, NVDEC and CUDA interface headers** from nv-codec-headers n13.0.19.0
 (https://github.com/FFmpeg/nv-codec-headers). The NVIDIA driver is supplied
 by the system.
 
 This copyright notice applies to this header file only:
 
-Copyright (c) 2010-2024 NVIDIA Corporation
+Copyright (c) 2010-2024 NVIDIA Corporation (NVENC, NVDEC)
+
+Copyright (c) 2016 (dynlink_cuda.h)
 
 Permission is hereby granted, free of charge, to any person
 obtaining a copy of this software and associated documentation

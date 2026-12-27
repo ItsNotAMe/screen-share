@@ -276,7 +276,7 @@ webrtc::VideoDecoderFactory::CodecSupport MfVideoDecoderFactory::QueryCodecSuppo
 std::unique_ptr<webrtc::VideoDecoder> MfVideoDecoderFactory::Create(
     const webrtc::Environment&, const webrtc::SdpVideoFormat& format) {
     if (!QueryCodecSupport(format, false, std::nullopt).is_supported) return nullptr;
-    if (format.name == "AV1") return CreateHdrDecoder(viewer_);
+    if (format.name == "AV1") return CreateHdrDecoder(viewer_, preferHardware_ ? OpenNvHdrDecoder : nullptr);
     return std::make_unique<MfVideoDecoder>(preferHardware_, deviceFactory_, hardwareQuarantined_, diagnostics_);
 }
 } // namespace screenshare::media
