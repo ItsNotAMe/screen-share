@@ -163,6 +163,14 @@ public:
             entry->peer->Negotiation(), next_, identity_.host, send, entry->events);
         entry->peer->candidateObserver = [raw](auto* candidate) { raw->negotiation->LocalCandidate(candidate); };
         if (identity_.host) {
+            constructionStage = "host-transport";
+            // Probe with padding while the hardware encoder warms up. Otherwise
+            // tiny audio packets can leave the first video frames bandwidth-starved.
+            const auto initial = InitialViewerTransport(options_.preferences, peers_.size() + 1);
+            if (initial.start_bitrate_bps)
+                entry->peer->connection->ReconfigureBandwidthEstimation({.allow_probe_without_media = true});
+            if (!entry->peer->connection->SetBitrate(initial).ok())
+                throw std::runtime_error("Failed to configure initial viewer bandwidth");
             constructionStage = "host-track-attach";
             entry->source = webrtc::make_ref_counted<CaptureVideoSource>();
             entry->source->Configure(options_.preferences, settingsRevision_ - 1);

@@ -242,6 +242,10 @@ void CheckViewerQuality() {
 
     StreamPreferences full;
     full.width=3840;full.height=2160;
+    const auto initial = InitialViewerTransport(full,2);
+    Require(initial.start_bitrate_bps==3000000+kViewerAudioAllowanceBps &&
+            initial.max_bitrate_bps==40000000+kViewerAudioAllowanceBps && !initial.min_bitrate_bps,
+            "New viewer must start at the configured estimate without a bitrate floor");
     auto capFor=[&](QualityLimit limit){return ViewerVideoAllowance(full,2,limit,QualityLimit::P2160);};
     Require(capFor(QualityLimit::Auto)==40000000 && capFor(QualityLimit::P2160)==40000000 &&
             capFor(QualityLimit::P1440)==16000000 && capFor(QualityLimit::P1080)==9000000 &&
@@ -254,7 +258,13 @@ void CheckViewerQuality() {
     Require(capFor(QualityLimit::P1080)==1800000,"Viewer exceeded host limit");
     full.aggregateUploadLimitBps=2000000;
     Require(capFor(QualityLimit::P480)==672000,"Viewer exceeded shared budget");
+    const auto capped = InitialViewerTransport(full,2);
+    Require(capped.start_bitrate_bps==800000 && capped.max_bitrate_bps==800000,
+            "Startup exceeded the viewer's share of the upload budget");
     full.videoPaused=true;
+    const auto paused = InitialViewerTransport(full,2);
+    Require(!paused.start_bitrate_bps && paused.max_bitrate_bps==kViewerAudioAllowanceBps,
+            "Paused video reserved startup bandwidth");
     Require(!capFor(QualityLimit::P720),"Viewer unpaused host video");
 
     auto first = webrtc::make_ref_counted<CaptureVideoSource>();

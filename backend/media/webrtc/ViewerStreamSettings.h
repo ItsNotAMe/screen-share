@@ -1,9 +1,23 @@
 #pragma once
 #include "CaptureVideoSource.h"
 #include "api/rtp_sender_interface.h"
+#include "api/transport/bitrate_settings.h"
 #include <chrono>
 
 namespace screenshare::media {
+// Before the first quality request, reserve the same share as a pending
+// viewer. Only seed a new transport. Later changes must retain its estimate.
+inline webrtc::BitrateSettings InitialViewerTransport(const StreamPreferences& preferences, size_t viewers) {
+    const int allowance = AllocateViewerVideo(preferences, viewers);
+    webrtc::BitrateSettings transport;
+    transport.max_bitrate_bps = allowance + kViewerAudioAllowanceBps;
+    if (allowance > 0) {
+        const int initial = ValidateStreamPreferences(preferences).initialVideoBitrateBps;
+        transport.start_bitrate_bps = std::min(allowance, initial) + kViewerAudioAllowanceBps;
+    }
+    return transport;
+}
+
 // The viewer may only reduce its own share of the sender's budget. Keep
 // half of the tier budget for spatial detail and scale the rest with FPS.
 inline int ViewerVideoAllowance(const StreamPreferences& preferences, size_t viewers,

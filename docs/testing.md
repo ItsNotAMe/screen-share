@@ -43,8 +43,11 @@ a driver supporting NVENC API 13. They use generated textures.
   creation and color-space selection, not emitted light.
 - `MixedHdrTests --uhd` runs two WebRTC viewers, measures SDR and mixed
   2160p/1080p delivery and process CPU, changes the HDR viewer's resolution,
-  toggles source and viewer HDR, and simulates decoder fallback. Without
-  `--uhd` both viewers receive 720p. Rates count decoder output before display.
+  toggles source and viewer HDR, and simulates decoder fallback. Use
+  `MixedHdrTests --sdr` to start measuring after both viewers decode ten frames
+  and require at least 45 FPS for each viewer in each of six consecutive
+  five-second SDR windows before the same HDR transitions. With no arguments
+  both viewers receive 720p. Rates count decoder output before display.
   The synthetic moving pattern is not representative of every game.
 
 

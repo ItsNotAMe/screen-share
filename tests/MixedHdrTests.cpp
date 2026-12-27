@@ -51,6 +51,7 @@ struct CaptureColorTest final : ICaptureSource {
 };
 }
 #include <deque>
+#include <string_view>
 
 struct Frames final : webrtc::VideoSinkInterface<webrtc::VideoFrame> {
     std::atomic<int> hdr{0},gpu{0},sdr{0},bad{0},height{0};
@@ -167,16 +168,23 @@ int main(int argc,char** argv) {
             wait([&] { return a->sdr>=10 && b->sdr>=10; });
             Check(!*demand);
             if (uhd) {
-                wait([&] { return a->sdr>=60; });
-                Check(a->height==2160 && b->height==1080);
-                const int left=a->sdr,right=b->sdr;
-                const auto baseline=std::chrono::steady_clock::now();
-                const double cpu=cpuSeconds();
-                wait([&] { return std::chrono::steady_clock::now()-baseline>=5s; });
-                const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-baseline).count();
-                std::cout<<"SDR baseline "<<a->height<<"p "<<(a->sdr-left)/elapsed<<" FPS "
-                         <<b->height<<"p "<<(b->sdr-right)/elapsed<<" FPS CPU "
-                         <<(cpuSeconds()-cpu)*100/elapsed<<"%"<<std::endl;
+                // Measure the first usable frames separately from sustained playback.
+                const bool startup = std::string_view(argv[1])=="--sdr";
+                if (!startup) wait([&] { return a->sdr>=60; });
+                for (int interval=0; interval<(startup?6:1); ++interval) {
+                    Check(a->height==2160 && b->height==1080);
+                    const int left=a->sdr,right=b->sdr;
+                    const auto baseline=std::chrono::steady_clock::now();
+                    const double cpu=cpuSeconds();
+                    wait([&] { return std::chrono::steady_clock::now()-baseline>=5s; });
+                    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-baseline).count();
+                    const double fps4k=(a->sdr-left)/elapsed, fps1080=(b->sdr-right)/elapsed;
+                    if (startup) std::cout<<"SDR "<<(interval+1)*5<<"s ";
+                    else std::cout<<"SDR baseline ";
+                    std::cout<<a->height<<"p "<<fps4k<<" FPS "<<b->height<<"p "<<fps1080<<" FPS CPU "
+                             <<(cpuSeconds()-cpu)*100/elapsed<<"%"<<std::endl;
+                    if (startup) Check(fps4k>=45 && fps1080>=45 && !*demand && !a->hdr && !b->hdr);
+                }
             }
             want->hdrRequested=true;
             // Give both rate controllers time to settle after the codec change.

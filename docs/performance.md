@@ -5,6 +5,31 @@ Internet-latency guarantees. Backend comparisons controlled hardware/software,
 viewer counts and run order. Retain the modular backend; outstanding qualification is listed
 in [known limitations](known-limitations.md).
 
+## 4K SDR startup with two viewers
+
+Three fresh loopback sessions per build, each with a 2160p and a 1080p SDR
+viewer receiving the same synthetic moving pattern at 60 FPS. Timing started
+after both decoders produced ten frames. The baseline used one-second counts
+grouped into five-second windows. `MixedHdrTests --sdr` measures elapsed time
+for each five-second window directly.
+
+| 4K decoder output | First 5 s, individual runs (FPS) | Final 5 s of 30 s (FPS) |
+| --- | --- | --- |
+| Before (`2237a0f`) | 52.6, 23.0, 56.0 | 60.0, 60.2, 60.2 |
+| Early bandwidth probing | 59.8, 60.0, 59.2 | 60.0, 60.0, 60.1 |
+
+In the slowest baseline run the 4K sender kept receiving 60 frames per
+second with no source drops, but WebRTC initially allocated as little as
+30 kbps to video. New host connections now apply the configured starting
+estimate within the viewer's upload allowance and can probe using padding
+while the encoder starts. Later changes only adjust the ceiling.
+
+In the separate [mixed-resolution player test](#mixed-resolutions-from-one-4k-share)
+the 4K viewer received 59.84, 59.74 and 59.88 FPS before and 59.93, 59.51
+and 59.93 FPS after, with one, two and four viewers respectively. This
+measures steady delivery to the application on a private desktop. Physical
+display timing and Internet connections were outside this comparison.
+
 ## Viewer AV1 HDR10 decoding
 
 Release build, Ryzen 7 9800X3D (16 logical processors), RTX 5070 Ti.
